@@ -2668,6 +2668,116 @@ fn bracket_actual_recovery_retains_actuals_closers_and_outer_fields() {
     assert!(ast.node_views().filter_map(|v| v.as_set_statement()).any(|v| v.range().start == after && !v.is_recovered()));
 }
 
+fn resolve_quantifier_source(
+    text: &str,
+) -> Result<mizar_resolve::names::ResolvedVariableScope, mizar_resolve::names::SourceVariableScopeError> {
+    use mizar_resolve::names::{SourceVariableScopeInput, SourceVariableScopeResolver};
+
+    let (frontend, source, collection) =
+        source_registration_owner_inputs(text, "quantifier-groups", "main", 0);
+    assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+    assert!(collection.diagnostics().is_empty(), "{:?}", collection.diagnostics());
+    let ast = frontend.ast.as_ref().unwrap();
+    assert!(ast.node_views().all(|node| !node.is_recovered()));
+    SourceVariableScopeResolver::resolve(SourceVariableScopeInput::new(
+        ast, source.module(), collection.env(),
+    ))
+}
+
+#[test]
+fn quantified_thesis_keeps_segments_condition_and_shadowing() {
+    use mizar_checker::type_checker::{SourceVariableSemanticsChecker, SourceVariableSemanticsInput};
+    use mizar_resolve::names::{SourceVariableFormula as F, SourceVariableScopeError};
+
+    assert_eq!(
+        resolve_quantifier_source("theorem Missing: for a being set, b holds a = b;").unwrap_err(),
+        SourceVariableScopeError::UnreservedImplicitVariable
+    );
+    let text = "reserve w for object;
+theorem Groups: for x,y being set, z be object, w st y = w holds ex x being set st x = z;";
+    let scope = resolve_quantifier_source(text).unwrap();
+    let [default, x, y, z, w, inner] = scope.bindings() else { panic!("wrong declarations") };
+    assert_eq!([default, x, y, z, w, inner].map(|b| b.spelling()), ["w", "x", "y", "z", "w", "x"]);
+    assert_ne!(x.scope(), inner.scope());
+    let [a, b, c, d] = scope.references() else { panic!("wrong references") };
+    assert_eq!([a, b, c, d].map(|r| r.binding()), [y.id(), w.id(), inner.id(), z.id()]);
+    let checked = SourceVariableSemanticsChecker::check(SourceVariableSemanticsInput::new(&scope));
+    assert!(checked.diagnostics().is_empty());
+    assert_eq!(checked.thesis(), scope.thesis());
+    let mut formula = checked.thesis().unwrap();
+    let owner = formula.node();
+    let span = range(scope.source_id(), text.find("for x").unwrap(), text.len() - 1);
+    for expected in [x, y, z, w] {
+        let F::ForAll { node, range, binding, condition, body } = formula else {
+            panic!("lost universal binder {}", expected.spelling())
+        };
+        assert_eq!((*node, *range, *binding), (owner, span, expected.id()));
+        if expected.id() == w.id() {
+            let Some(F::Equality { left, right, .. }) = condition.as_deref() else {
+                panic!("missing condition inside the complete group")
+            };
+            assert_eq!((left.reference(), right.reference()), (Some(a.id()), Some(b.id())));
+        } else {
+            assert!(condition.is_none(), "condition precedes its last binder");
+        }
+        formula = body;
+    }
+    let F::Exists { node, binding, body, .. } = formula else { panic!("lost nested ex") };
+    assert_ne!(*node, owner);
+    assert_eq!(*binding, inner.id());
+    let F::Equality { left, right, .. } = body.as_ref() else { panic!("lost body") };
+    assert_eq!((left.reference(), right.reference()), (Some(c.id()), Some(d.id())));
+}
+
+#[test]
+fn quantified_thesis_retains_remaining_existentials_after_take() {
+    use mizar_checker::type_checker::{SourceVariableSemanticsChecker, SourceVariableSemanticsInput};
+    use mizar_resolve::names::SourceVariableFormula as F;
+
+    let text = "theorem Witness: for s being set ex a,b being set, c being object st b = c
+proof let s be set; take s; thus s = s; end;";
+    let scope = resolve_quantifier_source(text).unwrap();
+    let [s, a, b, c, local] = scope.bindings() else { panic!("wrong declarations") };
+    assert_eq!([s, a, b, c, local].map(|v| v.spelling()), ["s", "a", "b", "c", "s"]);
+    let Some(F::ForAll { binding, body, .. }) = scope.thesis() else { panic!("lost singleton") };
+    assert_eq!(*binding, s.id());
+    let checked = SourceVariableSemanticsChecker::check(SourceVariableSemanticsInput::new(&scope));
+    assert!(checked.diagnostics().is_empty());
+    let mut formula = body.as_ref();
+    let span = range(scope.source_id(), text.find("ex a").unwrap(), text.find('\n').unwrap());
+    for expected in [a, b, c] {
+        let F::Exists { binding, body: next, .. } = formula else {
+            panic!("lost existential binder {}", expected.spelling())
+        };
+        assert_eq!((formula.node(), formula.range(), *binding), (body.node(), span, expected.id()));
+        if expected.id() == b.id() {
+            assert_eq!(checked.thesis(), Some(formula));
+        }
+        formula = next;
+    }
+    assert!(matches!(formula, F::Equality { .. }));
+}
+
+#[test]
+fn quantified_thesis_keeps_unintroduced_binder_on_refused_take() {
+    use mizar_checker::type_checker::{SourceVariableSemanticsChecker, SourceVariableSemanticsInput};
+    use mizar_resolve::names::SourceVariableFormula as F;
+
+    let text = "theorem Partial: for u,v being object holds u = v
+proof let u be object; take u; thus u = u; end;";
+    let scope = resolve_quantifier_source(text).unwrap();
+    let [u, v, local] = scope.bindings() else { panic!("wrong declarations") };
+    assert_eq!([u, v, local].map(|b| b.spelling()), ["u", "v", "u"]);
+    let checked = SourceVariableSemanticsChecker::check(SourceVariableSemanticsInput::new(&scope));
+    let [diagnostic] = checked.diagnostics() else { panic!("expected refused take") };
+    assert_eq!(diagnostic.detail_key(), "variables.take.non_existential_thesis");
+    let start = text.find("take u;").unwrap();
+    assert_eq!(diagnostic.source_range(), range(scope.source_id(), start, start + "take u;".len()));
+    let Some(F::ForAll { binding, body, .. }) = checked.thesis() else { panic!("lost v") };
+    assert_eq!(*binding, v.id());
+    assert!(matches!(body.as_ref(), F::Equality { .. }));
+}
+
 #[test]
 fn source_variable_type_projection_rejects_unrepresented_attribute_payloads() {
     use mizar_resolve::names::{

@@ -7951,45 +7951,47 @@ impl<'a> VariableResolveState<'a> {
                 })
             }
             SurfaceNodeKind::QuantifiedFormula(quantifier) => {
-                let segment = direct_children(self.ast, node, |kind| {
+                let mut bindings = Vec::new();
+                for segment in direct_children(self.ast, node, |kind| {
                     matches!(kind, SurfaceNodeKind::QuantifierVariableSegment)
-                })
-                .next()
-                .ok_or(SourceVariableScopeError::InvalidShape)?;
-                let binder = first_direct_identifier(self.ast, segment.id())
-                    .ok_or(SourceVariableScopeError::InvalidShape)?;
-                let binding = self
-                    .binding_by_binder
-                    .get(&binder.id())
-                    .copied()
-                    .ok_or(SourceVariableScopeError::InvalidShape)?;
-                let formulas = direct_formula_children(self.ast, node)
+                }) {
+                    let ids = self
+                        .binding_ids_by_owner
+                        .get(&segment.id())
+                        .ok_or(SourceVariableScopeError::InvalidShape)?;
+                    bindings.extend_from_slice(ids);
+                }
+                if bindings.is_empty() {
+                    return Err(SourceVariableScopeError::InvalidShape);
+                }
+                let mut formulas = direct_formula_children(self.ast, node)
                     .map(|child| self.parse_formula(child.id()))
                     .collect::<Result<Vec<_>, _>>()?;
-                let body = formulas
-                    .last()
-                    .cloned()
+                let mut body = formulas
+                    .pop()
                     .ok_or(SourceVariableScopeError::InvalidShape)?;
-                if matches!(quantifier, SurfaceQuantifierKind::Universal) {
-                    Ok(SourceVariableFormula::ForAll {
-                        node,
-                        range: view.range(),
-                        binding,
-                        condition: if formulas.len() > 1 {
-                            Some(Box::new(formulas[0].clone()))
-                        } else {
-                            None
+                let mut condition = formulas.into_iter().next().map(Box::new);
+
+                // The payload is unary. Keep the written group owner on each
+                // binder and put a single `st` inside the scope of them all.
+                for binding in bindings.into_iter().rev() {
+                    body = match quantifier {
+                        SurfaceQuantifierKind::Universal => SourceVariableFormula::ForAll {
+                            node,
+                            range: view.range(),
+                            binding,
+                            condition: condition.take(),
+                            body: Box::new(body),
                         },
-                        body: Box::new(body),
-                    })
-                } else {
-                    Ok(SourceVariableFormula::Exists {
-                        node,
-                        range: view.range(),
-                        binding,
-                        body: Box::new(body),
-                    })
+                        SurfaceQuantifierKind::Existential => SourceVariableFormula::Exists {
+                            node,
+                            range: view.range(),
+                            binding,
+                            body: Box::new(body),
+                        },
+                    };
                 }
+                Ok(body)
             }
             _ => {
                 if let Some(child) = first_formula_like_child(self.ast, node) {
