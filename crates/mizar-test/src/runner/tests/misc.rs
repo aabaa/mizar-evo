@@ -2710,6 +2710,105 @@ fn source_variable_type_projection_rejects_unrepresented_attribute_payloads() {
     }
 }
 
+// EN §§15.4.4, 16.3. Inspect the residual formula, without establishing a proof.
+mod take_thesis {
+    use super::*;
+    use mizar_checker::type_checker::{
+        SourceVariableSemanticsChecker, SourceVariableSemanticsInput, SourceVariableSemanticsOutput,
+    };
+    use mizar_resolve::names::{
+        ResolvedVariableScope, SourceVariableFormula as F, SourceVariableScopeInput,
+        SourceVariableScopeResolver, SourceVariableStatement as S,
+    };
+
+    fn check(text: &str) -> (ResolvedVariableScope, SourceVariableSemanticsOutput) {
+        let (frontend, source, collection) =
+            source_registration_owner_inputs(text, "take-thesis", "main", 0);
+        assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+        assert!(collection.diagnostics().is_empty(), "{:?}", collection.diagnostics());
+        let ast = frontend.ast.as_ref().unwrap();
+        assert!(ast.node_views().all(|node| !node.is_recovered()));
+        let scope = SourceVariableScopeResolver::resolve(SourceVariableScopeInput::new(
+            ast, source.module(), collection.env(),
+        )).unwrap();
+        let output = SourceVariableSemanticsChecker::check(SourceVariableSemanticsInput::new(&scope));
+        (scope, output)
+    }
+
+    #[test]
+    fn grouped_let_then_take_preserves_shadowing() {
+        let text = "theorem Shadow: for s being set for t being set ex x being set st
+for y being set st x = x holds ex x being set st x = y
+proof let p,y be set; take y; end;";
+        let (scope, output) = check(text);
+        assert!(output.diagnostics().is_empty());
+        let [_, _, outer, inner_y, inner_x, _, local_y] = scope.bindings() else { panic!() };
+        let [a, b, c, d, w] = scope.references() else { panic!() };
+        assert_eq!([a, b, c, d, w].map(|r| r.binding()),
+            [outer.id(), outer.id(), inner_x.id(), inner_y.id(), local_y.id()]);
+        let [S::Let { node, .. }, S::Let { node: second, .. }, S::Take { witness, .. }] =
+            scope.statements() else { panic!() };
+        assert_eq!(node, second);
+        assert_eq!(witness.reference(), Some(w.id()));
+        let Some(F::ForAll { binding, condition, body, .. }) = output.thesis() else { panic!() };
+        assert_eq!(*binding, inner_y.id());
+        let F::Exists { binding, body, .. } = body.as_ref() else { panic!() };
+        assert_eq!(*binding, inner_x.id());
+        let F::Equality { left, right, .. } = body.as_ref() else { panic!() };
+        assert_eq!((left.reference(), right.reference()), (Some(c.id()), Some(d.id())));
+        let Some(F::Equality { left, right, .. }) = condition.as_deref() else { panic!() };
+        assert_eq!((left, right), (witness, witness));
+    }
+
+    #[test]
+    fn refused_second_take_keeps_first_witness_and_pending_binder() {
+        let text = "theorem Pending: for p being object for q being object
+ex x being object st ex y being object st y = x
+proof let a be object; let b be object; set y = a; take y; take b; set late = b; end;";
+        let (scope, output) = check(text);
+        let [error] = output.diagnostics() else { panic!() };
+        let start = text.find("take b;").unwrap();
+        assert_eq!(error.detail_key(), "variables.take.non_existential_thesis");
+        assert_eq!(error.source_range(), range(scope.source_id(), start, start + "take b;".len()));
+        let [_, _, x, y, _, _, alias, late] = scope.bindings() else { panic!() };
+        assert!(!output.binding_types().contains_key(&late.id()));
+        let [lhs, rhs, _, first, _, _] = scope.references() else { panic!() };
+        assert_eq!([lhs, rhs, first].map(|r| r.binding()), [y.id(), x.id(), alias.id()]);
+        let Some(F::Exists { binding, body, .. }) = output.thesis() else { panic!() };
+        assert_eq!(*binding, y.id());
+        let F::Equality { left, right, .. } = body.as_ref() else { panic!() };
+        assert_eq!(left.reference(), Some(lhs.id()));
+        assert_eq!(right.reference(), Some(first.id()));
+    }
+
+    #[test]
+    fn inline_witness_replaces_type_assertion_operand() {
+        let text = "theorem Inline: for t being object ex x being object st x is object
+proof deffunc F(z being object) -> object equals z; let a be object; take F(a); end;";
+        let (scope, output) = check(text);
+        assert!(output.diagnostics().is_empty());
+        let Some(S::Take { witness, .. }) = scope.statements().last() else { panic!() };
+        assert!(witness.definition_reference().is_some());
+        assert_eq!(witness.arguments().len(), 1);
+        let Some(F::TypeAssertion { term, .. }) = output.thesis() else { panic!() };
+        assert_eq!(term, witness);
+    }
+
+    #[test]
+    fn premature_take_leaves_universal_intact() {
+        let text = "theorem Early: for s being set for t being set ex x being set st x = x
+proof let a be set; take a; let b be set; end;";
+        let (scope, output) = check(text);
+        let [error] = output.diagnostics() else { panic!() };
+        assert_eq!(error.detail_key(), "variables.take.non_existential_thesis");
+        let Some(F::ForAll { body, .. }) = scope.thesis() else { panic!() };
+        assert!(matches!(body.as_ref(), F::ForAll { .. }));
+        assert_eq!(output.thesis(), Some(body.as_ref()));
+        let Some(S::Let { binding, .. }) = scope.statements().last() else { panic!() };
+        assert!(!output.binding_types().contains_key(binding));
+    }
+}
+
 #[test]
 fn source_variable_type_projection_preserves_builtin_and_plain_attribute_checking() {
     use mizar_checker::type_checker::{SourceVariableSemanticsChecker, SourceVariableSemanticsInput};

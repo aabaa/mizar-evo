@@ -25289,21 +25289,26 @@ impl SourceVariableSemanticsChecker {
                     existential_binding,
                     ..
                 } => {
-                    let Some(body) = existential_binding
-                        .as_ref()
-                        .and_then(|binding| existential_body(thesis.as_ref(), *binding))
-                    else {
-                        diagnostics.push(variable_diagnostic(
-                            statement_range(scope, statement),
-                            "variables.take.non_existential_thesis",
-                        ));
-                        break;
+                    let (binding, mut body) = match thesis {
+                        Some(SourceVariableFormula::Exists { binding, body, .. })
+                            if Some(binding) == *existential_binding =>
+                        {
+                            (binding, body)
+                        }
+                        _ => {
+                            diagnostics.push(variable_diagnostic(
+                                statement_range(scope, statement),
+                                "variables.take.non_existential_thesis",
+                            ));
+                            break;
+                        }
                     };
-                    // Resolve the witness term only through authenticated
-                    // binding identities.  Unknown term payloads remain
-                    // opaque and cannot mutate checker state.
-                    let _ = source_term_type(witness, scope, &binding_types, &functor_definitions);
-                    thesis = Some(body);
+                    if source_term_type(witness, scope, &binding_types, &functor_definitions)
+                        .is_some()
+                    {
+                        instantiate_take_witness(&mut body, scope, binding, witness);
+                    }
+                    thesis = Some(*body);
                 }
                 _ => {}
             }
@@ -27315,17 +27320,42 @@ fn formula_is_reflexive(
     .is_some_and(|(left, right)| left == right)
 }
 
-fn existential_body(
-    thesis: Option<&SourceVariableFormula>,
+// Substitute only references to the consumed binder. The witness keeps its
+// own source identities even under an equally named quantifier (§15.4.4).
+fn instantiate_take_witness(
+    formula: &mut SourceVariableFormula,
+    scope: &ResolvedVariableScope,
     binding: SourceVariableBindingId,
-) -> Option<SourceVariableFormula> {
-    match thesis? {
-        SourceVariableFormula::Exists {
-            binding: thesis_binding,
-            body,
-            ..
-        } if *thesis_binding == binding => Some((**body).clone()),
-        _ => None,
+    witness: &SourceVariableTerm,
+) {
+    use SourceVariableFormula as F;
+    let mut terms = Vec::new();
+    let mut formulas = vec![formula];
+    while let Some(current) = formulas.pop() {
+        match current {
+            F::Equality { left, right, .. } => terms.extend([left, right]),
+            F::TypeAssertion { term, .. } => terms.push(term),
+            F::InlinePredicate { arguments, .. } => terms.extend(arguments),
+            F::ForAll {
+                condition, body, ..
+            } => {
+                formulas.extend(condition.as_deref_mut());
+                formulas.push(body);
+            }
+            F::Exists { body, .. } => formulas.push(body),
+            _ => {}
+        }
+    }
+    while let Some(term) = terms.pop() {
+        if term
+            .reference()
+            .and_then(|id| scope.references().get(id.index()))
+            .is_some_and(|r| r.binding() == binding)
+        {
+            **term = witness.clone();
+        } else if let SourceVariableTerm::InlineFunctor { arguments, .. } = term.as_mut() {
+            terms.extend(arguments);
+        }
     }
 }
 
