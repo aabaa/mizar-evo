@@ -171,6 +171,67 @@ fn private_theorem_owner_opt_in_collects_real_source_label_and_citation() {
 }
 
 #[test]
+fn proof_step_origins_retain_the_written_owner_role() {
+    // Chapter 16 permits either role and confines local labels to their proof.
+    for role in ["lemma", "theorem"] {
+        let text = format!(
+            "{role} Root: 0 = 0 proof A: 0 = 0; D: 0 = 0; D: 0 = 0; thus 0 = 0 by A, D; end;\n\
+             theorem Next: 0 = 0 proof thus 0 = 0 by A; end;"
+        );
+        let (ast, module, namespace, env, arena) = parsed_private_theorem_fixture(&text);
+        let contribution = env.contributions().iter().next().unwrap().id();
+        let collector =
+            ProofLabelSourceCollector::new(&ast, &module, namespace.clone(), contribution, &arena)
+                .unwrap();
+        for labels in [
+            collector.collect_with_theorem_owners(&env).unwrap(),
+            collector
+                .collect_with_native_proof_organization(&env)
+                .unwrap(),
+        ] {
+            let resolved = LabelResolver::new(labels.projections()).resolve(
+                &module,
+                &namespace,
+                labels.references(),
+            );
+            let prefix = format!(
+                "proof-step-v1|package=3:pkg|module=4:main|contribution=0|owner-kind={role}|owner=4:Root|owner-occurrence=0|proof-path=0:|label=1:"
+            );
+            let at = |start| range(ast.source_id, start, start + 1);
+            let steps = &labels.projections()[1..4];
+            for (step, start, suffix) in [
+                (&steps[0], text.find("A:").unwrap(), "A|label-occurrence=0"),
+                (&steps[1], text.find("D:").unwrap(), "D|label-occurrence=0"),
+                (&steps[2], text.rfind("D:").unwrap(), "D|label-occurrence=1"),
+            ] {
+                assert_eq!(step.origin().anchor(), &SourceAnchor::Range(at(start)));
+                assert_eq!(step.declaration_range(), at(start));
+                assert_eq!(step.origin_path().as_str(), format!("{prefix}{suffix}"));
+            }
+            let first = text.find("A, D").unwrap();
+            let sites = [first, first + 3, text.rfind("A;").unwrap()];
+            assert_eq!(resolved.ids().len(), sites.len());
+            for (&id, start) in resolved.ids().iter().zip(sites) {
+                let entry = resolved.table().get(id).unwrap();
+                assert_eq!(entry.site().range(), at(start));
+                assert_eq!(entry.origin().anchor(), &SourceAnchor::Range(at(start)));
+            }
+            assert_resolved_label(&resolved, 0, steps[0].origin_path().as_str());
+            let duplicate = resolved.table().get(resolved.ids()[1]).unwrap();
+            let LabelResolution::Ambiguous(conflict) = duplicate.resolution() else {
+                panic!("duplicate D must remain ambiguous");
+            };
+            assert_eq!(conflict.candidates().len(), 2);
+            for (candidate, step) in conflict.candidates().iter().zip(&steps[1..]) {
+                assert_eq!(candidate.origin(), step.origin_path());
+                assert_eq!(candidate.range(), step.declaration_range());
+            }
+            assert_unresolved_label(&resolved, 2, LabelExpectation::ProofOrTheorem, "A");
+        }
+    }
+}
+
+#[test]
 fn native_proof_organization_preserves_original_labels_and_four_legacy_profiles() {
     let text = concat!(
         "theorem Earlier: thesis;\ntheorem Use: thesis proof\n",
@@ -2034,7 +2095,15 @@ fn source_collector_is_deterministic_and_identity_is_length_framed() {
             .starts_with("proof-step-v1|package=3:på|module=4:mód|contribution=0|")
     );
 
-    let empty_path = proof_label_origin_path(&module, contribution, "Ow|ner", 2, &[], "Å:|", 3);
+    let empty_path = proof_label_origin_path(
+        &module,
+        contribution,
+        ("theorem", "Ow|ner"),
+        2,
+        &[],
+        "Å:|",
+        3,
+    );
     assert_eq!(
         empty_path.as_str(),
         "proof-step-v1|package=3:på|module=4:mód|contribution=0|owner-kind=theorem|owner=6:Ow|ner|owner-occurrence=2|proof-path=0:|label=4:Å:||label-occurrence=3"
@@ -2051,7 +2120,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
     let base = proof_label_origin_path(
         &base_module,
         base_contribution,
-        "Owner",
+        ("theorem", "Owner"),
         0,
         &[0, 2],
         "Label",
@@ -2066,7 +2135,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         proof_label_origin_path(
             &module_id("other", "main"),
             base_contribution,
-            "Owner",
+            ("theorem", "Owner"),
             0,
             &[0, 2],
             "Label",
@@ -2075,7 +2144,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         proof_label_origin_path(
             &module_id("pkg", "other"),
             base_contribution,
-            "Owner",
+            ("theorem", "Owner"),
             0,
             &[0, 2],
             "Label",
@@ -2084,7 +2153,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         proof_label_origin_path(
             &base_module,
             other_contribution,
-            "Owner",
+            ("theorem", "Owner"),
             0,
             &[0, 2],
             "Label",
@@ -2093,7 +2162,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         proof_label_origin_path(
             &base_module,
             base_contribution,
-            "Other",
+            ("theorem", "Other"),
             0,
             &[0, 2],
             "Label",
@@ -2102,7 +2171,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         proof_label_origin_path(
             &base_module,
             base_contribution,
-            "Owner",
+            ("theorem", "Owner"),
             1,
             &[0, 2],
             "Label",
@@ -2111,7 +2180,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         proof_label_origin_path(
             &base_module,
             base_contribution,
-            "Owner",
+            ("theorem", "Owner"),
             0,
             &[0, 3],
             "Label",
@@ -2120,7 +2189,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         proof_label_origin_path(
             &base_module,
             base_contribution,
-            "Owner",
+            ("theorem", "Owner"),
             0,
             &[0, 2],
             "Other",
@@ -2129,7 +2198,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         proof_label_origin_path(
             &base_module,
             base_contribution,
-            "Owner",
+            ("theorem", "Owner"),
             0,
             &[0, 2],
             "Label",
@@ -2143,7 +2212,7 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
     let exact_bytes = proof_label_origin_path(
         &module_id("på", "mód"),
         base_contribution,
-        "Öw|ner",
+        ("theorem", "Öw|ner"),
         2,
         &[],
         "Å:|",
@@ -2154,12 +2223,19 @@ fn proof_step_identity_mutates_each_framed_component_independently() {
         "proof-step-v1|package=3:på|module=4:mód|contribution=0|owner-kind=theorem|owner=7:Öw|ner|owner-occurrence=2|proof-path=0:|label=4:Å:||label-occurrence=3"
     );
 
-    let composed =
-        proof_label_origin_path(&base_module, base_contribution, "Owner", 0, &[], "Å", 0);
+    let composed = proof_label_origin_path(
+        &base_module,
+        base_contribution,
+        ("theorem", "Owner"),
+        0,
+        &[],
+        "Å",
+        0,
+    );
     let decomposed = proof_label_origin_path(
         &base_module,
         base_contribution,
-        "Owner",
+        ("theorem", "Owner"),
         0,
         &[],
         "A\u{030a}",

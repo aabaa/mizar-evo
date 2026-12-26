@@ -979,10 +979,15 @@ impl<'a, 'collector> ProofLabelCollectionState<'a, 'collector> {
             SourceAnchor::Range(label.range()),
             structural_path,
         );
+        let owner_kind = if matches!(theorem.kind(), SurfaceNodeKind::LemmaItem) {
+            "lemma"
+        } else {
+            "theorem"
+        };
         let origin_path = proof_label_origin_path(
             &module,
             self.collector.contribution,
-            owner_spelling,
+            (owner_kind, owner_spelling),
             owner_occurrence,
             relative_proof_path,
             spelling,
@@ -1521,7 +1526,7 @@ fn checked_structural_path(
 fn proof_label_origin_path(
     module: &ModuleId,
     contribution: SourceContributionId,
-    owner: &str,
+    (owner_kind, owner): (&str, &str),
     owner_occurrence: usize,
     proof_path: &[u32],
     label: &str,
@@ -1533,7 +1538,7 @@ fn proof_label_origin_path(
         .collect::<Vec<_>>()
         .join(",");
     LabelOriginPath::new(format!(
-        "proof-step-v1|package={}:{}|module={}:{}|contribution={}|owner-kind=theorem|owner={}:{}|owner-occurrence={}|proof-path={}:{}|label={}:{}|label-occurrence={}",
+        "proof-step-v1|package={}:{}|module={}:{}|contribution={}|owner-kind={owner_kind}|owner={}:{}|owner-occurrence={}|proof-path={}:{}|label={}:{}|label-occurrence={}",
         module.package().as_str().len(),
         module.package().as_str(),
         module.path().as_str().len(),
