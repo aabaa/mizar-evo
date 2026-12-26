@@ -14882,7 +14882,7 @@ impl Parser {
         let mut bracket_depth = 0_usize;
         let mut brace_depth = 0_usize;
 
-        while cursor < self.request.tokens.len() {
+        while cursor < self.request.tokens.len() && !self.is_semicolon_at(cursor) {
             let top_level = paren_depth == 0 && bracket_depth == 0 && brace_depth == 0;
             if top_level
                 && self

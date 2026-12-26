@@ -1,6 +1,107 @@
 use super::*;
 
 #[test]
+fn parser_preserves_reserve_after_malformed_citation_tail() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+    use SurfaceNodeKind::{
+        ErrorRecovery, ItemList, LetStatement, Reference, ReferenceList, ReserveItem,
+        ReserveSegment, StatementItem,
+    };
+
+    let source = source_id(217);
+    let suffix = [
+        ("(", ReservedSymbol),
+        ("ink", Identifier),
+        (",", ReservedSymbol),
+        ("nib", Identifier),
+        (")", ReservedSymbol),
+    ];
+    for tail in [&suffix[..0], &suffix[..], &suffix[..4]] {
+        let mut entries = vec![
+            ("let", ReservedWord),
+            ("quillVar", Identifier),
+            ("by", ReservedWord),
+            ("QuillRef", Identifier),
+        ];
+        entries.extend_from_slice(tail);
+        let semi = entries.len();
+        entries.extend([
+            (";", ReservedSymbol),
+            ("reserve", ReservedWord),
+            ("ochre", Identifier),
+            ("for", ReservedWord),
+            ("object", ReservedWord),
+            (";", ReservedSymbol),
+        ]);
+        let tokens = token_sequence(source, &entries);
+        let span = |first: usize, last: usize| {
+            range(source, tokens[first].span.start, tokens[last].span.end)
+        };
+        let output = parse(ParseRequest::new(
+            source,
+            Edition::new("2026"),
+            tokens.clone(),
+            Vec::new(),
+        ));
+        let ast = output.ast.expect("citation errors should recover");
+        let items = single_node(&ast, |kind| matches!(kind, ItemList));
+        let [statement, reserve] = &structural_children(&ast, items)[..] else {
+            panic!(
+                "expected a statement followed by reserve: {:?}",
+                output.diagnostics
+            );
+        };
+        assert_eq!(statement.kind, StatementItem);
+        let binding = structural_children(&ast, statement)[0];
+        assert_eq!(binding.kind, LetStatement);
+        assert_eq!(binding.range, span(0, semi));
+        assert_eq!(direct_token_texts(&ast, binding), ["let", ";"]);
+        assert_eq!(reserve.kind, ReserveItem);
+        assert_eq!(reserve.range, span(semi + 1, semi + 5));
+        assert_eq!(direct_token_texts(&ast, reserve), ["reserve", ";"]);
+        let segment = structural_children(&ast, reserve)[0];
+        assert_eq!(segment.kind, ReserveSegment);
+        assert_eq!(
+            subtree_token_texts(&ast, segment),
+            ["ochre", "for", "object"]
+        );
+
+        let list = single_node(&ast, |kind| matches!(kind, ReferenceList));
+        assert_eq!(list.range, span(3, semi - 1));
+        let children = structural_children(&ast, list);
+        assert_eq!(children[0].kind, Reference);
+        assert_eq!(direct_token_texts(&ast, children[0]), ["QuillRef"]);
+        let skipped = ast.trivia().skipped_token_ranges();
+        if tail.is_empty() {
+            assert!(output.diagnostics.is_empty());
+            assert_eq!(children.len(), 1);
+            assert!(skipped.is_empty());
+            continue;
+        }
+        assert_eq!(output.diagnostics.len(), 1);
+        assert_eq!(
+            output.diagnostics[0].code,
+            SyntaxDiagnosticCode::MalformedJustification
+        );
+        assert_eq!(output.diagnostics[0].primary, tokens[4].span);
+        assert_eq!(children.len(), 2);
+        let recovery = children[1];
+        assert_eq!(
+            recovery.kind,
+            ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+        );
+        assert_eq!(recovery.range, span(4, semi - 1));
+        assert_eq!(
+            direct_token_texts(&ast, recovery),
+            tail.iter().map(|(text, _)| *text).collect::<Vec<_>>()
+        );
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].range, recovery.range);
+        assert_eq!(skipped[0].reason, SkippedTokenReason::Recovery);
+    }
+}
+
+#[test]
 fn parser_preserves_following_item_when_redefinition_coherence_is_missing() {
     let source_id = source_id(189);
     let output = parse(ParseRequest::new(
