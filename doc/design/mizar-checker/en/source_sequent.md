@@ -127,6 +127,12 @@ Include guards, assumptions, cases and properties. Keep private items in
 sequence order for application lookup. Reject ambiguous or hidden references,
 mixed contexts and overloads. This query neither discharges obligations nor supplies proof evidence.
 
+`check_definition_interfaces_with_location` returns the same result and reports
+only a final refusal. The callback identifies the original module, enclosing
+symbol when known, replay stage and half-open UTF-8 byte range in the loaded
+source. Keep the symbol's own anchor intact. Use the containing declaration or
+whole module when no narrower site is certain. Lookup probes supply no location.
+
 `check_source_definitions` uses the same edition and symbol replay. It returns a sealed
 `DefinitionSequence` of ordered `DefinitionItem` candidates. Application indices
 resolve to earlier symbols within that source. Formal slots follow the written
