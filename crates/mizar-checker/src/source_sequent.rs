@@ -346,7 +346,6 @@ impl Reader<'_> {
 // Resolve the written head at the use site. The normalized RHS and its
 // formal domains refer exclusively to tokens in the declaring module.
 struct ModuleTypes<'a> {
-    view: &'a PublishedImportView,
     resolver: &'a mizar_resolve::imports::ModuleResolver,
     aliases: BTreeMap<ModuleId, BTreeMap<String, Vec<TypeAlias>>>,
 }
@@ -411,8 +410,15 @@ impl ModuleTypes<'_> {
                 candidates.insert(module, alias);
             }
         }
-        if candidates.is_empty() && module == self.view.module() {
-            for (binding, identity, row, _) in self.view.visible_symbols().ok_or_else(invalid)? {
+        if candidates.is_empty() {
+            // A type written in an imported header uses that header's own imports.
+            let view = self
+                .resolver
+                .import_views()
+                .iter()
+                .rfind(|view| view.module() == module)
+                .ok_or_else(invalid)?;
+            for (binding, identity, row, _) in view.visible_symbols().ok_or_else(invalid)? {
                 if qualifier.is_some_and(|q| binding.alias() != q)
                     || row.declaration_kind != "type-alias"
                     || row.fully_qualified_name.rsplit("::").next() != Some(name)
@@ -512,11 +518,7 @@ fn check_references(
                 );
             }
         }
-        let types = ModuleTypes {
-            resolver,
-            view,
-            aliases,
-        };
+        let types = ModuleTypes { resolver, aliases };
         let primitive = |r: &Reader<'_>, ty| match types.expand(r, ty)? {
             t if t == BuiltinId::language_core("set")? => Ok(BuiltinSet),
             t if t == BuiltinId::language_core("object")? => Ok(BuiltinObject),
@@ -4176,11 +4178,7 @@ pub fn check_public_statement(
         }
         aliases.insert(module, source_type_aliases(original)?);
     }
-    let types = ModuleTypes {
-        resolver,
-        view: resolver.imports(),
-        aliases,
-    };
+    let types = ModuleTypes { resolver, aliases };
     let formula = statement.ok_or_else(invalid)?;
     let mut checker = Definitions::new(source);
     // The logical guards are identical. Retain each static domain, even
