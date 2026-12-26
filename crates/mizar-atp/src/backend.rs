@@ -2614,7 +2614,7 @@ fn extract_vampire_candidate(
 
 // Read only SZS status and names in input-source annotations. Formula bodies,
 // inference steps and substitutions are opaque and cannot become evidence.
-fn parse_vampire_stdout(
+pub(crate) fn parse_vampire_stdout(
     text: &str,
 ) -> Result<(BackendObservedResult, Option<Vec<String>>), &'static str> {
     let mut status = None;
@@ -2741,7 +2741,7 @@ fn parse_vampire_stdout(
 
 // Structural splitting is needed only to locate input-source fields. It does
 // not interpret a formula or any backend proof inference.
-fn vampire_record_fields(text: &str) -> Result<Vec<&str>, &'static str> {
+pub(crate) fn vampire_record_fields(text: &str) -> Result<Vec<&str>, &'static str> {
     let mut fields = Vec::new();
     let mut stack = Vec::new();
     let mut quoted = false;

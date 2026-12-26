@@ -11,6 +11,7 @@
 
 pub mod backend;
 pub mod instance_finder;
+pub mod observation;
 pub mod portfolio;
 pub mod problem;
 pub mod property_encoding;
