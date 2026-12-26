@@ -1053,6 +1053,8 @@ impl ModuleResolver {
             occurrences.push((source_range(node.origin())?.start, id, path));
         }
         occurrences.sort();
+        let mut indexes = BTreeMap::new();
+        let empty = BTreeSet::new();
         for (_, id, path) in occurrences {
             let node = source.arena().node(id).ok_or_else(invalid)?;
             let spelling = path.last().ok_or_else(invalid)?;
@@ -1158,31 +1160,53 @@ impl ModuleResolver {
                     continue;
                 }
                 let (_, imported) = self.source(&owner).ok_or_else(invalid)?;
-                for entry in imported
-                    .symbols()
-                    .iter()
-                    .filter(|entry| kind_matches(entry))
-                {
+                // Aliases and forwarding paths share only the same original surface.
+                // Join by local origin within it, never by spelling alone.
+                let (entries, public, private_rows) =
+                    indexes.entry(&summary.module).or_insert_with(|| {
+                        let mut names = BTreeMap::<_, Vec<_>>::new();
+                        for row in &summary.exported_labels {
+                            names
+                                .entry(row.origin_id.as_str())
+                                .or_default()
+                                .push((true, row.label.as_str()));
+                        }
+                        for row in &summary.exported_symbols {
+                            if let Some(name) = row.fully_qualified_name.rsplit("::").next() {
+                                names
+                                    .entry(row.origin_id.as_str())
+                                    .or_default()
+                                    .push((false, name));
+                            }
+                        }
+                        let entries = imported.symbols().iter().collect::<Vec<_>>();
+                        let mut public = BTreeMap::<_, BTreeSet<_>>::new();
+                        let mut private_rows = BTreeSet::new();
+                        for (i, entry) in entries.iter().enumerate() {
+                            if entry.visibility() == Visibility::Private {
+                                private_rows.insert(i);
+                            } else if let Some(keys) = names.get(entry.symbol().local().as_str()) {
+                                for &key in keys {
+                                    public.entry(key).or_default().insert(i);
+                                }
+                            }
+                        }
+                        (entries, public, private_rows)
+                    });
+                // Interleave private checks at their original symbol positions.
+                let matches = public.get(&(citation, spelling.as_str())).unwrap_or(&empty);
+                for &i in matches.union(private_rows) {
+                    let entry = entries[i];
+                    if !kind_matches(entry) {
+                        continue;
+                    }
                     if entry.visibility() == Visibility::Private {
                         private |= self.matches(entry, spelling, citation)?;
                         continue;
                     }
-                    let origin = entry.symbol().local().as_str();
-                    let exported = if citation {
-                        summary
-                            .exported_labels
-                            .iter()
-                            .any(|row| row.origin_id == origin && row.label == *spelling)
-                    } else {
-                        summary.exported_symbols.iter().any(|row| {
-                            row.origin_id == origin
-                                && row.fully_qualified_name.rsplit("::").next() == Some(spelling)
-                        })
-                    };
-                    if !exported
-                        || (!citation
-                            && entry.kind() == SymbolKind::Functor
-                            && !self.matches(entry, spelling, false)?)
+                    if (!citation
+                        && entry.kind() == SymbolKind::Functor
+                        && !self.matches(entry, spelling, false)?)
                         || (!local_signatures.is_empty()
                             && (nullary
                                 || local_signatures.contains(&self.signature_key(entry.symbol())?)))

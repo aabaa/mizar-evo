@@ -429,6 +429,11 @@ own published view in dependency order. The last view is the entry’s `imports(
 `references_and_selectors` selects the original module within this locked graph.
 Its reference table uses that module's lexical parents, active local declarations,
 visible aliases, and signature-specific shadowing for calls and predicate notation.
+Within one reference pass, index each visible summary on first use. Join its public
+rows to that module's symbols by local origin ID. Keep every position for each
+label or symbol spelling, in separate namespaces. Alias and forwarding paths
+retain their own visibility checks. Visit matching positions and private
+diagnostic checks together in the original symbol order.
 A prefix segment contributes its head as one occurrence. Predicate, Functor,
 Mode and Attribute labels share the citation namespace with theorem and lemma labels.
 Keep the lemma role and optional status in the public signature, without a
