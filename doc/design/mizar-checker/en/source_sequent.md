@@ -268,6 +268,18 @@ once for comparison, with interface headers disabled. Only a final collection
 error invokes the location callback described above. The sequence or error
 is unchanged. Later Kernel and registration checks remain with the caller.
 
+`check_comparative_predicates_with_location` alone permits a permutation of
+fresh prefix or binary infix predicate loci. Resolve each locus to a distinct
+`let` slot under the original module, source and declaration symbol. Keep the
+two inverse maps on that root through import masking and alias lookup.
+Read actuals in written order, including repetitions. Move each term with its
+static domain once into declaration order for the internal application.
+Guards, assumptions and bodies keep their original slots (§9.9.4–5).
+The Kernel still owns capture-avoiding substitution and discharge.
+Exclude redefinitions, user `in` roots and Structure formals. Report the
+offending duplicate or foreign token at stage `locus` and a missing slot
+at the declaration. Ordinary collection and interface comparison stay strict.
+
 `check_assertion_instance` selects one Algorithm assertion in the locked entry.
 Resolve the complete formula and every citation against the locked source. Replay
 the mathematical origins of selected terms, laws and preceding claims in one signature.

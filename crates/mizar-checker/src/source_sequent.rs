@@ -2533,12 +2533,22 @@ fn uniqueness_alpha(
     }
 }
 
+// Slots are local to one original declaration. Both directions travel with
+// the root when import replay masks and restores its visible names.
+struct PredicateOrder {
+    owner: SymbolId,
+    source: mizar_session::SourceId,
+    written_to_declared: Vec<usize>,
+    declared_to_written: Vec<usize>,
+}
+
 #[derive(Default)]
 struct Root {
     infix: bool,
     label: String,
     head: String,
     domains: Vec<Radix>,
+    order: Option<Box<PredicateOrder>>,
 }
 
 struct Definitions<'a, 'loc> {
@@ -2559,6 +2569,7 @@ struct Definitions<'a, 'loc> {
     // Only interface comparison retains static binders after their scopes close.
     header: Option<Vec<String>>,
     location: Option<&'loc mut ReplayLocation<'a>>,
+    comparison: Option<&'a mizar_resolve::imports::ModuleResolver>,
 }
 
 fn declaration_at(symbols: &SymbolEnv, range: SourceRange) -> Result<&SymbolEntry, String> {
@@ -2762,6 +2773,7 @@ impl<'a> Definitions<'a, '_> {
             result: false,
             header: None,
             location: None,
+            comparison: None,
         }
     }
 
@@ -2830,6 +2842,33 @@ impl<'a> Definitions<'a, '_> {
             .root(kind, name, Some(args.len()), qualifier)?
             .ok_or("checker.definition.unknown")?;
         let root = &self.roots[index];
+        let args = if kind == S::Predicate
+            && let Some(graph) = self.comparison
+        {
+            let owner = &self.items[index].symbol;
+            let source = graph.source(owner.module()).ok_or_else(invalid)?.0;
+            let order = root.order.as_ref().ok_or("checker.definition.loci")?;
+            if &order.owner != owner
+                || order.source != source.source_id()
+                || order.declared_to_written.len() != args.len()
+                || order.written_to_declared.len() != args.len()
+            {
+                return Err("checker.definition.loci".into());
+            }
+            // Move each typed operand once. Equal terms at different written
+            // positions are independent occurrences.
+            let mut written: Vec<_> = args.into_iter().map(Some).collect();
+            let mut declared = Vec::with_capacity(written.len());
+            for (d, &w) in order.declared_to_written.iter().enumerate() {
+                if order.written_to_declared.get(w) != Some(&d) {
+                    return Err("checker.definition.loci".into());
+                }
+                declared.push(written[w].take().ok_or("checker.definition.loci")?);
+            }
+            declared
+        } else {
+            args
+        };
         for ((_, actual), required) in args.iter().zip(&root.domains) {
             let matches = match (required, actual) {
                 (Radix::Object, _) => true,
@@ -4057,7 +4096,53 @@ impl<'a> Definitions<'a, '_> {
         }) {
             return Err(invalid());
         }
-        if !head.is_empty()
+        let mut order = None;
+        if let Some(graph) = self.comparison
+            && kind == S::Predicate
+        {
+            if head == "in"
+                || self
+                    .scope
+                    .iter()
+                    .any(|(_, _, t, _)| matches!(t, Radix::Structure(..)))
+            {
+                return Err("unsupported definition context".into());
+            }
+            if symbol.symbol().module() != r.0.module()
+                || symbol.origin().source_id() != r.0.source_id()
+                || graph.declaration(symbol.symbol())? != id
+                || parameters.len() != self.scope.len()
+            {
+                return Err("checker.definition.loci".into());
+            }
+            // bind assigned a distinct slot to each member of each let group.
+            // Resolve spelling only in this block, before reading the body.
+            let mut written_to_declared = Vec::with_capacity(loci.len());
+            let mut declared_to_written = vec![None; parameters.len()];
+            for (w, &locus) in loci.iter().enumerate() {
+                let name = r.identifier(locus)?;
+                if let Some((_, d, _, _)) = self.scope.iter().find(|(n, ..)| n == name)
+                    && let Some(inverse) = declared_to_written.get_mut(*d)
+                    && inverse.replace(w).is_none()
+                {
+                    written_to_declared.push(*d);
+                } else {
+                    self.site("locus", locus);
+                    return Err("checker.definition.loci".into());
+                }
+            }
+            order = Some(Box::new(PredicateOrder {
+                owner: symbol.symbol().clone(),
+                source: r.0.source_id(),
+                written_to_declared,
+                declared_to_written: declared_to_written
+                    .into_iter()
+                    .collect::<Option<_>>()
+                    .ok_or("checker.definition.loci")?,
+            }));
+        } else if self.comparison.is_some() && kind == S::Redefinition {
+            return Err("unsupported definition context".into());
+        } else if !head.is_empty()
             && (loci.len() != self.scope.len()
                 || loci.iter().zip(&self.scope).any(|(id, (name, _, _, _))| {
                     self.r.identifier(*id).ok() != Some(name.as_str())
@@ -4126,6 +4211,7 @@ impl<'a> Definitions<'a, '_> {
             label,
             head,
             domains: self.scope.iter().map(|(_, _, s, _)| s.clone()).collect(),
+            order,
         });
         self.items.push(item);
         Ok(())
@@ -4248,7 +4334,7 @@ pub fn check_definition_interfaces_with_location<'a>(
         .ok_or_else(invalid)
         .and_then(|(source, symbols)| {
             definitions(
-                source,
+                Definitions::new(source),
                 symbols,
                 Some(resolver),
                 Some(&mut headers),
@@ -4314,7 +4400,15 @@ pub fn check_source_definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
 ) -> Result<DefinitionSequence<'a>, String> {
-    definitions(source, symbols, None, None, None, &[], BTreeSet::new())
+    definitions(
+        Definitions::new(source),
+        symbols,
+        None,
+        None,
+        None,
+        &[],
+        BTreeSet::new(),
+    )
 }
 
 /// Build one opaque candidate with a disjoint signature for each original.
@@ -4337,6 +4431,37 @@ pub fn check_imported_definitions_with_location<'a>(
         range: None,
     };
     staged_definitions(resolver, &[], Some(&mut replay))
+        .inspect_err(|_| report_location(resolver, replay, report))
+}
+
+/// Opt in to comparing predicate patterns that permute the original let slots.
+/// Only internal applications use declaration order. Report final intake
+/// failures as in [`check_imported_definitions_with_location`].
+pub fn check_comparative_predicates_with_location<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) -> Result<DefinitionSequence<'a>, String> {
+    let mut replay = ReplayLocation {
+        module: resolver.entry(),
+        stage: "module",
+        range: None,
+    };
+    resolver
+        .source(resolver.entry())
+        .ok_or_else(invalid)
+        .and_then(|(source, symbols)| {
+            let mut d = Definitions::new(source);
+            d.comparison = Some(resolver);
+            definitions(
+                d,
+                symbols,
+                Some(resolver),
+                None,
+                Some(&mut replay),
+                &[],
+                BTreeSet::new(),
+            )
+        })
         .inspect_err(|_| report_location(resolver, replay, report))
 }
 
@@ -4365,7 +4490,7 @@ fn staged_definitions<'a>(
         check_set_module(resolver, algorithms)?;
     }
     definitions(
-        source,
+        Definitions::new(source),
         symbols,
         Some(resolver),
         None,
@@ -4733,7 +4858,7 @@ pub fn check_assertion_instance(
         }
     }
     let mut sequence = definitions(
-        producer,
+        Definitions::new(producer),
         env,
         Some(resolver),
         None,
@@ -4959,16 +5084,16 @@ fn explicit_theorem(
             if r.text(*kw)? == "theorem" && matches!(r.kind(*proof)?, K::JustificationClause | K::ProofBlock)))
 }
 
-fn definitions<'a>(
-    source: &'a SurfaceResolvedArena,
+fn definitions<'a, 'loc>(
+    mut d: Definitions<'a, 'loc>,
     symbols: &SymbolEnv,
     resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
     mut headers: Option<&mut Vec<Vec<String>>>,
-    location: Option<&mut ReplayLocation<'a>>,
+    location: Option<&'loc mut ReplayLocation<'a>>,
     algorithms: &[SymbolId],
     mut originals: BTreeSet<ModuleId>,
 ) -> Result<DefinitionSequence<'a>, String> {
-    let mut d = Definitions::new(source);
+    let source = d.r.0;
     d.location = location;
     if headers.is_some() {
         d.header = Some(Vec::new());
@@ -5533,6 +5658,7 @@ fn read_definitions(
                 label: String::new(),
                 head: name.to_owned(),
                 domains: vec![],
+                order: None,
             });
             d.items.push(DefinitionItem {
                 symbol,
@@ -6058,6 +6184,292 @@ mod interface_locations {
         assert_eq!(rows[2].1, ["let:set", "predicate", "client", "ClientRule"]);
         assert_eq!(rows[2].0.parameters, [E::App(0, vec![E::Var(0)])]);
         assert_eq!(rows[2].0.cases, [(E::True, E::App(1, vec![E::Var(0)]))]);
+    }
+}
+
+#[cfg(test)]
+mod comparative_predicates {
+    use super::quantified_groups::load_with_laws;
+    use super::*;
+    use DefinitionExpr::*;
+    use mizar_resolve::imports::ModuleResolver;
+
+    const CYCLE: &str = "definition let a,b,c,d,e be set;
+        pred CycleLaw: orbit(a,b,e,c,d) means c in e; end;";
+    const CLIENT: &str = "import .laws as Rings;
+        definition let p,q,r,s,t be set;
+        pred VisitLaw: visit(p,q,r,s,t) means Rings.orbit(p,q,r,s,t); end;";
+    const TILT: &str = "definition let a,b be set; pred TiltLaw: b tilts a means a in b; end;";
+
+    fn compare(graph: &ModuleResolver) -> DefinitionSequence<'_> {
+        check_comparative_predicates_with_location(graph, |_, _, _, _| panic!()).unwrap()
+    }
+
+    #[test]
+    fn grouped_cycle_preserves_written_source() {
+        let graph = load_with_laws(CLIENT, CYCLE).unwrap();
+        assert_eq!(
+            check_imported_definitions(&graph).unwrap_err(),
+            "checker.definition.loci"
+        );
+        assert_eq!(
+            check_definition_interfaces(&graph).unwrap_err(),
+            "checker.definition.loci"
+        );
+        let mut site = None;
+        let error = check_imported_definitions_with_location(&graph, |module, _, stage, _| {
+            site = Some((module.path().as_str(), stage));
+        });
+        assert_eq!(error.unwrap_err(), "checker.definition.loci");
+        assert_eq!(site, Some(("laws", "definition")));
+        let seq = compare(&graph);
+        let [law, client] = seq.items() else { panic!() };
+        assert_eq!(law.cases, [(True, Member(Var(2).into(), Var(4).into()))]);
+        assert_eq!(
+            client.cases,
+            [(True, App(0, vec![Var(0), Var(1), Var(3), Var(4), Var(2)]))]
+        );
+        let (original, symbols) = graph.source(law.symbol.module()).unwrap();
+        assert_eq!(
+            check_source_definitions(original, symbols).unwrap_err(),
+            "checker.definition.loci"
+        );
+        let r = Reader(original);
+        let pattern = r.nodes(graph.declaration(&law.symbol).unwrap()).unwrap()[3];
+        let range = r.range(pattern).unwrap();
+        assert_eq!(&CYCLE[range.start..range.end], "orbit(a,b,e,c,d)");
+    }
+
+    #[test]
+    fn identity_keeps_ordinary_application() {
+        let laws = CYCLE.replace("a,b,e,c,d", "a,b,c,d,e");
+        let graph = load_with_laws(CLIENT, &laws).unwrap();
+        let ordinary = check_imported_definitions(&graph).unwrap();
+        let seq = compare(&graph);
+        assert_eq!(seq.items()[1].cases, ordinary.items()[1].cases);
+        assert_eq!(
+            seq.items()[1].cases,
+            [(True, App(0, vec![Var(0), Var(1), Var(2), Var(3), Var(4)]))]
+        );
+    }
+
+    #[test]
+    fn infix_swap_and_repeated_actuals() {
+        let client = "import .laws; definition let u,v be set;
+            pred LinkLaw: link(u,v) means u tilts v & v tilts v; end;";
+        let graph = load_with_laws(client, TILT).unwrap();
+        let seq = compare(&graph);
+        assert_eq!(
+            seq.items()[0].cases,
+            [(True, Member(Var(0).into(), Var(1).into()))]
+        );
+        let left = App(0, vec![Var(1), Var(0)]);
+        let right = App(0, vec![Var(1), Var(1)]);
+        assert_eq!(
+            seq.items()[1].cases,
+            [(True, And(left.into(), right.into()))]
+        );
+    }
+
+    #[test]
+    fn separate_roots_and_shadowed_actual() {
+        let client = "import .laws as Rings; definition let a,b,c,d,e be set;
+            pred LocalLaw: twist(a,b,d,e,c) means d in c;
+            pred BothLaw: both(a,b,c,d,e) means
+            (for c being set holds Rings.orbit(a,b,c,d,e)) & twist(a,b,c,d,e); end;";
+        for name in ["c", "fresh"] {
+            let text = client
+                .replace("for c", &format!("for {name}"))
+                .replace("orbit(a,b,c", &format!("orbit(a,b,{name}"));
+            let graph = load_with_laws(&text, CYCLE).unwrap();
+            let seq = compare(&graph);
+            let [imported, local, both] = seq.items() else {
+                panic!()
+            };
+            assert_ne!(imported.symbol.module(), local.symbol.module());
+            let [(True, And(left, right))] = both.cases.as_slice() else {
+                panic!()
+            };
+            let All(v, inner) = left.as_ref() else {
+                panic!()
+            };
+            assert!(*v >= seq.source().arena().len());
+            assert_eq!(
+                **inner,
+                App(0, vec![Var(0), Var(1), Var(3), Var(4), Var(*v)])
+            );
+            assert_eq!(
+                **right,
+                App(1, vec![Var(0), Var(1), Var(4), Var(2), Var(3)])
+            );
+        }
+    }
+
+    #[test]
+    fn declared_guards_and_typed_actuals() {
+        let laws = "definition let a be set; mode FiberLaw: Fiber of a is set; end;
+            definition let a be set; let b be Fiber of a; let c be object;
+            assume c in b; pred FiberTest: encloses(c,a,b) means b in a; end;";
+        let client = "import .laws as F; definition let u be object; let v,w be set;
+            pred UseFiber: check_fiber(u,v,w) means F.encloses(u,v,w); end;";
+        let graph = load_with_laws(client, laws).unwrap();
+        let seq = compare(&graph);
+        let [_, law, use_site] = seq.items() else {
+            panic!()
+        };
+        assert_eq!(law.parameters, [True, App(0, vec![Var(0), Var(1)]), True]);
+        assert_eq!(law.assumption, Member(Var(2).into(), Var(1).into()));
+        assert_eq!(
+            use_site.cases,
+            [(True, App(1, vec![Var(1), Var(2), Var(0)]))]
+        );
+        let wrong = client.replace("encloses(u,v,w)", "encloses(v,u,w)");
+        refusal(
+            &wrong,
+            laws,
+            "checker.definition.operand_type",
+            "client",
+            "formula",
+            "F.encloses(v,u,w)",
+        );
+    }
+
+    fn refusal(client: &str, laws: &str, error: &str, path: &str, step: &str, span: &str) {
+        let graph = load_with_laws(client, laws).unwrap();
+        let mut site = None;
+        let result = check_comparative_predicates_with_location(&graph, |m, s, stage, range| {
+            site = Some((m, s.unwrap(), stage, range.unwrap()));
+        });
+        assert_eq!(result.unwrap_err(), error);
+        let (module, symbol, stage, range) = site.unwrap();
+        assert_eq!((module.path().as_str(), stage), (path, step));
+        assert_eq!(symbol.symbol().module(), module);
+        let source = graph.source(module).unwrap().0;
+        let text = if path == "laws" { laws } else { client };
+        assert_eq!(source.source_id(), range.source_id);
+        assert_eq!(&text[range.start..range.end], span);
+        let declaration = Reader(source)
+            .range(graph.declaration(symbol.symbol()).unwrap())
+            .unwrap();
+        assert_eq!(symbol.origin().anchor(), &SourceAnchor::Range(declaration));
+        assert!(declaration.start <= range.start && range.end <= declaration.end);
+        if step == "locus" {
+            assert_eq!(range.start, text.rfind(span).unwrap());
+        }
+    }
+
+    #[test]
+    fn malformed_patterns_point_to_original_source() {
+        for (pattern, locus) in [
+            ("orbit(a,b,e,c)", None),
+            ("orbit(a,b,e,c,b)", Some("b")),
+            ("orbit(a,b,e,c,p)", Some("p")),
+        ] {
+            let decl = format!("pred CycleLaw: {pattern} means c in e;");
+            let laws = format!(":: 原文 🪐\ndefinition let a,b,c,d,e be set; {decl} end;");
+            refusal(
+                CLIENT,
+                &laws,
+                "checker.definition.loci",
+                "laws",
+                if locus.is_some() {
+                    "locus"
+                } else {
+                    "definition"
+                },
+                locus.unwrap_or(&decl),
+            );
+        }
+    }
+
+    #[test]
+    fn hidden_alias_and_ambiguous_head() {
+        refusal(
+            &CLIENT.replace("p,", "Rings,"),
+            CYCLE,
+            "checker.definition.hidden_qualifier",
+            "client",
+            "formula",
+            "Rings.orbit(Rings,q,r,s,t)",
+        );
+        // An imported spelling lexes as a user symbol. Infix declarations
+        // admit that token and reach the comparison of visible roots.
+        let client = "import .laws; definition let p,q be set;
+            pred RivalLaw: p tilts q means p in q;
+            pred AmbLaw: unsure(p,q) means p tilts q; end;";
+        refusal(
+            client,
+            TILT,
+            "checker.definition.ambiguous",
+            "client",
+            "formula",
+            "p tilts q",
+        );
+    }
+
+    #[test]
+    fn non_predicate_permutation_is_out_of_scope() {
+        let decl = "func PickLaw: pick(y,x) -> set equals x;";
+        let client = format!("import .laws; definition let x,y be set; {decl} end;");
+        refusal(
+            &client,
+            CYCLE,
+            "checker.definition.loci",
+            "client",
+            "definition",
+            decl,
+        );
+    }
+
+    #[test]
+    fn structure_formals_stay_outside_comparison() {
+        let decl = "pred KeepLaw: keeps(k,j) means j = j;";
+        let client = format!(
+            "import .laws; definition struct Cage where field grain -> set; end; end;
+            definition let j be set; let k be Cage; {decl} end;"
+        );
+        refusal(
+            &client,
+            CYCLE,
+            "unsupported definition context",
+            "client",
+            "definition",
+            decl,
+        );
+    }
+
+    #[test]
+    fn root_requires_original_owner_source_and_inverse() {
+        let laws = format!(
+            "{CYCLE} definition let a,b,c,d,e be set;
+            pred OtherLaw: other(a,b,e,c,d) means e in c; end;"
+        );
+        let graph = load_with_laws(CLIENT, &laws).unwrap();
+        let origin = compare(&graph).items()[0].symbol.clone();
+        let (source, symbols) = graph.source(origin.module()).unwrap();
+        let mut d = Definitions::new(source);
+        d.comparison = Some(&graph);
+        read_definitions(&mut d, symbols, None, &[], None, &mut vec![]).unwrap();
+        let call = |d: &Definitions<'_, '_>| {
+            let args = (0..5).map(|v| (Var(v), Radix::Set)).collect();
+            d.predicate_call(("orbit", None), args, false)
+        };
+        let expected = App(0, vec![Var(0), Var(1), Var(3), Var(4), Var(2)]);
+        assert_eq!(call(&d).unwrap(), expected);
+        let mut order = d.roots[0].order.take().unwrap();
+        assert_eq!(order.owner, origin);
+        assert_eq!(order.written_to_declared, [0, 1, 4, 2, 3]);
+        assert_eq!(order.declared_to_written, [0, 1, 3, 4, 2]);
+        assert_eq!(call(&d).unwrap_err(), "checker.definition.loci");
+        d.roots[0].order = d.roots[1].order.take();
+        assert_eq!(call(&d).unwrap_err(), "checker.definition.loci");
+        order.source = graph.source(graph.entry()).unwrap().0.source_id();
+        d.roots[0].order = Some(order);
+        assert_eq!(call(&d).unwrap_err(), "checker.definition.loci");
+        let order = d.roots[0].order.as_mut().unwrap();
+        order.source = source.source_id();
+        order.declared_to_written.swap(2, 3);
+        assert_eq!(call(&d).unwrap_err(), "checker.definition.loci");
     }
 }
 
