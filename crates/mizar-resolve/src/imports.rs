@@ -1734,12 +1734,19 @@ impl<'a> ImportPathResolver<'a> {
                     None,
                 );
             };
+            let remaining = components[1..].to_vec();
+            let binding = ImportPathPartialCandidate::new(
+                Some(NamespaceRoot::PackageName),
+                vec![components[0].clone()],
+                Some(package.clone()),
+                remaining.clone(),
+            );
             return self.resolve_package_module(
                 candidate,
                 package.clone(),
-                components[1..].to_vec(),
+                remaining,
                 alias,
-                None,
+                Some(binding),
             );
         }
         if let Some(root) = reserved_namespace_root(&components[0]) {

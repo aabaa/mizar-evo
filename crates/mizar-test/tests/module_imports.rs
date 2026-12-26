@@ -2625,6 +2625,58 @@ theorem T: for X being set holds X A.c= X & X B.c= X by A.SubsetDef,B.SubsetDef;
     }
 }
 
+#[test]
+fn locked_imports_keep_cargo_roots_separate_from_module_aliases() {
+    use mizar_resolve::module_index::NamespaceRoot;
+
+    let w = Workspace::new();
+    let producer = "definition func FloorDef: floor_unit -> set equals {}; end;";
+    for dir in ["v1", "v2"] {
+        fs::create_dir(w.root.join(format!("{dir}/src/geometry"))).unwrap();
+        w.write(&format!("{dir}/src/geometry/bounds.miz"), producer);
+    }
+    let client = "import modern.geometry.bounds as Recent, old.geometry.bounds as Prior;
+import core as Basis;
+theorem Compare: Recent.floor_unit = Prior.floor_unit;";
+    w.write("app/src/client.miz", client);
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let warm = w.load(client, &saved_summaries(&cold)).unwrap();
+    for graph in [&cold, &warm] {
+        let refs = check_module_references(graph).unwrap();
+        let [recent, prior, core] = graph.imports().resolution().resolved() else {
+            panic!("expected three imports")
+        };
+        assert_eq!(core.target(), &ModuleId::language_core().unwrap());
+        assert!(core.binding().is_none());
+        assert_ne!(recent.target().package(), prior.target().package());
+        assert_eq!(refs.len(), 2);
+        let mut uses = refs.iter();
+        for (import, alias, root, version) in [
+            (recent, "Recent", "modern", "2.0.0"),
+            (prior, "Prior", "old", "1.0.0"),
+        ] {
+            let (_, entry) = uses.next().unwrap();
+            let NameResolution::Resolved(target) = entry.resolution() else {
+                panic!("expected an imported functor")
+            };
+            assert_eq!(target.symbol().module(), import.target());
+            assert_eq!(import.alias(), alias);
+            let (_, summary) = graph
+                .imports()
+                .visible_surfaces()
+                .unwrap()
+                .find(|(binding, _)| *binding == import)
+                .unwrap();
+            assert_eq!(summary.module.package_version.as_deref(), Some(version));
+            let binding = import.binding().expect("missing Cargo root binding");
+            assert_eq!(binding.namespace_root(), Some(NamespaceRoot::PackageName));
+            assert_eq!(binding.matched_prefix(), &[root]);
+            assert_eq!(binding.package(), Some(target.symbol().module().package()));
+            assert_eq!(binding.remaining_components(), &["geometry", "bounds"]);
+        }
+    }
+}
+
 // EN §§11.2, 12.3–6, 16.1–2. A visible label does not establish its proposition.
 #[test]
 fn lemma_interfaces_preserve_status_and_citation_identity_without_proof() {
