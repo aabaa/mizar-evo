@@ -8012,7 +8012,23 @@ impl<'a> VariableResolveState<'a> {
             | SurfaceNodeKind::TermDefiniens => {
                 let child = first_term_like_child(self.ast, node)
                     .ok_or(SourceVariableScopeError::InvalidShape)?;
-                self.parse_term(child.id())
+                let mut term = self.parse_term(child.id())?;
+                if matches!(view.kind(), SurfaceNodeKind::ParenthesizedTerm) {
+                    // Grouping owns the outer site. The reference still identifies
+                    // the inner variable or callee.
+                    match &mut term {
+                        SourceVariableTerm::Binding {
+                            node: site, range, ..
+                        }
+                        | SourceVariableTerm::InlineFunctor {
+                            node: site, range, ..
+                        } => {
+                            *site = node;
+                            *range = view.range();
+                        }
+                    }
+                }
+                Ok(term)
             }
             SurfaceNodeKind::TermReference => {
                 let reference = self
