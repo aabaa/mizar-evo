@@ -4465,21 +4465,35 @@ fn validate_source_type(parts: &TypedAstParts) -> Result<(), TypedAstError> {
                 .nodes
                 .node(head_site)
                 .ok_or(TypedAstError::InvalidSourceType)?;
-            let type_context = if parts.nodes.iter().any(|(_, segment)| {
-                matches!(
-                    (&declaration.role, segment.kind.as_str()),
-                    (
-                        SourceBindingSiteRole::QuantifierBinder,
-                        "QuantifierVariableSegment"
-                    ) | (SourceBindingSiteRole::ProofLet, "QualifiedVariableSegment")
-                ) && segment.children.contains(&declaration.site.node())
-                    && !segment.children.iter().any(|id| {
-                        parts
-                            .nodes
-                            .node(*id)
-                            .is_some_and(|node| node.kind.as_str() == "TypeExpression")
-                    })
-            }) {
+            let segment_kind = match declaration.role {
+                SourceBindingSiteRole::QuantifierBinder => Some("QuantifierVariableSegment"),
+                SourceBindingSiteRole::ProofLet => Some("QualifiedVariableSegment"),
+                _ => None,
+            };
+            let omitted = if let Some(kind) = segment_kind {
+                let mut segments = parts.nodes.iter().filter(|(_, segment)| {
+                    segment.kind.as_str() == kind
+                        && segment.children.contains(&declaration.site.node())
+                });
+                let (_, segment) = segments.next().ok_or(TypedAstError::InvalidSourceType)?;
+                let mut written = segment.children.iter().filter(|id| {
+                    parts
+                        .nodes
+                        .node(**id)
+                        .is_some_and(|node| node.kind.as_str() == "TypeExpression")
+                });
+                let first = written.next();
+                if segments.next().is_some()
+                    || written.next().is_some()
+                    || first.is_some_and(|id| *id != site || segment.children.last() != Some(id))
+                {
+                    return Err(invalid);
+                }
+                first.is_none()
+            } else {
+                false
+            };
+            let type_context = if omitted {
                 let mut defaults = context.declarations().iter().filter(|(_, hint)| {
                     hint.role == crate::source_context::SourceBindingSiteRole::ReserveDefault
                         && hint.spelling == declaration.spelling
@@ -6202,6 +6216,57 @@ pub(crate) mod tests {
             ));
         let final_result = task257b5_native_replay(&baseline, expressions);
         (lower, final_result)
+    }
+
+    #[test]
+    fn native_explicit_segments_keep_their_own_written_type() {
+        for word in ["set", "object"] {
+            let text = format!(
+                "theorem Sites: for a, b being {word}, c being {word} holds a = a proof let a, b be {word}, c be {word}; thus a = a; end;"
+            );
+            task257b5_native_case(&text, |_, parts, _, _, _| {
+                let pristine = TypedAst::try_new(parts.clone()).unwrap();
+                let types = parts.source_type.as_ref().unwrap();
+                let sites = types
+                    .applications()
+                    .iter()
+                    .map(|(_, app)| types.expressions().get(app.root()).unwrap().site().node())
+                    .collect::<Vec<_>>();
+                assert_eq!(sites.len(), 6);
+                for (kind, group) in ["QuantifierVariableSegment", "QualifiedVariableSegment"]
+                    .into_iter()
+                    .zip(sites.as_chunks::<3>().0)
+                {
+                    assert_eq!(group[0], group[1]);
+                    assert_ne!(group[0], group[2]);
+                    let mut nodes = parts
+                        .nodes
+                        .iter()
+                        .map(|(_, n)| n.clone())
+                        .collect::<Vec<_>>();
+                    assert_eq!(
+                        nodes[group[0].index()].links.context,
+                        nodes[group[2].index()].links.context
+                    );
+                    let mut segments = nodes.iter_mut().filter(|n| n.kind.as_str() == kind);
+                    assert_eq!(segments.next().unwrap().children.last(), Some(&group[0]));
+                    let later = segments.next().unwrap().children.last_mut().unwrap();
+                    assert_eq!(*later, group[2]);
+                    *later = group[0];
+
+                    let mut changed = parts.clone();
+                    changed.nodes = TypedArena::try_new(parts.nodes.root(), nodes).unwrap();
+                    assert_eq!(
+                        TypedAst::try_new(changed.clone()).map(|_| ()),
+                        Err(TypedAstError::InvalidSourceType),
+                        "{word} {kind}"
+                    );
+                    changed.source_type = None;
+                    TypedAst::try_new(changed).unwrap();
+                    assert_eq!(TypedAst::try_new(parts.clone()).unwrap(), pristine);
+                }
+            });
+        }
     }
 
     #[test]
