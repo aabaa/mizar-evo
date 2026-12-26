@@ -3670,8 +3670,8 @@ pub(crate) mod imported_native_frontend_cache_tests {
         assert_eq!(
             legacy.digest,
             Hash::from_bytes([
-                6, 156, 34, 55, 95, 216, 245, 183, 238, 71, 214, 110, 244, 61, 98, 56, 65, 74, 107,
-                103, 18, 155, 84, 42, 64, 29, 21, 57, 4, 219, 192, 238,
+                200, 201, 79, 61, 197, 226, 189, 19, 141, 243, 5, 181, 207, 9, 18, 179, 208, 172,
+                62, 79, 115, 240, 139, 184, 188, 203, 128, 141, 237, 158, 254, 41,
             ])
         );
         let CacheKeyBuildOutcome::Cacheable(key) = CacheKeyBuilder::new(request).build() else {

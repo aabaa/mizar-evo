@@ -15354,6 +15354,10 @@ impl Parser {
                 if self.is_reserved_symbol_at(cursor, symbol) {
                     return Some(cursor);
                 }
+                // An equality inside a compact statement's proof belongs to its own statement.
+                if matches!(symbol, "=" | ".=") && self.is_reserved_word_at(cursor, "proof") {
+                    return None;
+                }
                 if cursor > position
                     && (self.is_semicolon_at(cursor)
                         || self.is_end_keyword_at(cursor)
