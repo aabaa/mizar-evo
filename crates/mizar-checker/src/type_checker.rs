@@ -27473,7 +27473,9 @@ fn projected_binding_kind(kind: SourceVariableBindingKind) -> BindingKind {
     match kind {
         SourceVariableBindingKind::Reserve => BindingKind::ReservedVariable,
         SourceVariableBindingKind::Quantifier => BindingKind::QuantifierBinder,
-        SourceVariableBindingKind::Let => BindingKind::LetBinding,
+        SourceVariableBindingKind::Let | SourceVariableBindingKind::AlgorithmLocal => {
+            BindingKind::LetBinding
+        }
         SourceVariableBindingKind::FunctionBinder => BindingKind::FunctionBinder,
         SourceVariableBindingKind::Set
         | SourceVariableBindingKind::Reconsider
@@ -27481,7 +27483,8 @@ fn projected_binding_kind(kind: SourceVariableBindingKind) -> BindingKind {
         SourceVariableBindingKind::InlineFunctor | SourceVariableBindingKind::InlinePredicate => {
             BindingKind::LocalAbbreviation
         }
-        SourceVariableBindingKind::InlineParameter => BindingKind::DefinitionParameter,
+        SourceVariableBindingKind::InlineParameter
+        | SourceVariableBindingKind::DefinitionParameter => BindingKind::DefinitionParameter,
         SourceVariableBindingKind::ComprehensionGenerator => BindingKind::QuantifierBinder,
         SourceVariableBindingKind::GivenWitness | SourceVariableBindingKind::ConsiderWitness => {
             BindingKind::GivenWitness

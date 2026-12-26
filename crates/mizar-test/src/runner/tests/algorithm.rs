@@ -12373,6 +12373,63 @@ fn unary_child_request_keeps_old_lowering_and_direct_return_vc_boundaries() {
 }
 
 #[test]
+fn algorithm_occurrence_projection_keeps_written_binding_roles() {
+    use mizar_checker::binding_env::{BinderIdentity, BindingKind as K};
+    use mizar_checker::type_checker::{SourceVariableSemanticsChecker, check_source_algorithm_types};
+    use mizar_resolve::names::{SourceVariableBindingKind as B, SourceVariableScopeError, SourceVariableScopeResolver};
+
+    // EN 20.2.4: the loop variable is local even when the domain is unclassified.
+    let escaped = "definition let pool be object; algorithm scan(pool) -> object do for elem in pool do assert elem = elem; end; return elem; end; end;";
+    let (source, typed, symbols, _) = source_registration_formula_inputs(escaped, "roles", "escape", 0);
+    assert_eq!(
+        SourceVariableScopeResolver::resolve_algorithm_occurrences(&source, symbols.env()),
+        Err(SourceVariableScopeError::UnresolvedReference)
+    );
+    assert_eq!(
+        check_source_algorithm_types(&source, &typed, symbols.env()).err().unwrap(),
+        "algorithms.unsupported_source_types"
+    );
+
+    // EN 20.1.1–3: ordinary declarations include a shadow and a local named result.
+    let shadow = "definition let seed be object; algorithm stash(seed) -> object ensures result = seed do var seed := seed; const result := seed; return result; end; end;";
+    let loop_body = escaped.replace("return elem", "return pool");
+    for (text, names, generated) in [
+        (shadow, &["seed", "seed", "result"][..], 1),
+        (loop_body.as_str(), &["pool", "elem"][..], 0),
+    ] {
+        let (source, typed, symbols, _) = source_registration_formula_inputs(text, "roles", "written", 0);
+        let scope = SourceVariableScopeResolver::resolve_algorithm_occurrences(&source, symbols.env()).unwrap();
+        let checked = check_source_algorithm_types(&source, &typed, symbols.env()).unwrap();
+        let typed_rows = checked.bindings().bindings();
+        assert_eq!(typed_rows.iter().filter(|(_, row)| row.kind == K::Generated).count(), generated);
+        let mut ordinary = typed_rows.iter().filter(|(_, row)| row.kind != K::Generated);
+        assert_eq!(scope.bindings().len(), names.len());
+        let env = SourceVariableSemanticsChecker::occurrence_binding_env(&scope);
+        let mut projected = env.bindings().iter();
+        for (i, (binding, name)) in scope.bindings().iter().zip(names).enumerate() {
+            let (role, kind) = if i == 0 {
+                (B::DefinitionParameter, K::DefinitionParameter)
+            } else {
+                (B::AlgorithmLocal, K::LetBinding)
+            };
+            let range = binding.range();
+            assert_eq!(&text[range.start..range.end], *name);
+            assert_eq!(binding.kind(), role);
+            let (_, actual) = ordinary.next().unwrap();
+            assert_eq!((actual.kind, actual.declaration_range), (kind, range));
+            let (_, row) = projected.next().unwrap();
+            assert_eq!((row.kind, row.spelling.as_str(), row.declaration_range), (kind, *name, range));
+            assert_eq!(row.identity, BinderIdentity::ResolverLocal {
+                scope: binding.scope().clone(),
+                ordinal: binding.ordinal(),
+                declaration_range: range,
+            });
+        }
+        assert!(ordinary.next().is_none() && projected.next().is_none());
+    }
+}
+
+#[test]
 fn algorithm_ordinary_occurrences_preserve_source_binding_targets() {
     use mizar_checker::binding_env::BindingKind;
     use mizar_checker::type_checker::{TermReference, TermStatus, TypeHeadRef};
