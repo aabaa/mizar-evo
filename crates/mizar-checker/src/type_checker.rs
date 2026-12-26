@@ -27435,6 +27435,12 @@ fn project_binding_env(
                 .map(|capture| {
                     let captured = scope_binding(scope, *capture)
                         .expect("authenticated resolver capture must target a binding");
+                    if captured.kind() == SourceVariableBindingKind::Reserve {
+                        return BinderIdentity::ReservedVariable {
+                            spelling: captured.spelling().to_owned(),
+                            declaration_range: captured.range(),
+                        };
+                    }
                     BinderIdentity::ResolverLocal {
                         scope: captured.scope().clone(),
                         ordinal: captured.ordinal(),

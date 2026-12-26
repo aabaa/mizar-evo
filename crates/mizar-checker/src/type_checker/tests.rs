@@ -25,6 +25,48 @@ use mizar_session::{
 use mizar_syntax as syntax;
 include!("../../tests/support/source_variable_semantics_unit.rs");
 
+#[test]
+fn inline_captures_keep_projected_identities_across_reserve_shadowing() {
+    use SourceVariableBindingKind as Kind;
+
+    let text = "reserve r for object;
+theorem Capture: thesis proof
+  deffunc F(n be object) -> object equals r;
+  let r be object;
+  defpred P(n be object) means n = r;
+  thus thesis;
+end;
+";
+    let (ast, symbols, source) = source_functor_definition_cycles::parsed(text);
+    let scope = SourceVariableScopeResolver::resolve_proof_bindings(SourceVariableScopeInput::new(
+        &ast,
+        source.module(),
+        &symbols,
+    ))
+    .unwrap();
+    mizar_resolve::symbols::validate_source_proof_occurrences(&source, &symbols, &scope).unwrap();
+    let env = SourceVariableSemanticsChecker::occurrence_binding_env(&scope);
+    let [reserve, functor, _, local, predicate, _] = scope.bindings() else {
+        panic!("unexpected bindings: {:?}", scope.bindings());
+    };
+    assert_eq!((reserve.kind(), local.kind()), (Kind::Reserve, Kind::Let));
+    assert_eq!((reserve.spelling(), local.spelling()), ("r", "r"));
+    assert_eq!(functor.captures(), &[reserve.id()]);
+    assert_eq!(predicate.captures(), &[local.id()]);
+    let projected =
+        |id: SourceVariableBindingId| env.bindings().get(BindingId::new(id.index())).unwrap();
+    let outer = &projected(reserve.id()).identity;
+    let inner = &projected(local.id()).identity;
+    assert!(matches!(outer, BinderIdentity::ReservedVariable { .. }));
+    assert!(matches!(inner, BinderIdentity::ResolverLocal { .. }));
+    for (definition, target) in [(predicate, inner), (functor, outer)] {
+        assert_eq!(
+            projected(definition.id()).captured.identities(),
+            std::slice::from_ref(target)
+        );
+    }
+}
+
 fn perf_b04_shared_table(depth: usize, attributes: bool) -> NormalizedTypeTable {
     let source = source_id();
     let mut table = NormalizedTypeTable::new();
@@ -7977,7 +8019,7 @@ mod source_functor_definition_cycles {
         }
     }
 
-    fn parsed(text: &str) -> (SurfaceAst, SymbolEnv, SurfaceResolvedArena) {
+    pub(super) fn parsed(text: &str) -> (SurfaceAst, SymbolEnv, SurfaceResolvedArena) {
         let root = std::env::temp_dir().join(format!(
             "mizar-checker-cycles-{}-{}",
             std::process::id(),
