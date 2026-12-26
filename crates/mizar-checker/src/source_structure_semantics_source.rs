@@ -1131,11 +1131,15 @@ fn extract_term(
                 {
                     return Err("ambiguous or unavailable outer forgetting".into());
                 }
+                let receiver_range = first_descendant(ast, node, |kind| {
+                    matches!(kind, SurfaceNodeKind::PathSegment)
+                })
+                .map_or(node.range, |segment| segment.range);
                 let subject = SourceStructureTerm::Variable {
                     symbol: variable.symbol.clone(),
                     spelling: receiver.into(),
-                    source_range: node.range,
-                    source_ordinal: node.range.start,
+                    source_range: receiver_range,
+                    source_ordinal: receiver_range.start,
                     recovered: false,
                 };
                 let target = SourceStructureType::Structure {

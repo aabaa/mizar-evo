@@ -407,6 +407,55 @@ definition let child be PropertyChild; property child.answer equals child.value;
     }
 
     #[test]
+    fn m_view_forgetting_retains_receiver_occurrences() {
+        use mizar_checker::source_structure_semantics::SourceStructureViewOperation::Forget;
+
+        let source = "definition
+ struct OriginBase where field item -> set; end;
+ struct OriginLeaf where field item -> set; field extra -> set; end;
+ inherit OriginLeaf extends OriginBase;
+end;
+theorem ReceiverSites: for payload being OriginLeaf holds the OriginBase of payload = payload.OriginBase
+proof
+ let payload be OriginLeaf;
+ thus the OriginBase of payload = payload.OriginBase;
+end;";
+        let checked = m_view_source_output(source).unwrap();
+        assert!(checked.diagnostics().is_empty());
+        let [binding] = checked.variable_declarations() else { panic!("one receiver binding") };
+        let [base, leaf] = checked.structures() else { panic!("two structures") };
+        assert_eq!(binding.ty().symbol(), Some(leaf.symbol()));
+        let [claim] = checked.claims() else { panic!("one theorem") };
+        let [conclusion] = claim.conclusions() else { panic!("one conclusion") };
+        let mut terms = checked.terms().iter();
+        let mut uses = source.match_indices("payload");
+        for equality in [claim.proposition(), conclusion] {
+            uses.next().unwrap(); // Quantifier or proof let.
+            for (term, written) in [
+                (equality.left(), "the OriginBase of payload"),
+                (equality.right(), "payload.OriginBase"),
+            ] {
+                assert_eq!(terms.next(), Some(term));
+                let SourceStructureTerm::View { subject, target, operation: Forget, .. } = term else {
+                    panic!("explicit forgetting")
+                };
+                assert_eq!(target.symbol(), Some(base.symbol()));
+                let SourceStructureTerm::Variable { symbol, spelling, .. } = subject.as_ref() else {
+                    panic!("variable receiver")
+                };
+                assert_eq!(symbol, binding.symbol());
+                assert_eq!(spelling, "payload");
+                let (start, name) = uses.next().unwrap();
+                let outer = start - written.find(name).unwrap();
+                assert_eq!(term.source_range(), normalizer_range(checked.source_id(), outer, outer + written.len()));
+                assert_eq!(subject.source_ordinal(), start);
+                assert_eq!(subject.source_range(), normalizer_range(checked.source_id(), start, start + name.len()));
+            }
+        }
+        assert!(terms.next().is_none() && uses.next().is_none());
+    }
+
+    #[test]
     fn m_view_composition_forgetting_and_storage_are_distinct() {
         let chain = "definition
  struct RootView where field root -> set; end;
