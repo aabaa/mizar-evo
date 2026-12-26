@@ -868,7 +868,11 @@ impl<'a, 'collector> ProofLabelCollectionState<'a, 'collector> {
                     owner_occurrence,
                     statement_ordinal,
                     if branch { &branch_scope } else { scope },
-                    &statement_relative_path,
+                    if branch {
+                        &statement_relative_path
+                    } else {
+                        relative_proof_path
+                    },
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
