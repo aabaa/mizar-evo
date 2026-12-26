@@ -245,6 +245,11 @@ fn driver_source_surface_matches_completed_tasks() {
     let source_files = rust_source_files(&root);
     let expected_files = vec![
         root.join("src/bin/cargo-mizar.rs"),
+        root.join("src/bin/mizar-x1-observe/atp.rs"),
+        root.join("src/bin/mizar-x1-observe/main.rs"),
+        root.join("src/bin/mizar-x1-observe/plan.rs"),
+        root.join("src/bin/mizar-x1-observe/source.rs"),
+        root.join("src/bin/mizar-x1-observe/theorems.rs"),
         root.join("src/cli/output.rs"),
         root.join("src/cli.rs"),
         root.join("src/driver/event_log.rs"),

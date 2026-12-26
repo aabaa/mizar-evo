@@ -126,6 +126,7 @@ fn atp_lib_exposes_only_spec_backed_modules() {
 
 pub mod backend;
 pub mod instance_finder;
+pub mod observation;
 pub mod portfolio;
 pub mod problem;
 pub mod property_encoding;
@@ -158,6 +159,7 @@ pub mod translator;
             "src/backend.rs",
             "src/instance_finder.rs",
             "src/lib.rs",
+            "src/observation.rs",
             "src/portfolio/tests.rs",
             "src/portfolio.rs",
             "src/problem/tests.rs",
@@ -195,6 +197,7 @@ fn atp_crate_tree_contains_only_current_spec_backed_files() {
             "src/backend/tests.rs",
             "src/instance_finder.rs",
             "src/lib.rs",
+            "src/observation.rs",
             "src/portfolio.rs",
             "src/portfolio/tests.rs",
             "src/problem.rs",

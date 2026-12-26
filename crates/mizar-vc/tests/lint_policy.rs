@@ -120,7 +120,8 @@ fn vc_lib_exposes_only_current_spec_backed_modules() {
             "8: pub mod discharge;",
             "9: pub mod generator;",
             "10: pub mod kernel_evidence_handoff;",
-            "11: pub mod vc_ir;",
+            "11: pub mod observation;",
+            "12: pub mod vc_ir;",
         ],
         "{} must expose only the current spec-backed modules until later module \
          specs exist; found:\n{}",
@@ -136,12 +137,17 @@ fn vc_lib_exposes_only_current_spec_backed_modules() {
             "src/generator.rs",
             "src/kernel_evidence_handoff.rs",
             "src/lib.rs",
+            "src/observation/theorems.rs",
+            "src/observation.rs",
             "src/vc_ir.rs",
         ],
         "task 31 owns the exact Task-180 private generator leaf; later private VC modules \
          must wait for their task-scoped specs, found {source_files:?}"
     );
     for spec in [
+        workspace_root().join("doc/design/x1_stage1_preparation.md"),
+        workspace_root().join("doc/design/task_contracts/en/X1-STAGE1-PREP.md"),
+        workspace_root().join("doc/design/task_contracts/ja/X1-STAGE1-PREP.md"),
         workspace_root().join("doc/design/mizar-vc/en/dependency_slice.md"),
         workspace_root().join("doc/design/mizar-vc/ja/dependency_slice.md"),
         workspace_root().join("doc/design/mizar-vc/en/discharge.md"),

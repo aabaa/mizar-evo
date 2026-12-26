@@ -1,5 +1,6 @@
 [package]
 name = "mizar-driver"
+default-run = "cargo-mizar"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -8,6 +9,10 @@ repository.workspace = true
 [lib]
 name = "mizar_driver"
 path = "src/lib.rs"
+
+[[bin]]
+name = "mizar-x1-observe"
+path = "src/bin/mizar-x1-observe/main.rs"
 
 [lints]
 workspace = true
