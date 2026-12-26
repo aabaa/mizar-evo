@@ -453,6 +453,59 @@ fn native_proof_organization_keeps_now_hereby_suppose_and_hence_scopes_distinct(
 }
 
 #[test]
+fn now_label_and_same_spelled_body_label_resolve_to_distinct_declarations() {
+    let text = concat!(
+        "theorem Outer: 0 = 0 proof\n",
+        "  N: now\n    N: 0 = 0 by N;\n    thus 0 = 0 by N;\n  end;\n",
+        "  thus 0 = 0 by N;\nend;\n",
+        "theorem Later: 0 = 0 proof thus 0 = 0 by N; end;\n",
+    );
+    let (_, module, namespace, symbols, native) = parsed_private_theorem_fixture(text);
+    let ast = crate::symbols::validated_source_symbol_ast(&native, &symbols).unwrap();
+    let collector = ProofLabelSourceCollector::new(
+        &ast,
+        &module,
+        namespace.clone(),
+        symbols.contributions().by_source(ast.source_id)[0].id(),
+        &native,
+    )
+    .unwrap();
+    for collection in [
+        collector.collect_with_proof_organization().unwrap(),
+        collector
+            .collect_with_native_proof_organization(&symbols)
+            .unwrap(),
+    ] {
+        let result = LabelResolver::new(collection.projections()).resolve(
+            &module,
+            &namespace,
+            collection.references(),
+        );
+        assert!(result.diagnostics().is_empty());
+        assert_eq!(result.ids().len(), 4);
+        assert_unresolved_label(&result, 0, LabelExpectation::ProofOrTheorem, "N");
+        assert_unresolved_label(&result, 3, LabelExpectation::ProofOrTheorem, "N");
+        for (index, declaration) in [(1, "N: 0"), (2, "N: now")] {
+            let entry = result.table().get(result.ids()[index]).unwrap();
+            let LabelResolution::Resolved(target) = entry.resolution() else {
+                panic!("expected citation of {declaration}");
+            };
+            let label = result.index().get(target.origin()).unwrap();
+            let start = text.find(declaration).unwrap();
+            assert_eq!(
+                label.origin().anchor(),
+                &SourceAnchor::Range(range(ast.source_id, start, start + 1))
+            );
+        }
+        assert_resolved_label(
+            &result,
+            2,
+            "proof-step-v1|package=3:pkg|module=4:main|contribution=0|owner-kind=theorem|owner=5:Outer|owner-occurrence=0|proof-path=0:|label=1:N|label-occurrence=0",
+        );
+    }
+}
+
+#[test]
 fn native_proof_organization_retains_whole_old_seed_without_registration_owner() {
     let (ast, module, namespace, symbols, native) = parsed_private_theorem_fixture(include_str!(
         "../../../../tests/miz/fail/types/fail_types_reconsider_omitted_justification_001.miz"
