@@ -1176,6 +1176,80 @@ fn arena_registration_owner_preserves_foreign_augmented_recovered_and_profile_er
 }
 
 #[test]
+fn grouped_let_conditions_follow_the_last_binding() {
+    use mizar_checker::type_checker::{SourceVariableSemanticsChecker, SourceVariableSemanticsInput};
+    use mizar_frontend::lexing::{LexingDiagnosticKind, ScopeSkeletonDiagnosticCode};
+    use mizar_frontend::orchestration::{DiagnosticCode, DiagnosticLocation};
+    use mizar_resolve::names::{SourceVariableScopeInput, SourceVariableScopeResolver, SourceVariableStatement};
+
+    let mixed = "reserve t for object;
+theorem Group: for v being set holds v = v
+proof
+  let p,q be set, r being object, t such that A: p = t;
+  let s be set such that B: p = t;
+end;";
+    let shared = "theorem Shared: for v being set holds v = v
+proof
+  let a,b be set;
+  let x,y be set such that x = y;
+end;";
+    let refused = "theorem Refused: for v being set holds v = v
+proof
+  let a be set such that A: a = a;
+  let b,a be set such that B: b = b;
+  let c be set such that C: c = c;
+end;";
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for (text, names, conditioned, fact) in [
+        (mixed, &["p", "q", "r", "t", "s"][..], &["t", "s"][..], "p = t"),
+        (shared, &["a", "b", "x", "y"][..], &["y"][..], "x = y"),
+        (refused, &["a", "b", "a", "c"][..], &["a", "a", "c"][..], "a = a"),
+    ] {
+        let (frontend, source, collected) = source_registration_owner_inputs(text, "let-conditions", "main", 0);
+        assert!(collected.diagnostics().is_empty(), "{:?}", collected.diagnostics());
+        let scope = SourceVariableScopeResolver::resolve(SourceVariableScopeInput::new(
+            frontend.ast.as_ref().unwrap(), source.module(), collected.env(),
+        )).unwrap();
+        let checked = SourceVariableSemanticsChecker::check(SourceVariableSemanticsInput::new(&scope));
+        if text == refused {
+            let [duplicate] = frontend.diagnostics.as_slice() else { panic!("expected duplicate binding") };
+            let offset = text.find("b,a").unwrap() + 2;
+            assert_eq!(duplicate.code, DiagnosticCode::Lexing(LexingDiagnosticKind::ScopeSkeleton(
+                ScopeSkeletonDiagnosticCode::DuplicateBindingName,
+            )));
+            assert_eq!(duplicate.location, DiagnosticLocation::SourceRange(range(scope.source_id(), offset, offset + 1)));
+            let [error] = checked.diagnostics() else { panic!("expected duplicate generalization") };
+            let start = text.find("let b").unwrap();
+            let end = start + text[start..].find(';').unwrap() + 1;
+            assert_eq!(error.detail_key(), "variables.let.duplicate_generalization");
+            assert_eq!(error.source_range(), range(scope.source_id(), start, end));
+        } else {
+            assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+            assert!(checked.diagnostics().is_empty());
+        }
+        let facts = checked.assumptions().iter().map(|f| f.range()).collect::<Vec<_>>();
+        let ranges = text.match_indices(fact).map(|(start, value)| {
+            range(scope.source_id(), start, start + value.len())
+        }).collect::<Vec<_>>();
+        let mut owners = Vec::new();
+        assert_eq!(scope.statements().len(), names.len());
+        for (statement, &name) in scope.statements().iter().zip(names) {
+            let SourceVariableStatement::Let { binding, condition, .. } = statement else {
+                panic!("unexpected statement {statement:?}");
+            };
+            assert_eq!(scope.bindings()[binding.index()].spelling(), name);
+            if condition.is_some() {
+                owners.push(name);
+            }
+        }
+        observed.push((owners, facts));
+        expected.push((conditioned.to_vec(), ranges));
+    }
+    assert_eq!(observed, expected);
+}
+
+#[test]
 fn normal_statement_profile_rejects_genuine_builtin_reference() {
     use mizar_artifact::{
         proof_witness::{ProofStatus, ProofWitnessError, builtin_proof_witness_ref_json},

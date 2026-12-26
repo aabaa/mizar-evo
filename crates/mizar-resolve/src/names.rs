@@ -7718,17 +7718,21 @@ impl<'a> VariableResolveState<'a> {
                     let bindings = self
                         .binding_ids_by_owner
                         .get(&node.id())
-                        .cloned()
                         .ok_or(SourceVariableScopeError::InvalidShape)?;
-                    let condition = first_formula_descendant(self.ast, node.id())
+                    let mut condition = first_formula_descendant(self.ast, node.id())
                         .map(|child| self.parse_formula(child.id()).map(Box::new))
                         .transpose()?;
-                    for binding in bindings {
+                    // The trailing condition is in scope only after the entire group.
+                    for &binding in bindings {
                         output.push(SourceVariableStatement::Let {
                             node: node.id(),
                             range: node.range(),
                             binding,
-                            condition: condition.clone(),
+                            condition: if bindings.last() == Some(&binding) {
+                                condition.take()
+                            } else {
+                                None
+                            },
                         });
                     }
                 }
