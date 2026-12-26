@@ -144,9 +144,10 @@ pub use core::{
 mod vc;
 pub use vc::{
     export_source_sequent, native_algorithm_vc_from_storage_bytes,
-    native_algorithm_vc_storage_bytes, native_theorem_discharge_from_storage_bytes,
-    native_theorem_discharge_storage_bytes, native_theorem_vc_from_storage_bytes,
-    native_theorem_vc_storage_bytes, source_sequent_validity_receipt,
+    native_algorithm_vc_storage_bytes, native_algorithm_vc_v2_from_storage_bytes,
+    native_theorem_discharge_from_storage_bytes, native_theorem_discharge_storage_bytes,
+    native_theorem_vc_from_storage_bytes, native_theorem_vc_storage_bytes,
+    source_sequent_validity_receipt,
 };
 mod candidate;
 pub use candidate::{

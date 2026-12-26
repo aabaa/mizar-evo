@@ -17502,6 +17502,7 @@ pub fn lower_source_algorithms(
                 .find_map(|token| match token.kind.as_str() {
                     r#"Token(SurfaceToken { kind: ReservedWord, text: "false" })"# => Some("0"),
                     r#"Token(SurfaceToken { kind: ReservedWord, text: "true" })"# => Some("1"),
+                    r#"Token(SurfaceToken { kind: Numeral, text: "0" })"# => Some("0"),
                     _ => None,
                 })
                 .ok_or_else(invalid)?;
@@ -17550,6 +17551,22 @@ pub fn lower_source_algorithms(
     let mut formulas = Vec::new();
     let mut binders = Vec::new();
     let mut slots = Vec::new();
+    let header = only(*algorithm_node, "AlgorithmParameters")?;
+    let [_, sites @ .., _] = node(header)?.children.as_slice() else {
+        return Err(invalid());
+    };
+    let mut positions = BTreeMap::new();
+    for (index, site) in sites.iter().step_by(2).enumerate() {
+        let term = terms
+            .get(term_ids.get(site).ok_or_else(invalid)?.index())
+            .ok_or_else(invalid)?;
+        let CoreTermSeedKind::Var(var) = term.kind else {
+            return Err(invalid());
+        };
+        if positions.insert(var, (index, *site)).is_some() {
+            return Err(invalid());
+        }
+    }
     for (binding, entry) in check.bindings().bindings().iter() {
         if entry.kind == BindingKind::Generated {
             continue;
@@ -17567,12 +17584,8 @@ pub fn lower_source_algorithms(
         };
         let (role, type_site) = match entry.kind {
             BindingKind::DefinitionParameter => {
-                let header = only(*algorithm_node, "AlgorithmParameters")?;
-                let site = node(header)?
-                    .children
-                    .iter()
-                    .find(|child| term_ids.contains_key(child))
-                    .copied()
+                let (_, site) = *positions
+                    .get(&CoreVarId::new(binding.index()))
                     .ok_or_else(invalid)?;
                 ("parameter", site)
             }
@@ -17684,9 +17697,20 @@ pub fn lower_source_algorithms(
             .find_map(|(id, entry)| (entry.kind == BindingKind::Generated).then_some(id.index()))
             .unwrap_or(check.bindings().bindings().len()),
     );
-    // These unary profiles share the parameter and result radix, even
-    // when a set-valued choice is widened on an object return.
-    let result_type = slots.first().ok_or_else(invalid)?.5.clone();
+    let result_head = only(result_node, "TypeHead")?;
+    let [radix] = node(result_head)?.children.as_slice() else {
+        return Err(invalid());
+    };
+    let result_type = match node(*radix)?.kind.as_str() {
+        r#"Token(SurfaceToken { kind: ReservedWord, text: "object" })"# => "object".to_owned(),
+        r#"Token(SurfaceToken { kind: ReservedWord, text: "set" })"# => "set".to_owned(),
+        // Only the separately checked Boolean profile has a named result mode.
+        "QualifiedSymbol" => match slots.as_slice() {
+            [(_, _, "parameter", _, _, ty), ..] if ty.starts_with("mode:") => (*ty).clone(),
+            _ => return Err(invalid()),
+        },
+        _ => return Err(invalid()),
+    };
     // Parameters, result, stored components and frozen tuple operands all
     // require the same complete guard, including literal-initialized locals.
     let mut declare = |var, class, role: &str, site, source: &CoreSourceRef, ty: &str| {
@@ -18044,6 +18068,10 @@ pub fn lower_source_algorithms(
             local_binders.insert(declaration, binder);
         }
     }
+    if params.len() != positions.len() {
+        return Err(invalid());
+    }
+    params.sort_by_key(|p| positions[&p.var].0);
     let statement_list = only(
         only(*algorithm_node, "AlgorithmBody")?,
         "AlgorithmStatementList",
@@ -18457,7 +18485,7 @@ pub fn lower_source_algorithms(
         });
         algorithms.source_map.obligation_sources.insert(id, source);
     }
-    CoreIr::try_new(CoreIrParts {
+    let mut core = CoreIr::try_new(CoreIrParts {
         source_id: checked.source_id(),
         module_id: checked.module_id().clone(),
         items: context.item_registry().items().clone(),
@@ -18473,7 +18501,195 @@ pub fn lower_source_algorithms(
         source_map: algorithms.source_map,
         diagnostics: algorithms.diagnostics,
     })
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    if positions.len() != 1
+        || (result_type == "object"
+            && matches!(node(statement_list)?.children.as_slice(), [id] if node(*id)?.kind.as_str() == "IfStatement"))
+    {
+        // Compare against Checker occurrences even when two sites read the same value.
+        for (_, term) in checked.terms().iter() {
+            let site = term.site.node();
+            let expected = match term.reference {
+                Some(TermReference::Binding(id)) => CoreTermKind::Var(CoreVarId::new(id.index())),
+                _ if term.kind == mizar_checker::type_checker::TermKind::Numeral
+                    && positions.is_empty() =>
+                {
+                    CoreTermKind::Numeral("0".into())
+                }
+                _ => return Err(invalid()),
+            };
+            if node(site)?.kind.as_str() == "Lvalue" {
+                if !core.algorithm_statements().iter().any(|(_, row)| {
+                    matches!(row.kind, CoreAlgorithmStmtKind::AssignLocal { target, .. } if CoreTermKind::Var(target) == expected)
+                        && row.source.provenance.iter().any(|p| p.key.as_str() == format!("algorithm/source-node#{}", site.index()))
+                }) {
+                    return Err(invalid());
+                }
+                continue;
+            }
+            let id = lowered.term_map[term_ids.get(&site).ok_or_else(invalid)?];
+            let actual = core.terms().get(id).ok_or_else(invalid)?;
+            if actual.kind != expected
+                || actual.source
+                    != source_with_provenance(
+                        CoreSourceRef::direct(range(site)?),
+                        &provenance(site),
+                    )
+            {
+                return Err(invalid());
+            }
+        }
+        // Check the edges as well as the term table. In particular, the two
+        // sides of x = x have distinct syntax identities.
+        let read = |site| -> Result<_, String> {
+            Ok(lowered.term_map[term_ids.get(&site).ok_or_else(invalid)?])
+        };
+        let formula = |site| -> Result<_, String> {
+            Ok(lowered.formula_map[formula_ids.get(&formula_site(site)?).ok_or_else(invalid)?])
+        };
+        let mut clauses = Vec::new();
+        for (site, syntax) in typed.iter() {
+            let clause = || formula(only(site, "FormulaExpression")?);
+            match syntax.kind.as_str() {
+                "BuiltinPredicateApplication" => {
+                    let [l, _, r] = syntax.children.as_slice() else {
+                        return Err(invalid());
+                    };
+                    let operand = |expression| {
+                        let [term] = node(expression)?.children.as_slice() else {
+                            return Err(invalid());
+                        };
+                        read(*term)
+                    };
+                    if core
+                        .formulas()
+                        .get(formula(site)?)
+                        .ok_or_else(invalid)?
+                        .kind
+                        != (CoreFormulaKind::Equals {
+                            left: operand(*l)?,
+                            right: operand(*r)?,
+                        })
+                    {
+                        return Err(invalid());
+                    }
+                }
+                "PrefixFormula(Not)" => {
+                    let [_, child] = syntax.children.as_slice() else {
+                        return Err(invalid());
+                    };
+                    if core
+                        .formulas()
+                        .get(formula(site)?)
+                        .ok_or_else(invalid)?
+                        .kind
+                        != CoreFormulaKind::Not(formula(*child)?)
+                    {
+                        return Err(invalid());
+                    }
+                }
+                "AlgorithmEnsuresClause" => clauses.push(clause()?),
+                "ReturnStatement"
+                | "AssignmentStatement"
+                | "VariableDeclaration"
+                | "AssertStatement"
+                | "WhileStatement"
+                | "IfStatement" => {
+                    let anchor = CoreSourceRef::direct(range(site)?).anchor;
+                    let (_, statement) = core
+                        .algorithm_statements()
+                        .iter()
+                        .find(|(_, s)| s.source.anchor == anchor)
+                        .ok_or_else(invalid)?;
+                    let valid = match (&statement.kind, syntax.kind.as_str()) {
+                        (CoreAlgorithmStmtKind::Return(Some(value)), "ReturnStatement")
+                        | (
+                            CoreAlgorithmStmtKind::AssignLocal { value, .. },
+                            "AssignmentStatement",
+                        ) => *value == read(term_node(site)?)?,
+                        (
+                            CoreAlgorithmStmtKind::Let {
+                                binder,
+                                value: Some(value),
+                                ghost,
+                            },
+                            "VariableDeclaration",
+                        ) => {
+                            let variable = only(site, "VariableBinding")?;
+                            let declaration =
+                                range(*node(variable)?.children.first().ok_or_else(invalid)?)?;
+                            let (id, binding) = check
+                                .bindings()
+                                .bindings()
+                                .iter()
+                                .find(|(_, row)| row.declaration_range == declaration)
+                                .ok_or_else(invalid)?;
+                            let keyword = |word: &str| {
+                                let token = format!(
+                                    "Token(SurfaceToken {{ kind: ReservedWord, text: {word:?} }})"
+                                );
+                                syntax.children.iter().any(|id| {
+                                    typed.node(*id).is_some_and(|n| n.kind.as_str() == token)
+                                })
+                            };
+                            binding.kind == BindingKind::LetBinding
+                                && binder.var == CoreVarId::new(id.index())
+                                && binder.source == CoreSourceRef::direct(declaration)
+                                && binder.source_name.as_ref() == Some(&binding.spelling)
+                                && binder.role.as_str()
+                                    == if keyword("const") {
+                                        "local:const"
+                                    } else {
+                                        "local:var"
+                                    }
+                                && *ghost == keyword("ghost")
+                                && *value == read(term_node(variable)?)?
+                        }
+                        (CoreAlgorithmStmtKind::Assert { formula }, "AssertStatement") => {
+                            *formula == clause()?
+                        }
+                        (CoreAlgorithmStmtKind::If { condition, .. }, "IfStatement") => {
+                            *condition == clause()?
+                        }
+                        (
+                            CoreAlgorithmStmtKind::While {
+                                condition,
+                                invariants,
+                                ..
+                            },
+                            "WhileStatement",
+                        ) => {
+                            *condition == clause()?
+                                && invariants.as_slice()
+                                    == [formula(only(
+                                        only(site, "LoopInvariantClause")?,
+                                        "FormulaExpression",
+                                    )?)?]
+                        }
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(invalid());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if core
+            .algorithms()
+            .iter()
+            .next()
+            .ok_or_else(invalid)?
+            .1
+            .contracts
+            .ensures
+            != clauses
+        {
+            return Err(invalid());
+        }
+        core.algorithm_source = Some(typed.clone());
+    }
+    Ok(core)
 }
 
 /// Lowers the authenticated bounded source theorem/lemma skeleton profile.

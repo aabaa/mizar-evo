@@ -14195,3 +14195,58 @@ mod variable_label_namespace_negative {
         }
     }
 }
+
+#[test]
+fn algorithm_object_arity_resolves_every_selected_header_in_source_order() {
+    use crate::names::{SourceVariableReferenceKind, SourceVariableScopeResolver};
+    for (declarations, header, expected) in [
+        ("let a,b,c be object;", "c,a,b", vec!["c", "a", "b"]),
+        ("let a be object; let b be object;", "b,a", vec!["b", "a"]),
+        ("let a be object;", "a", vec!["a"]),
+        ("", "", vec![]),
+    ] {
+        let returned = expected.first().copied().unwrap_or("0");
+        let text = format!(
+            "definition {declarations} algorithm idalgo({header}) -> object do return {returned}; end; end;"
+        );
+        let (_, _, _, env, arena) = parsed_private_theorem_fixture(&text);
+        let resolved =
+            SourceVariableScopeResolver::resolve_algorithm_occurrences(&arena, &env).unwrap();
+        assert_eq!(resolved.bindings().len(), expected.len());
+        let headers = resolved
+            .references()
+            .iter()
+            .filter(|entry| entry.kind() == SourceVariableReferenceKind::AlgorithmParameter)
+            .collect::<Vec<_>>();
+        assert_eq!(headers.len(), expected.len());
+        let mut ids = std::collections::BTreeSet::new();
+        for (entry, expected) in headers.into_iter().zip(expected) {
+            assert_eq!(entry.spelling(), expected);
+            assert!(ids.insert(entry.binding()));
+            assert_eq!(
+                resolved.bindings()[entry.binding().index()].spelling(),
+                expected
+            );
+            assert_eq!(&text[entry.range().start..entry.range().end], expected);
+        }
+    }
+}
+
+#[test]
+fn algorithm_object_arity_refuses_missing_duplicate_foreign_and_unavailable_inputs() {
+    use crate::names::SourceVariableScopeResolver;
+    for text in [
+        "definition let a,b be object; algorithm idalgo(a) -> object do return a; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,a) -> object do return a; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,c) -> object do return a; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,b) -> object do var x := y; var y := a; return x; end; end;",
+        "definition let a,b be set; algorithm idalgo(a,b) -> set do return a; end; end;",
+        "definition algorithm idalgo() -> object do return 1; end; end;",
+    ] {
+        let (_, _, _, env, arena) = parsed_private_theorem_fixture(text);
+        assert!(
+            SourceVariableScopeResolver::resolve_algorithm_occurrences(&arena, &env).is_err(),
+            "{text}"
+        );
+    }
+}

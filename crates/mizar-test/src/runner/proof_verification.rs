@@ -1051,11 +1051,22 @@ fn source_algorithm_vc_output(
     } else {
         "return"
     };
+    let (generation, schema) = if core.algorithm_source().is_some() {
+        (
+            GenerationSchemaVersion::new(mizar_vc::generator::ALGORITHM_GENERATION_V2),
+            VcSchemaVersion::new(mizar_vc::generator::ALGORITHM_VC_V2),
+        )
+    } else {
+        (
+            GenerationSchemaVersion::new(format!("mizar-vc-generation-step5c14-{profile}-v1")),
+            VcSchemaVersion::new(format!("mizar-vc-vcset-step5c14-{profile}-v1")),
+        )
+    };
     let vcs = mizar_vc::generator::generate_source_algorithm_postconditions(
         &core,
         snapshot_id(0),
-        &GenerationSchemaVersion::new(format!("mizar-vc-generation-step5c14-{profile}-v1")),
-        &VcSchemaVersion::new(format!("mizar-vc-vcset-step5c14-{profile}-v1")),
+        &generation,
+        &schema,
     )?;
     Ok((Some(core), vcs))
 }

@@ -5652,16 +5652,48 @@ impl SourceVariableScopeResolver {
                 radix(id, "object").map(|()| SourceVariableTypeRadix::Object)
             }
         };
-        let p = shape(
-            block,
-            &K::DefinitionBlockItem,
-            &["definition", "", "", "end", ";"],
-        )?;
-        let (parameter, algorithm) = (p[1], p[2]);
-        let p = shape(parameter, &K::DefinitionParameter, &["let", "", ";"])?;
-        let p = shape(p[1], &K::QualifiedVariableSegment, &["", "be", ""])?;
-        let binder = p[0];
-        let parameter_radix = algorithm_radix(p[2])?;
+        let [definition, parameters_decl @ .., algorithm, end, semi] =
+            parts(block, &K::DefinitionBlockItem)?
+        else {
+            return Err(invalid());
+        };
+        for (id, text) in [(*definition, "definition"), (*end, "end"), (*semi, ";")] {
+            let kind = if text == ";" {
+                SurfaceTokenKind::ReservedSymbol
+            } else {
+                SurfaceTokenKind::ReservedWord
+            };
+            if !matches!(view(id)?.kind(), K::Token(t) if t.kind == kind && t.text.as_ref() == text)
+            {
+                return Err(invalid());
+            }
+        }
+        let algorithm = *algorithm;
+        let mut parameter_sites = Vec::new();
+        for &parameter in parameters_decl {
+            let p = shape(parameter, &K::DefinitionParameter, &["let", "", ";"])?;
+            let [binders @ .., be, ty] = parts(p[1], &K::QualifiedVariableSegment)? else {
+                return Err(invalid());
+            };
+            if !matches!(view(*be)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord && t.text.as_ref() == "be")
+                || binders.is_empty()
+                || binders.len() % 2 == 0
+            {
+                return Err(invalid());
+            }
+            let radix = algorithm_radix(*ty)?;
+            for (index, &binder) in binders.iter().enumerate() {
+                if index % 2 == 1 {
+                    if !matches!(view(binder)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedSymbol && t.text.as_ref() == ",")
+                    {
+                        return Err(invalid());
+                    }
+                } else {
+                    identifier(binder)?;
+                    parameter_sites.push((binder, parameter, radix));
+                }
+            }
+        }
         let declaration = parts(algorithm, &K::AlgorithmDefinition)?;
         let (terminating, p) = if let [termination, rest @ ..] = declaration
             && view(*termination)?.kind() == &K::AlgorithmTerminationClause
@@ -5719,10 +5751,54 @@ impl SourceVariableScopeResolver {
             }
         }
         identifier(*name)?;
-        if algorithm_radix(*result_type)? != parameter_radix {
+        let parameter_radix = algorithm_radix(*result_type)?;
+        if parameter_sites
+            .iter()
+            .any(|(_, _, radix)| *radix != parameter_radix)
+        {
             return Err(invalid());
         }
-        let header = shape(*parameters, &K::AlgorithmParameters, &["(", "", ")"])?[1];
+        let [open, header_parts @ .., close] = parts(*parameters, &K::AlgorithmParameters)? else {
+            return Err(invalid());
+        };
+        if !matches!(view(*open)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedSymbol && t.text.as_ref() == "(")
+            || !matches!(view(*close)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedSymbol && t.text.as_ref() == ")")
+            || (!header_parts.is_empty() && header_parts.len() % 2 == 0)
+        {
+            return Err(invalid());
+        }
+        let mut headers = Vec::new();
+        let mut header_names = BTreeSet::new();
+        for (index, &site) in header_parts.iter().enumerate() {
+            if index % 2 == 1 {
+                if !matches!(view(site)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::ReservedSymbol && t.text.as_ref() == ",")
+                {
+                    return Err(invalid());
+                }
+            } else {
+                if !header_names.insert(identifier(site)?) {
+                    return Err(invalid());
+                }
+                headers.push(site);
+            }
+        }
+        let mut declared_names = BTreeSet::new();
+        for &(binder, _, _) in &parameter_sites {
+            if !declared_names.insert(identifier(binder)?) {
+                return Err(invalid());
+            }
+        }
+        if header_names
+            .iter()
+            .any(|name| !declared_names.contains(name))
+        {
+            return Err(SourceVariableScopeError::UnresolvedReference);
+        }
+        if header_names != declared_names
+            || ((boolean || parameter_radix == SourceVariableTypeRadix::Set) && headers.len() != 1)
+        {
+            return Err(invalid());
+        }
         let statements = shape(*body, &K::AlgorithmBody, &["do", "", "end"])?[1];
         let mut ensures = Vec::new();
         let mut recipe_terms = Vec::new();
@@ -5779,8 +5855,11 @@ impl SourceVariableScopeResolver {
                 _ => return Err(invalid()),
             }
         }
-        if (!boolean && ensures.len() > 1)
-            || (!ensures.is_empty() && identifier(binder)? == "result")
+        let body_statements = parts(statements, &K::AlgorithmStatementList)?;
+        if (!boolean
+            && ensures.len() > 1
+            && !matches!(body_statements, [branch] if view(*branch)?.kind() == &K::IfStatement))
+            || (!ensures.is_empty() && declared_names.contains("result"))
         {
             return Err(invalid());
         }
@@ -5790,8 +5869,16 @@ impl SourceVariableScopeResolver {
             definition_scope.path()[0],
             u32::try_from(body.index()).map_err(|_| invalid())?,
         ]);
-        let mut declarations = vec![(binder, view(parameter)?.range().end, B::DefinitionParameter)];
-        let mut uses = vec![(header, header, false, R::AlgorithmParameter)];
+        let mut declarations = parameter_sites
+            .iter()
+            .map(|&(binder, parameter, _)| {
+                Ok((binder, view(parameter)?.range().end, B::DefinitionParameter))
+            })
+            .collect::<Result<Vec<_>, SourceVariableScopeError>>()?;
+        let mut uses = headers
+            .iter()
+            .map(|&site| (site, site, false, R::AlgorithmParameter))
+            .collect::<Vec<_>>();
         let mut formulas = ensures
             .iter()
             .copied()
@@ -5799,7 +5886,6 @@ impl SourceVariableScopeResolver {
             .chain(requires.into_iter().map(|id| (id, false)))
             .collect::<Vec<_>>();
         let mut terms = recipe_terms;
-        let body_statements = parts(statements, &K::AlgorithmStatementList)?;
         let mut statement_order = body_statements.to_vec();
         let mut loop_binding = None;
         if body_statements.iter().any(|id| {
@@ -6072,6 +6158,14 @@ impl SourceVariableScopeResolver {
         let mut pending = terms;
         while let Some((expression, special)) = pending.pop() {
             let term = only(expression, &K::TermExpression)?;
+            if !boolean && headers.is_empty() && view(term)?.kind() == &K::NumeralTerm {
+                let token = only(term, &K::NumeralTerm)?;
+                if !matches!(view(token)?.kind(), K::Token(t) if t.kind == SurfaceTokenKind::Numeral && t.text.as_ref() == "0")
+                {
+                    return Err(invalid());
+                }
+                continue;
+            }
             if boolean {
                 match view(term)?.kind() {
                     K::ApplicationTerm => {
