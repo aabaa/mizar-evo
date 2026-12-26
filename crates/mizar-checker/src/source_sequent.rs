@@ -2541,7 +2541,7 @@ struct Root {
     domains: Vec<Radix>,
 }
 
-struct Definitions<'a> {
+struct Definitions<'a, 'loc> {
     imports: Option<&'a mizar_resolve::imports::PublishedImportView>,
     aliases: BTreeMap<SymbolId, BTreeSet<String>>,
     r: Reader<'a>,
@@ -2558,7 +2558,7 @@ struct Definitions<'a> {
     result: bool,
     // Only interface comparison retains static binders after their scopes close.
     header: Option<Vec<String>>,
-    interface_site: Option<(&'static str, SourceRange)>,
+    location: Option<&'loc mut ReplayLocation<'a>>,
 }
 
 fn declaration_at(symbols: &SymbolEnv, range: SourceRange) -> Result<&SymbolEntry, String> {
@@ -2744,7 +2744,7 @@ impl Reader<'_> {
     }
 }
 
-impl<'a> Definitions<'a> {
+impl<'a> Definitions<'a, '_> {
     fn new(source: &'a SurfaceResolvedArena) -> Self {
         Self {
             r: Reader(source),
@@ -2761,14 +2761,15 @@ impl<'a> Definitions<'a> {
             structures: BTreeMap::new(),
             result: false,
             header: None,
-            interface_site: None,
+            location: None,
         }
     }
 
     // Only committed syntax and terminal refusals, never lookup probes.
-    fn interface_site(&mut self, stage: &'static str, id: Id) {
-        if self.header.is_some() && self.imports.is_some() {
-            self.interface_site = self.r.range(id).ok().map(|range| (stage, range));
+    fn site(&mut self, stage: &'static str, id: Id) {
+        if let Some(location) = &mut self.location {
+            location.stage = stage;
+            location.range = self.r.range(id).ok();
         }
     }
 
@@ -3080,7 +3081,7 @@ impl<'a> Definitions<'a> {
             }
             _ => Err(invalid()),
         }
-        .inspect_err(|_| self.interface_site("term", node))
+        .inspect_err(|_| self.site("term", node))
     }
 
     fn functor(
@@ -3353,7 +3354,7 @@ impl<'a> Definitions<'a> {
                             .collect::<Result<_, _>>()?;
                         return self
                             .predicate_call(name, actuals, false)
-                            .inspect_err(|_| self.interface_site("formula", id));
+                            .inspect_err(|_| self.site("formula", id));
                     }
                     [a, head, b] => (*a, *head, *b),
                     _ => return Err(invalid()),
@@ -3365,7 +3366,7 @@ impl<'a> Definitions<'a> {
                         let args = vec![self.term(a)?, self.term(b)?];
                         return self
                             .predicate_call(name, args, true)
-                            .inspect_err(|_| self.interface_site("formula", id));
+                            .inspect_err(|_| self.site("formula", id));
                     }
                     [h] => (r.local_name(*h)?, false),
                     [path, dot, h]
@@ -3430,7 +3431,7 @@ impl<'a> Definitions<'a> {
             }
             _ => Err(invalid()),
         }
-        .inspect_err(|_| self.interface_site("formula", id))
+        .inspect_err(|_| self.site("formula", id))
     }
 
     fn cases(
@@ -4214,8 +4215,7 @@ pub fn check_public_statement(
     Ok((body, checker.header.ok_or_else(invalid)?))
 }
 
-struct InterfaceReplay<'a> {
-    headers: Vec<Vec<String>>,
+struct ReplayLocation<'a> {
     module: &'a ModuleId,
     stage: &'static str,
     range: Option<SourceRange>,
@@ -4237,8 +4237,8 @@ pub fn check_definition_interfaces_with_location<'a>(
     resolver: &'a mizar_resolve::imports::ModuleResolver,
     report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
 ) -> Result<Vec<(DefinitionItem, Vec<String>)>, String> {
-    let mut replay = InterfaceReplay {
-        headers: Vec::new(),
+    let mut headers = Vec::new();
+    let mut replay = ReplayLocation {
         module: resolver.entry(),
         stage: "interface",
         range: None,
@@ -4251,54 +4251,61 @@ pub fn check_definition_interfaces_with_location<'a>(
                 source,
                 symbols,
                 Some(resolver),
+                Some(&mut headers),
                 Some(&mut replay),
                 &[],
                 BTreeSet::new(),
             )
         })
         .and_then(|sequence| {
-            if replay.headers.len() != sequence.items.len() {
+            if headers.len() != sequence.items.len() {
                 replay.stage = "interface";
                 return Err(invalid());
             }
-            Ok(sequence.items.into_iter().zip(replay.headers).collect())
+            Ok(sequence.items.into_iter().zip(headers).collect())
         });
-    result.inspect_err(|_| {
-        let Some((source, env)) = resolver.source(replay.module) else {
-            return report(replay.module, None, replay.stage, None);
-        };
-        let Some(context) = source.source_context() else {
-            return report(replay.module, None, replay.stage, None);
-        };
-        let text = &context.source_text;
-        let range = replay
-            .range
-            .filter(|r| r.source_id == source.source_id() && text.get(r.start..r.end).is_some());
-        let declaration = range.and_then(|r| {
-            env.symbols()
-                .iter()
-                .filter_map(|entry| {
-                    let SourceAnchor::Range(owner) = entry.origin().anchor() else {
-                        return None;
-                    };
-                    (owner.source_id == r.source_id && owner.start <= r.start && r.end <= owner.end)
-                        .then(|| (owner.end - owner.start, entry))
-                })
-                .min_by_key(|(len, _)| *len)
-                .map(|(_, entry)| entry)
-        });
-        let whole = SourceRange {
-            source_id: source.source_id(),
-            start: 0,
-            end: text.len(),
-        };
-        report(
-            replay.module,
-            declaration,
-            replay.stage,
-            Some(range.unwrap_or(whole)),
-        );
-    })
+    result.inspect_err(|_| report_location(resolver, replay, report))
+}
+
+fn report_location<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    replay: ReplayLocation<'a>,
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) {
+    let Some((source, env)) = resolver.source(replay.module) else {
+        return report(replay.module, None, replay.stage, None);
+    };
+    let Some(context) = source.source_context() else {
+        return report(replay.module, None, replay.stage, None);
+    };
+    let text = &context.source_text;
+    let range = replay
+        .range
+        .filter(|r| r.source_id == source.source_id() && text.get(r.start..r.end).is_some());
+    let declaration = range.and_then(|r| {
+        env.symbols()
+            .iter()
+            .filter_map(|entry| {
+                let SourceAnchor::Range(owner) = entry.origin().anchor() else {
+                    return None;
+                };
+                (owner.source_id == r.source_id && owner.start <= r.start && r.end <= owner.end)
+                    .then(|| (owner.end - owner.start, entry))
+            })
+            .min_by_key(|(len, _)| *len)
+            .map(|(_, entry)| entry)
+    });
+    let whole = SourceRange {
+        source_id: source.source_id(),
+        start: 0,
+        end: text.len(),
+    };
+    report(
+        replay.module,
+        declaration,
+        replay.stage,
+        Some(range.unwrap_or(whole)),
+    );
 }
 
 /// Replays every local declaration against the authenticated prelude and
@@ -4307,7 +4314,7 @@ pub fn check_source_definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
 ) -> Result<DefinitionSequence<'a>, String> {
-    definitions(source, symbols, None, None, &[], BTreeSet::new())
+    definitions(source, symbols, None, None, None, &[], BTreeSet::new())
 }
 
 /// Build one opaque candidate with a disjoint signature for each original.
@@ -4318,11 +4325,34 @@ pub fn check_imported_definitions(
     check_staged_definitions(resolver, &[])
 }
 
+/// Collect the same mathematical candidate for comparison. Report only a final
+/// intake failure, with the source coordinates of [`check_definition_interfaces_with_location`].
+pub fn check_imported_definitions_with_location<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) -> Result<DefinitionSequence<'a>, String> {
+    let mut replay = ReplayLocation {
+        module: resolver.entry(),
+        stage: "module",
+        range: None,
+    };
+    staged_definitions(resolver, &[], Some(&mut replay))
+        .inspect_err(|_| report_location(resolver, replay, report))
+}
+
 /// Read only the mathematical component. Staged symbols identify separate
 /// Algorithm blocks for which the driver must also check execution.
 pub fn check_staged_definitions<'a>(
     resolver: &'a mizar_resolve::imports::ModuleResolver,
     algorithms: &[SymbolId],
+) -> Result<DefinitionSequence<'a>, String> {
+    staged_definitions(resolver, algorithms, None)
+}
+
+fn staged_definitions<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    algorithms: &[SymbolId],
+    location: Option<&mut ReplayLocation<'a>>,
 ) -> Result<DefinitionSequence<'a>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
     // Only staging the entry requires its executable Algorithm suffix.
@@ -4339,6 +4369,7 @@ pub fn check_staged_definitions<'a>(
         symbols,
         Some(resolver),
         None,
+        location,
         algorithms,
         BTreeSet::new(),
     )
@@ -4701,7 +4732,15 @@ pub fn check_assertion_instance(
             );
         }
     }
-    let mut sequence = definitions(producer, env, Some(resolver), None, &staged, dependencies)?;
+    let mut sequence = definitions(
+        producer,
+        env,
+        Some(resolver),
+        None,
+        None,
+        &staged,
+        dependencies,
+    )?;
     let slot = |symbol: &SymbolId, kind| {
         sequence
             .items
@@ -4924,11 +4963,13 @@ fn definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
     resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
-    mut headers: Option<&mut InterfaceReplay<'a>>,
+    mut headers: Option<&mut Vec<Vec<String>>>,
+    location: Option<&mut ReplayLocation<'a>>,
     algorithms: &[SymbolId],
     mut originals: BTreeSet<ModuleId>,
 ) -> Result<DefinitionSequence<'a>, String> {
     let mut d = Definitions::new(source);
+    d.location = location;
     if headers.is_some() {
         d.header = Some(Vec::new());
     }
@@ -4966,7 +5007,7 @@ fn definitions<'a>(
             };
             let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
             let mut registrations = BTreeSet::new();
-            if let Some(replay) = &mut headers {
+            if let Some(replay) = &mut d.location {
                 replay.module = view.module();
                 replay.stage = "imports";
             }
@@ -4984,7 +5025,7 @@ fn definitions<'a>(
                     // Mathematical modules and staged assertions both replay originals.
                     "theorem" if headers.is_none() => {}
                     _ if headers.is_some() => {
-                        if let Some(replay) = &mut headers
+                        if let Some(replay) = &mut d.location
                             && let Some((original, env)) = resolver.source(&module)
                         {
                             replay.module = original.module();
@@ -5062,9 +5103,10 @@ fn definitions<'a>(
             let Some((aliases, references)) = environments.remove(module) else {
                 continue;
             };
-            if let Some(replay) = &mut headers {
+            if let Some(replay) = &mut d.location {
                 replay.module = module;
                 replay.stage = "module";
+                replay.range = None;
             }
             let (original, env) = resolver.source(module).ok_or_else(invalid)?;
             d.r = Reader(original);
@@ -5084,17 +5126,9 @@ fn definitions<'a>(
                 algorithms,
                 references.as_ref().map(|refs| (resolver, refs)),
                 &mut prior,
-            )
-            .inspect_err(|_| {
-                if let Some(replay) = &mut headers
-                    && let Some((stage, range)) = d.interface_site
-                {
-                    replay.stage = stage;
-                    replay.range = Some(range);
-                }
-            })?;
-            if let Some(replay) = &mut headers {
-                replay.headers.extend(local);
+            )?;
+            if let Some(headers) = &mut headers {
+                headers.extend(local);
                 // Labels distinguish interfaces but do not supply imported citations.
                 for root in &mut d.roots[start..] {
                     root.label.clear();
@@ -5124,11 +5158,24 @@ fn definitions<'a>(
     } else {
         read_definitions(&mut d, symbols, None, &[], None, &mut Vec::new())?;
     }
-    if resolver.is_some()
-        && d.items
+    if let Some(resolver) = resolver
+        && let Some(item) = d
+            .items
             .iter()
-            .any(|item| item.kind == S::Structure && !item.parameters.is_empty())
+            .find(|item| item.kind == S::Structure && !item.parameters.is_empty())
     {
+        // This check runs after all modules. The last reader may be a client.
+        if let Some(replay) = &mut d.location
+            && let Some((original, env)) = resolver.source(item.symbol.module())
+        {
+            replay.module = original.module();
+            replay.stage = "structure";
+            if let Some(entry) = env.symbols().get(&item.symbol)
+                && let SourceAnchor::Range(range) = entry.origin().anchor()
+            {
+                replay.range = Some(*range);
+            }
+        }
         return Err(invalid());
     }
     Ok(DefinitionSequence {
@@ -5201,7 +5248,7 @@ fn check_assertion_rows(
 }
 
 fn read_definitions(
-    d: &mut Definitions<'_>,
+    d: &mut Definitions<'_, '_>,
     symbols: &SymbolEnv,
     imports: Option<&BTreeSet<SymbolId>>,
     algorithms: &[SymbolId],
@@ -5223,7 +5270,7 @@ fn read_definitions(
         prelude = false;
         d.scope.clear();
         d.quantified.clear();
-        d.interface_site("item", id);
+        d.site("item", id);
         if let Some(header) = &mut d.header {
             if r.kind(id)? != &K::DefinitionBlockItem {
                 return Err("unsupported definition context".into());
@@ -5236,6 +5283,7 @@ fn read_definitions(
             if r.kind(child)? != &K::TheoremItem {
                 return Err(invalid());
             }
+            d.site("item", child);
             child
         } else {
             id
@@ -5409,7 +5457,7 @@ fn read_definitions(
                 r.tokens(&[(be, "be"), (set, "set")])?;
                 BuiltinId::language_core(r.text(set)?)?;
             }
-            d.interface_site("structure", part);
+            d.site("structure", part);
             let [kw, pattern, where_kw, fields @ .., end, semi] = r.nodes(part)? else {
                 return Err(invalid());
             };
@@ -5472,8 +5520,9 @@ fn read_definitions(
             )
             .ok_or_else(invalid)?;
             if let Some(diagnostic) = checked.diagnostics().first() {
-                if d.header.is_some() {
-                    d.interface_site = Some(("structure", diagnostic.source_range()));
+                if let Some(replay) = &mut d.location {
+                    replay.stage = "structure";
+                    replay.range = Some(diagnostic.source_range());
                 }
                 return Err(diagnostic.detail_key().into());
             }
@@ -5505,7 +5554,7 @@ fn read_definitions(
         let mut owner = false;
         let mut correctness = None;
         for &part in content {
-            d.interface_site("definition", part);
+            d.site("definition", part);
             match r.kind(part)? {
                 K::DefinitionParameter | K::RegistrationParameter => {
                     let [kw, segment, semi] = r.parts(part, r.kind(part)?)?;
@@ -5567,7 +5616,7 @@ fn read_definitions(
                 _ => {
                     let part = if r.kind(part)? == &K::VisibleItem {
                         let [_, declaration] = r.parts(part, &K::VisibleItem)?;
-                        d.interface_site("definition", declaration);
+                        d.site("definition", declaration);
                         declaration
                     } else {
                         part
@@ -5586,7 +5635,10 @@ fn read_definitions(
     }
     // An import-only client can request the visible registration identities.
     // An imported call-only module can finish with no mathematical rows.
-    d.interface_site = None;
+    if let Some(replay) = &mut d.location {
+        replay.stage = "module";
+        replay.range = None;
+    }
     if d.items.len() == start
         && (!prelude || imports.is_none_or(BTreeSet::is_empty))
         && (prior.len() == first_algorithm

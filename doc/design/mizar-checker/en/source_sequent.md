@@ -263,6 +263,11 @@ replaying the original module under its own imports. Keep proof steps private.
 Status markers, implicit justifications and lemma interfaces cannot supply
 imported theorem slots. Earlier local labels take priority over imported theorems.
 
+`check_imported_definitions_with_location` runs this same mathematical replay
+once for comparison, with interface headers disabled. Only a final collection
+error invokes the location callback described above. The sequence or error
+is unchanged. Later Kernel and registration checks remain with the caller.
+
 `check_assertion_instance` selects one Algorithm assertion in the locked entry.
 Resolve the complete formula and every citation against the locked source. Replay
 the mathematical origins of selected terms, laws and preceding claims in one signature.
