@@ -227,6 +227,66 @@ fn m_act_actual_spine_positive_and_source_replay() {
 }
 
 #[test]
+fn m_act_mixed_actuals_retain_quantifier_type_spellings() {
+    use mizar_checker::type_checker::{
+        NormalizedTypeArgument as Arg, TypeHeadRef, check_source_actual_spine,
+    };
+    use mizar_checker::typed_ast::{CoercionStatus, FactStatus};
+
+    let text = M_ACT_SOURCE
+        .replace("for a,b being set", "for a being object for b being set")
+        .replace("ActualBox[set,a,b", "ActualBox[object,a,b");
+    let (source, typed, symbols) = m_act_source_inputs(&text);
+    let (_, output, coercions, _) = check_source_actual_spine(&source, &typed, &symbols).unwrap();
+    let table = output.normalized_types();
+    let (_, application) = table
+        .iter()
+        .find(|(_, ty)| matches!(ty.head, TypeHeadRef::Structure(_)))
+        .unwrap();
+    let [
+        Arg::Type(object),
+        Arg::Value { ty, .. },
+        Arg::View { value, target },
+    ] = application.args.as_slice()
+    else {
+        panic!("expected ordered type, value and view");
+    };
+    let Arg::Value { ty: set, .. } = value.as_ref() else {
+        panic!("expected a bound view subject");
+    };
+    assert_eq!(ty, object);
+    assert_eq!(target, object);
+    assert_eq!(coercions.len(), 1);
+    let (_, view) = coercions.iter().next().unwrap();
+    assert_eq!((view.from, view.to), (Some(*set), *object));
+    assert_eq!(view.status, CoercionStatus::Candidate);
+    assert_eq!(output.facts().len(), 3);
+    assert!(
+        output
+            .facts()
+            .iter()
+            .all(|(_, f)| f.status == FactStatus::Assumed)
+    );
+
+    for (id, head, spelling) in [
+        (*object, TypeHeadRef::BuiltinObject, "object"),
+        (*set, TypeHeadRef::BuiltinSet, "set"),
+    ] {
+        let row = table.get(id).unwrap();
+        assert_eq!(row.head, head);
+        let start = text.find(&format!("being {spelling}")).unwrap() + "being ".len();
+        let range = row.source.range;
+        assert_eq!(range.source_id, source.source_id());
+        assert_eq!((range.start, range.end), (start, start + spelling.len()));
+        assert_eq!(row.source.spelling, &text[range.start..range.end]);
+    }
+
+    let (source, typed, symbols) =
+        m_act_source_inputs(&text.replace("b qua object", "a qua object"));
+    assert!(check_source_actual_spine(&source, &typed, &symbols).is_err());
+}
+
+#[test]
 fn m_act_rejects_incomplete_and_wrong_role_actual_spines() {
     use mizar_checker::type_checker::check_source_actual_spine;
 
