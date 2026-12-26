@@ -2095,3 +2095,432 @@ fn source_algorithm_state_transitivity_selection_respects_order_and_limits() {
     }
     assert_eq!((core, vcs), before);
 }
+
+#[test]
+fn source_algorithm_arity_matches_header_cfg_and_return_occurrences() {
+    use mizar_core::control_flow::{LocalKind, build_control_flow_ir};
+    use mizar_core::core_ir::{CoreFormulaKind, CoreTermKind};
+    use mizar_vc::{
+        generator::{
+            ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2, generate_source_algorithm_postconditions,
+        },
+        kernel_evidence_handoff::build_source_algorithm_return_kernel_handoff,
+        vc_ir::{
+            GenerationSchemaVersion, PremiseRef, VcFormulaRef, VcGeneratedFormulaShape, VcKind,
+            VcSchemaVersion, VcStatus,
+        },
+    };
+    let case = step5c14_return_case();
+    let generation = GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2);
+    let schema = VcSchemaVersion::new(ALGORITHM_VC_V2);
+    let generate = |core: &mizar_core::core_ir::CoreIr| {
+        generate_source_algorithm_postconditions(
+            core,
+            super::super::shared::snapshot_id(0),
+            &generation,
+            &schema,
+        )
+    };
+    let mut outcomes = Vec::new();
+    for (declarations, header, returned, expected) in [
+        ("", "", "0", "0"),
+        ("let x,y be object;", "x,y", "x", "x"),
+        ("let x,y be object;", "x,y", "y", "y"),
+        ("let x,y be object;", "x,y", "y", "x"),
+        ("let x be object; let y be object;", "y,x", "x", "y"),
+        ("let x,y be object; let z be object;", "z,y,x", "x", "z"),
+    ] {
+        let text = format!(
+            "definition {declarations} algorithm project({header}) -> object ensures result = {expected} do return {returned}; end; end;"
+        );
+        let core =
+            step5c14_static_core(&case, &text).unwrap_or_else(|error| panic!("{text} {error}"));
+        let (_, algorithm) = core.algorithms().iter().next().unwrap();
+        let params = &algorithm.params;
+        assert_eq!(
+            params
+                .iter()
+                .map(|p| p.source_name.as_deref().unwrap())
+                .collect::<Vec<_>>()
+                .join(","),
+            header
+        );
+        let result = algorithm.result.as_ref().unwrap();
+        assert!(params.iter().all(|p| p.var != result.var));
+        let flow = build_control_flow_ir(&core);
+        let (_, cfg) = flow.flows.iter().next().unwrap();
+        let entry = cfg
+            .contexts
+            .get(cfg.blocks.get(cfg.entry).unwrap().context_in)
+            .unwrap();
+        let locals = cfg
+            .locals
+            .iter()
+            .filter(|(_, l)| l.kind == LocalKind::Parameter)
+            .collect::<Vec<_>>();
+        assert!(locals.iter().map(|(_, l)| &l.binder).eq(params));
+        assert!(
+            locals
+                .iter()
+                .map(|(id, _)| id)
+                .eq(&entry.definitely_initialized)
+        );
+        assert_eq!(
+            step5c14_return_vcs(&core).unwrap_err(),
+            "algorithms.postcondition.unsupported_core"
+        );
+        let set = generate(&core).unwrap_or_else(|error| panic!("{text} {error}"));
+        assert_eq!(generate(&core).unwrap(), set);
+        let [vc] = set.vcs() else {
+            panic!("expected one clause")
+        };
+        assert_eq!(vc.status, VcStatus::Open);
+        assert_eq!(vc.kind, VcKind::AlgorithmPostcondition);
+        assert_eq!(set.seed_accounting().len(), 2);
+        assert!(vc.source.related.contains(&result.source));
+        assert_eq!(vc.local_context.entries().len(), params.len());
+        assert_eq!(vc.premises.len(), params.len());
+        for (i, (entry, p)) in vc.local_context.entries().iter().zip(params).enumerate() {
+            assert_eq!(entry.formula, p.ty_guard.map(VcFormulaRef::Core));
+            assert_eq!(vc.premises[i], PremiseRef::LocalContext(entry.id));
+            let CoreFormulaKind::TypePred { subject, ref ty } =
+                core.formulas().get(p.ty_guard.unwrap()).unwrap().kind
+            else {
+                panic!("guard")
+            };
+            assert_eq!(ty.as_str(), "object");
+            assert_eq!(
+                core.terms().get(subject).unwrap().kind,
+                CoreTermKind::Var(p.var)
+            );
+        }
+        let [formula] = set.generated_formulas() else {
+            panic!("one equality")
+        };
+        assert_eq!(vc.goal, VcFormulaRef::Generated(formula.id));
+        let VcGeneratedFormulaShape::Equals { left, right } = formula.shape else {
+            panic!("equality")
+        };
+        for (id, name) in [(left, returned), (right, expected)] {
+            let value = if name == "0" {
+                CoreTermKind::Numeral("0".into())
+            } else {
+                CoreTermKind::Var(
+                    params
+                        .iter()
+                        .find(|p| p.source_name.as_deref() == Some(name))
+                        .unwrap()
+                        .var,
+                )
+            };
+            assert_eq!(core.terms().get(id).unwrap().kind, value);
+        }
+        assert_eq!(
+            build_source_algorithm_return_kernel_handoff(&core, &set, vc.id, &generation)
+                .unwrap_err(),
+            "algorithm.return.handoff.invalid_projection"
+        );
+        outcomes.push(set);
+    }
+    // Equal-width substitutions can preserve every arena-relative ID and span.
+    assert_ne!(outcomes[1], outcomes[3]);
+    assert_ne!(outcomes[2], outcomes[3]);
+    let unary =
+        step5c14_static_core(&case, &std::fs::read_to_string(&case.source_path).unwrap()).unwrap();
+    assert_eq!(
+        generate(&unary).unwrap_err(),
+        "algorithms.postcondition.unsupported_core"
+    );
+}
+
+#[test]
+fn source_algorithm_arity_retains_immutable_guards_and_reaching_definitions() {
+    use mizar_core::core_ir::CoreAlgorithmStmtKind as S;
+    use mizar_vc::{
+        generator::{
+            ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2, generate_source_algorithm_postconditions,
+        },
+        kernel_evidence_handoff::build_source_algorithm_state_kernel_handoff,
+        vc_ir::{
+            ContextEntryKind, GenerationSchemaVersion, PremiseRef, VcFormulaRef,
+            VcGeneratedFormulaShape, VcKind, VcSchemaVersion, VcStatus,
+        },
+    };
+    let case = step5c14_return_case();
+    let generation = GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2);
+    let schema = VcSchemaVersion::new(ALGORITHM_VC_V2);
+    for (body, count) in [
+        ("x := b;", 1),
+        ("assert x = a; x := b;", 2),
+        ("const a := x; assert not a = b; x := b;", 2),
+        ("while not x = b do invariant x = x; x := b; end;", 3),
+    ] {
+        let text = format!(
+            "definition let a,b,c be object; algorithm copyval(c,b,a) -> object ensures result = b do var x := a; {body} return x; end; end;"
+        );
+        let core =
+            step5c14_static_core(&case, &text).unwrap_or_else(|error| panic!("{text} {error}"));
+        let (_, algorithm) = core.algorithms().iter().next().unwrap();
+        let set = generate_source_algorithm_postconditions(
+            &core,
+            super::super::shared::snapshot_id(0),
+            &generation,
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(set.vcs().len(), count);
+        for vc in set.vcs() {
+            assert_eq!(vc.status, VcStatus::Open);
+            for (i, p) in algorithm.params.iter().enumerate() {
+                let entry = &vc.local_context.entries()[i];
+                assert_eq!(entry.formula, p.ty_guard.map(VcFormulaRef::Core));
+                assert_eq!(vc.premises[i], PremiseRef::LocalContext(entry.id));
+            }
+        }
+        let post = set
+            .vcs()
+            .iter()
+            .find(|vc| vc.kind == VcKind::AlgorithmPostcondition)
+            .unwrap();
+        let VcFormulaRef::Generated(goal) = post.goal else {
+            panic!()
+        };
+        let VcGeneratedFormulaShape::ProgramEquals { left, right } =
+            set.generated_formulas()[goal.index()].shape
+        else {
+            panic!()
+        };
+        let S::Let { binder, .. } = &core
+            .algorithm_statements()
+            .get(algorithm.statements[0])
+            .unwrap()
+            .kind
+        else {
+            panic!()
+        };
+        assert_eq!(left.var, binder.var);
+        assert_eq!(
+            left.definition,
+            Some(algorithm.statements[algorithm.statements.len() - 2])
+        );
+        assert_eq!(right.var, algorithm.params[1].var);
+        assert_eq!(right.definition, None);
+        if count == 3 {
+            let entries = post.local_context.entries();
+            assert_eq!(entries.len(), 6);
+            assert_eq!(entries[3].kind, ContextEntryKind::PostHavocFact);
+            assert_eq!(entries[4].kind, ContextEntryKind::LoopInvariantAvailable);
+            assert_eq!(entries[5].kind, ContextEntryKind::AlgorithmPathCondition);
+            assert!(matches!(
+                post.premises.last(),
+                Some(PremiseRef::ConservativeUnknown { .. })
+            ));
+        }
+        assert_eq!(
+            build_source_algorithm_state_kernel_handoff(&core, &set, post.id, &generation)
+                .unwrap_err(),
+            "algorithm.state.handoff.invalid_projection"
+        );
+    }
+}
+
+#[test]
+fn source_algorithm_arity_rejects_reconstructed_core_and_incomplete_sites() {
+    use mizar_core::core_ir::*;
+    use mizar_vc::{
+        generator::{
+            ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2, generate_source_algorithm_postconditions,
+        },
+        vc_ir::{GenerationSchemaVersion, VcSchemaVersion},
+    };
+    let case = step5c14_return_case();
+    let generation = GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2);
+    let schema = VcSchemaVersion::new(ALGORITHM_VC_V2);
+    let generate = |core: &mizar_core::core_ir::CoreIr| {
+        generate_source_algorithm_postconditions(
+            core,
+            super::super::shared::snapshot_id(0),
+            &generation,
+            &schema,
+        )
+    };
+    let text = "definition let a,b be object; algorithm project(a,b) -> object ensures result = a do return b; end; end;";
+    let core = step5c14_static_core(&case, text).unwrap();
+    let (owner, algorithm) = core.algorithms().iter().next().unwrap();
+    let CoreAlgorithmStmtKind::Return(Some(value)) = core
+        .algorithm_statements()
+        .get(algorithm.statements[0])
+        .unwrap()
+        .kind
+    else {
+        panic!()
+    };
+    for edit in 0..7 {
+        let mut parts = CoreIrParts {
+            source_id: core.source_id(),
+            module_id: core.module_id().clone(),
+            items: core.items().clone(),
+            terms: core.terms().clone(),
+            formulas: core.formulas().clone(),
+            definitions: core.definitions().clone(),
+            proofs: core.proofs().clone(),
+            proof_nodes: core.proof_nodes().clone(),
+            algorithms: core.algorithms().clone(),
+            algorithm_statements: core.algorithm_statements().clone(),
+            generated: core.generated().clone(),
+            obligation_seeds: core.obligation_seeds().clone(),
+            source_map: core.source_map().clone(),
+            diagnostics: core.diagnostics().clone(),
+        };
+        let row = parts.algorithms.get_mut(owner).unwrap();
+        match edit {
+            0 => row.params.swap(0, 1),
+            1 => row.params[1].ty_guard = None,
+            2 => row.params[1].var = row.params[0].var,
+            3 => row.result.as_mut().unwrap().var = row.params[0].var,
+            4 => parts.terms.get_mut(value).unwrap().kind = CoreTermKind::Var(row.params[0].var),
+            5 => row.contracts.ensures.clear(),
+            _ => row.result.as_mut().unwrap().ty_guard = None,
+        }
+        let rebuilt = CoreIr::try_new(parts).unwrap();
+        assert_eq!(
+            generate(&rebuilt).unwrap_err(),
+            "algorithms.postcondition.unsupported_core"
+        );
+    }
+    let without = text.replace("ensures result = a ", "");
+    let core = step5c14_static_core(&case, &without).unwrap();
+    let empty = generate(&core).unwrap();
+    assert!(empty.vcs().is_empty());
+    assert_eq!(empty.seed_accounting().len(), 1);
+    let twice =
+        step5c14_static_core(&case, &without.replace("return b;", "return b; return a;")).unwrap();
+    assert_eq!(
+        generate(&twice).unwrap_err(),
+        "algorithms.postcondition.unsupported_core"
+    );
+}
+
+#[test]
+fn source_algorithm_arity_snapshots_keep_header_order_and_shadowing() {
+    use mizar_checker::type_checker::check_source_algorithm_types;
+    let text = "definition let a,b,c be object; algorithm idalgo(c,a,b) -> object do snapshot before; var a := b; snapshot after; return a; end; end;";
+    let case = step5c14_return_case();
+    let (source, typed, symbols) = super::super::source_registration_inputs(
+        &step5c11_config().workspace_root,
+        &case,
+        pre_cutover_frontend(text),
+    )
+    .unwrap();
+    let checked = check_source_algorithm_types(&source, &typed, &symbols).unwrap();
+    let captures = checked
+        .snapshots()
+        .values()
+        .map(|(name, bindings)| {
+            (
+                name.as_str(),
+                bindings
+                    .iter()
+                    .map(|&id| {
+                        checked
+                            .bindings()
+                            .bindings()
+                            .get(id)
+                            .unwrap()
+                            .spelling
+                            .as_str()
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        captures,
+        vec![
+            ("before", vec!["c", "a", "b"]),
+            ("after", vec!["c", "b", "a"])
+        ]
+    );
+}
+
+#[test]
+fn source_algorithm_arity_two_returns_keep_repeated_clause_sites_and_path_polarity() {
+    use mizar_core::core_ir::{CoreAlgorithmStmtKind, CoreTermKind};
+    use mizar_vc::{
+        generator::{
+            ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2, generate_source_algorithm_postconditions,
+        },
+        vc_ir::{
+            ContextEntryKind, GenerationSchemaVersion, VcFormulaRef,
+            VcGeneratedFormulaShape as Shape, VcKind, VcSchemaVersion, VcStatus,
+        },
+    };
+    let case = step5c14_return_case();
+    let text = "definition let a,b be object; algorithm project(a,b) -> object ensures result = a ensures result = a do if a = b do return a; else return b; end; end; end;";
+    let core = step5c14_static_core(&case, text).unwrap();
+    let (_, algorithm) = core.algorithms().iter().next().unwrap();
+    let CoreAlgorithmStmtKind::If {
+        condition,
+        ref then_body,
+        ref else_body,
+    } = core
+        .algorithm_statements()
+        .get(algorithm.statements[0])
+        .unwrap()
+        .kind
+    else {
+        panic!()
+    };
+    let set = generate_source_algorithm_postconditions(
+        &core,
+        super::super::shared::snapshot_id(0),
+        &GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2),
+        &VcSchemaVersion::new(ALGORITHM_VC_V2),
+    )
+    .unwrap();
+    assert_eq!(set.vcs().len(), 4);
+    assert_eq!(set.seed_accounting().len(), 5);
+    let mut sites = std::collections::BTreeSet::new();
+    for vc in set.vcs() {
+        assert_eq!(vc.kind, VcKind::AlgorithmPostcondition);
+        assert_eq!(vc.status, VcStatus::Open);
+        assert_eq!(vc.premises.len(), 3);
+        let path = &vc.local_context.entries()[2];
+        assert_eq!(path.kind, ContextEntryKind::AlgorithmPathCondition);
+        let (arm, id) = match path.formula.unwrap() {
+            VcFormulaRef::Core(f) => {
+                assert_eq!(f, condition);
+                (0, then_body[0])
+            }
+            VcFormulaRef::Generated(f) => {
+                assert_eq!(
+                    set.generated_formulas()[f.index()].shape,
+                    Shape::Not(VcFormulaRef::Core(condition))
+                );
+                (1, else_body[0])
+            }
+            _ => panic!(),
+        };
+        assert!(
+            vc.source
+                .related
+                .contains(&core.algorithm_statements().get(id).unwrap().source)
+        );
+        let VcFormulaRef::Generated(goal) = vc.goal else {
+            panic!()
+        };
+        let Shape::Equals { left, right } = set.generated_formulas()[goal.index()].shape else {
+            panic!()
+        };
+        assert_eq!(
+            core.terms().get(left).unwrap().kind,
+            CoreTermKind::Var(algorithm.params[arm].var)
+        );
+        assert_eq!(
+            core.terms().get(right).unwrap().kind,
+            CoreTermKind::Var(algorithm.params[0].var)
+        );
+        assert!(sites.insert((arm, right)));
+    }
+    assert_eq!(sites.len(), 4);
+}

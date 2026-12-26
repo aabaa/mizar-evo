@@ -563,3 +563,213 @@ fn numeral_payload_and_caller_context_stay_bound_to_each_original_source() {
         assert_eq!(checked.typed(), &before);
     }
 }
+
+#[test]
+fn local_object_algorithm_headers_keep_all_ordered_binding_occurrences() {
+    use mizar_checker::type_checker::{TermReference, check_source_algorithm_types};
+    for (declarations, header, body, expected) in [
+        ("let a,b be object;", "a,b", "return a;", vec!["a", "b"]),
+        (
+            "let a,b,c be object;",
+            "c,a,b",
+            "return a;",
+            vec!["c", "a", "b"],
+        ),
+        (
+            "let a be object; let b be object;",
+            "b,a",
+            "return b;",
+            vec!["b", "a"],
+        ),
+        ("let a be object;", "a", "return a;", vec!["a"]),
+        ("", "", "return 0;", vec![]),
+        (
+            "let a,b,c be object;",
+            "c,a,b",
+            "var x := c; x := b; return x;",
+            vec!["c", "a", "b"],
+        ),
+    ] {
+        let text = format!(
+            "definition {declarations} algorithm idalgo({header}) -> object do {body} end; end;"
+        );
+        let fixture = SourceFixture::parse(&text, "local_arity");
+        let checked =
+            check_source_algorithm_types(&fixture.native, fixture.typed.nodes(), &fixture.symbols)
+                .unwrap_or_else(|error| panic!("{text}: {error}"));
+        let parameters = fixture
+            .native
+            .arena()
+            .iter()
+            .find(|(_, node)| node.kind() == &SurfaceNodeKind::AlgorithmParameters)
+            .unwrap()
+            .1;
+        let sites = parameters.children()[1..parameters.children().len() - 1]
+            .iter()
+            .step_by(2)
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(sites.len(), expected.len());
+        let mut bindings = std::collections::BTreeSet::new();
+        for (&site, name) in sites.iter().zip(expected) {
+            let rows = checked
+                .inference()
+                .terms()
+                .iter()
+                .filter(|(_, term)| term.site.node().index() == site.index())
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1, "one row for each original header site");
+            let Some(TermReference::Binding(binding)) = rows[0].1.reference.as_ref() else {
+                panic!("header must retain a binding");
+            };
+            assert!(bindings.insert(*binding));
+            assert_eq!(
+                checked
+                    .bindings()
+                    .bindings()
+                    .get(*binding)
+                    .unwrap()
+                    .spelling,
+                name
+            );
+            let entry = checked
+                .inference()
+                .type_entries()
+                .get(rows[0].1.type_entry)
+                .unwrap();
+            let TypeEntryActual::Known(ty) = entry.actual else {
+                panic!("known parameter type")
+            };
+            assert_eq!(
+                checked.inference().normalized_types().get(ty).unwrap().head,
+                TypeHeadRef::BuiltinObject
+            );
+        }
+    }
+}
+
+#[test]
+fn local_object_algorithm_arity_preserves_contract_and_while_profiles() {
+    use mizar_checker::type_checker::check_source_algorithm_types;
+    for text in [
+        "definition algorithm idalgo() -> object ensures result = 0 do return 0; end; end;",
+        "definition let a,b be object; algorithm idalgo(b,a) -> object ensures result = b do var x := a; while not x = b do invariant x = x; x := b; end; return x; end; end;",
+        "definition let a be set; algorithm idalgo(a) -> set do return a; end; end;",
+    ] {
+        let fixture = SourceFixture::parse(text, "local_arity_contract");
+        check_source_algorithm_types(&fixture.native, fixture.typed.nodes(), &fixture.symbols)
+            .unwrap_or_else(|error| panic!("{text}: {error}"));
+    }
+}
+
+#[test]
+fn local_object_algorithm_arity_refuses_incomplete_or_wider_interfaces() {
+    use mizar_checker::type_checker::check_source_algorithm_types;
+    for text in [
+        "definition let a,b be object; algorithm idalgo(a) -> object do return a; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,a) -> object do return a; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,c) -> object do return a; end; end;",
+        "definition let a be object; algorithm idalgo() -> object do return 0; end; end;",
+        "definition algorithm idalgo() -> object do return a; end; end;",
+        "definition algorithm idalgo() -> object do return 1; end; end;",
+        "definition algorithm idalgo() -> set do return 0; end; end;",
+        "definition let M be set; mode ElementDef: Element of M is set; end; definition let M be set; let e be Element of M; algorithm select(M,e) -> object ensures result = e do return e; end; end;",
+        "definition let a,b be set; algorithm idalgo(a,b) -> set do return a; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,b) -> object requires a = b do return a; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,b) -> object ensures result = a ensures result = b do return a; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,b) -> object do var x := y; var y := a; return x; end; end;",
+        "definition let a,b be object; algorithm idalgo(a,b) -> object do return idalgo(a,b); end; end;",
+        "definition let a,b be object; algorithm idalgo(a,b) -> object do return the set; end; end;",
+    ] {
+        let fixture = SourceFixture::parse(text, "local_arity_refusal");
+        assert_eq!(
+            check_source_algorithm_types(&fixture.native, fixture.typed.nodes(), &fixture.symbols)
+                .unwrap_err(),
+            "algorithms.unsupported_source_types",
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn object_call_selection_preserves_argument_paths_without_ground_or_proof_credit() {
+    use mizar_checker::typed_ast::{TypedArena, TypedAst, TypedAstParts};
+    for (args, valid) in [
+        ("u,v", true),
+        ("v,u", true),
+        ("u,u", true),
+        ("u", false),
+        ("u,v,u", false),
+        ("u,w", false),
+    ] {
+        let text = format!(
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do return x; end; end; definition let u,v be object; algorithm caller(u,v) -> object do return project({args}); end; end;"
+        );
+        let fixture = SourceFixture::parse(&text, "object_arguments");
+        let select =
+            |typed| check_source_algorithm_call_targets(&fixture.native, &fixture.symbols, typed);
+        let (_, body, _) = select(&fixture.typed).unwrap();
+        assert_eq!(body.len(), usize::from(valid), "{args}");
+        let ground =
+            check_source_ground_invocations(&fixture.native, &fixture.symbols, &fixture.typed)
+                .unwrap();
+        assert!(ground.invocations().is_empty());
+        if !valid {
+            continue;
+        }
+        let call = ground
+            .inventory()
+            .iter()
+            .flat_map(|owner| owner.calls())
+            .next()
+            .unwrap();
+        assert!(body.contains_key(&call.application()));
+        let [first, second] = call.arguments() else {
+            panic!()
+        };
+        assert_ne!(first, second);
+        for (&id, expected) in call.arguments().iter().zip(args.split(',')) {
+            let span = range(&fixture, id);
+            assert_eq!(&text[span.start..span.end], expected);
+        }
+        for reuse in [false, true] {
+            let mut nodes: Vec<_> = fixture
+                .typed
+                .nodes()
+                .iter()
+                .map(|(_, n)| n.clone())
+                .collect();
+            let paths = &mut nodes[call.application().index()].children;
+            if reuse {
+                paths[4] = paths[2];
+            } else {
+                paths.swap(2, 4);
+            }
+            let mut typed = TypedAst::try_new(TypedAstParts {
+                source_id: fixture.typed.source_id(),
+                module_id: fixture.typed.module_id().clone(),
+                resolved_root: fixture.typed.resolved_root(),
+                source_context: None,
+                source_type: None,
+                source_attribute: None,
+                nodes: TypedArena::try_new(
+                    Some(TypedNodeId::new(fixture.native.arena().root().index())),
+                    nodes,
+                )
+                .unwrap(),
+                contexts: Default::default(),
+                types: Default::default(),
+                facts: Default::default(),
+                coercions: Default::default(),
+                initial_obligations: Default::default(),
+                diagnostics: Default::default(),
+            })
+            .unwrap();
+            let _ = typed.install_source_nodes(&fixture.native);
+            assert!(
+                check_source_algorithm_call_targets(&fixture.native, &fixture.symbols, &typed)
+                    .is_err()
+            );
+        }
+    }
+}

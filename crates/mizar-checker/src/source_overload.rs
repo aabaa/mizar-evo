@@ -596,18 +596,22 @@ pub(crate) fn select_algorithm_calls(
         let Some((types, result)) = signatures.get(target.symbol()) else {
             continue;
         };
-        let ground = is_body
+        if types.len() != arguments.len() {
+            continue;
+        }
+        let objects = is_body
             && target.kind() == SymbolKind::Algorithm
-            && arguments
-                .iter()
-                .all(|id| crate::type_checker::source_ground_numeral(source, *id))
             && types.iter().chain(std::iter::once(result)).all(|id| {
                 normalization
                     .normalized_types()
                     .get(*id)
                     .is_some_and(|ty| ty.head == crate::type_checker::TypeHeadRef::BuiltinObject)
             });
-        let actual_types = if ground {
+        let actual_types = if objects
+            && arguments
+                .iter()
+                .all(|id| crate::type_checker::source_ground_numeral(source, *id))
+        {
             arguments
                 .iter()
                 .map(|id| normalized(*id))
@@ -617,6 +621,50 @@ pub(crate) fn select_algorithm_calls(
                 .and_then(|actual| parameter(owner, actual))
                 .and_then(normalized)
                 .map(|ty| vec![ty])
+        } else if objects {
+            // Target selection only. Compare paths before looking through the
+            // operand to its binding, so two reads never become one site.
+            let caller = inventory
+                .iter()
+                .find(|item| item.declaration() == surface(owner))
+                .ok_or_else(invalid)?;
+            let call = caller
+                .calls()
+                .iter()
+                .find(|call| call.application() == surface(id))
+                .ok_or_else(invalid)?;
+            if !arguments
+                .iter()
+                .copied()
+                .map(surface)
+                .eq(call.arguments().iter().copied())
+                || arguments.iter().collect::<BTreeSet<_>>().len() != arguments.len()
+            {
+                return Err(invalid());
+            }
+            let Some(header) = node(owner)?
+                .children()
+                .iter()
+                .find(|p| node(**p).is_ok_and(|n| n.kind() == &K::AlgorithmParameters))
+            else {
+                continue;
+            };
+            let names = leaves(*header)?;
+            arguments
+                .iter()
+                .map(|argument| {
+                    let actual = direct(*argument)?;
+                    if names
+                        .iter()
+                        .filter(|name| text(**name) == text(actual))
+                        .count()
+                        != 1
+                    {
+                        return None;
+                    }
+                    normalized(parameter(owner, actual)?)
+                })
+                .collect::<Option<Vec<_>>>()
         } else {
             None
         };

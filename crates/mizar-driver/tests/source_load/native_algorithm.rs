@@ -2281,6 +2281,188 @@ fn native_algorithm_core_storage_replays_genuine_outputs() {
 }
 
 #[test]
+fn native_algorithm_core_storage_isolates_non_unary_arities() {
+    use mizar_driver::{
+        native_algorithm_core_from_storage_bytes, native_algorithm_core_storage_bytes,
+    };
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    for (text, arity) in [
+        (
+            "definition let x be object; algorithm project(x) -> object do return x; end; end;",
+            1,
+        ),
+        (
+            "definition let x be set; algorithm project(x) -> set do return x; end; end;",
+            1,
+        ),
+        (
+            "definition let x,y be object; algorithm project(x,y) -> object do return x; end; end;",
+            2,
+        ),
+        (
+            "definition algorithm project() -> object do return 0; end; end;",
+            0,
+        ),
+    ] {
+        let fixture = Fixture::new(text.as_bytes());
+        let (_, _, adapter, handle, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+        let output = adapter.publisher().storage().get(&handle).unwrap();
+        let ast = output.ast.as_ref().unwrap();
+        let core = genuine_algorithm_core(ast, &module);
+        assert_eq!(
+            core.algorithms().iter().next().unwrap().1.params.len(),
+            arity
+        );
+        let syntax = ast.canonical_bytes().unwrap();
+        let mut v1 = b"mizar-driver/native-algorithm-core-storage/v1\0".to_vec();
+        for field in [b"alpha".as_slice(), b"main", &syntax] {
+            v1.extend_from_slice(&u64::try_from(field.len()).unwrap().to_le_bytes());
+            v1.extend_from_slice(field);
+        }
+        let mut v2 = v1.clone();
+        v2[b"mizar-driver/native-algorithm-core-storage/v".len()] = b'2';
+        let (expected, rejected) = if arity == 1 { (v1, v2) } else { (v2, v1) };
+        assert_eq!(
+            native_algorithm_core_from_storage_bytes(&rejected, ast.source_id, &module),
+            Ok(None)
+        );
+        let saved = native_algorithm_core_storage_bytes(ast, &module, &core)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved, expected);
+        assert_eq!(
+            native_algorithm_core_from_storage_bytes(&saved, ast.source_id, &module),
+            Ok(Some(core))
+        );
+    }
+}
+
+#[test]
+fn native_algorithm_core_storage_isolates_conditional_clauses() {
+    use mizar_driver::{
+        native_algorithm_core_from_storage_bytes, native_algorithm_core_storage_bytes,
+        native_algorithm_vc_from_storage_bytes, native_algorithm_vc_storage_bytes,
+        native_algorithm_vc_v2_from_storage_bytes,
+    };
+    use mizar_vc::{
+        generator::{
+            ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2, generate_source_algorithm_postconditions,
+        },
+        vc_ir::{GenerationSchemaVersion, VcSchemaVersion, VcStatus},
+    };
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let frame = |prefix: &[u8], fields: [&[u8]; 3]| {
+        let mut bytes = prefix.to_vec();
+        for field in fields {
+            bytes.extend_from_slice(&u64::try_from(field.len()).unwrap().to_le_bytes());
+            bytes.extend_from_slice(field);
+        }
+        bytes
+    };
+    for (text, clauses) in [
+        (
+            "definition let x be object; algorithm project(x) -> object ensures result = x do if x = x do return x; else return x; end; end; end;",
+            1,
+        ),
+        (
+            "definition let x be object; algorithm project(x) -> object ensures result = x ensures result = x do if x = x do return x; else return x; end; end; end;",
+            2,
+        ),
+    ] {
+        let fixture = Fixture::new(text.as_bytes());
+        let (_, submission, adapter, handle, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+        let (_, source) = native_disk_lookup_context(&submission, &ids);
+        let output = adapter.publisher().storage().get(&handle).unwrap();
+        let ast = output.ast.as_ref().unwrap();
+        let core = genuine_algorithm_core(ast, &module);
+        let syntax = ast.canonical_bytes().unwrap();
+        let fields = [b"alpha".as_slice(), b"main", &syntax];
+        let v1 = frame(b"mizar-driver/native-algorithm-core-storage/v1\0", fields);
+        let v2 = frame(b"mizar-driver/native-algorithm-core-storage/v2\0", fields);
+        let (expected, rejected) = if clauses == 1 { (&v1, &v2) } else { (&v2, &v1) };
+        assert_eq!(
+            native_algorithm_core_from_storage_bytes(rejected, ast.source_id, &module),
+            Ok(None)
+        );
+        let loaded = native_algorithm_core_from_storage_bytes(expected, ast.source_id, &module)
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded, core);
+        assert_eq!(
+            native_algorithm_core_storage_bytes(ast, &module, &loaded)
+                .unwrap()
+                .as_ref(),
+            Some(expected)
+        );
+
+        let generation = GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2);
+        let schema = VcSchemaVersion::new(ALGORITHM_VC_V2);
+        let vcs =
+            generate_source_algorithm_postconditions(&core, source.snapshot, &generation, &schema)
+                .unwrap();
+        assert_eq!(vcs.vcs().len(), 2 * clauses);
+        assert!(vcs.vcs().iter().all(|vc| vc.status == VcStatus::Open));
+        let save = native_algorithm_vc_storage_bytes(
+            ast,
+            &module,
+            &core,
+            &vcs,
+            source.snapshot,
+            &generation,
+        )
+        .unwrap()
+        .unwrap();
+        let envelope = |inner: &[u8]| {
+            frame(
+                b"mizar-driver/native-algorithm-vc-storage/v2\0",
+                [
+                    ALGORITHM_GENERATION_V2.as_bytes(),
+                    ALGORITHM_VC_V2.as_bytes(),
+                    inner,
+                ],
+            )
+        };
+        assert_eq!(save, envelope(expected));
+        assert_eq!(
+            native_algorithm_vc_v2_from_storage_bytes(&save, ast, &module, source.snapshot),
+            Ok(Some(vcs))
+        );
+        assert_eq!(
+            native_algorithm_vc_v2_from_storage_bytes(
+                &envelope(rejected),
+                ast,
+                &module,
+                source.snapshot
+            ),
+            Ok(None)
+        );
+        if clauses == 2 {
+            for inner in [&v1, &v2] {
+                let legacy = frame(
+                    b"mizar-driver/native-algorithm-vc-storage/v1\0",
+                    [b"legacy", b"legacy", inner],
+                );
+                assert_eq!(
+                    native_algorithm_vc_from_storage_bytes(
+                        &legacy,
+                        ast.source_id,
+                        &module,
+                        source.snapshot
+                    ),
+                    Ok(None)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn native_algorithm_core_storage_preserves_refusals() {
     use mizar_checker::typed_ast::{TypedArena, TypedNode, TypedNodeId};
     use mizar_driver::{
@@ -2304,6 +2486,10 @@ fn native_algorithm_core_storage_preserves_refusals() {
         (
             "definition let a be object; algorithm unsupported(a) -> object do return 0; end; end;",
             "unsupported-algorithm",
+        ),
+        (
+            "definition let x be object; algorithm project(x) -> object ensures result = x ensures result = x do return x; end; end;",
+            "two-linear-clauses",
         ),
         (
             "theorem T: for X being set holds X = X proof let X be set; thus X = X; end;",
@@ -2915,6 +3101,26 @@ fn native_algorithm_vc_storage_preserves_refusals() {
         assert_eq!(collected.outputs_dropped, 2);
         assert_eq!(collected.abandoned_slots_dropped, 0);
     }
+    let multi = Fixture::new(
+        b"definition let x be object; algorithm project(x) -> object ensures result = x ensures result = x do if x = x do return x; else return x; end; end; end;",
+    );
+    let (_, submission, adapter, handle, _) =
+        native_disk_frontend_record_submission(&multi, &ids, &snapshots, 0);
+    let (_, source) = native_disk_lookup_context(&submission, &ids);
+    let output = adapter.publisher().storage().get(&handle).unwrap();
+    let ast = output.ast.as_ref().unwrap();
+    let multi_core = genuine_algorithm_core(ast, &module);
+    assert_eq!(
+        native_algorithm_vc_storage_bytes(
+            ast,
+            &module,
+            &multi_core,
+            &vcs,
+            source.snapshot,
+            &generation
+        ),
+        Ok(None)
+    );
     let twice = Fixture::new(
         b"definition let a be object; algorithm twice(a) -> object do return a; return a; end; end;",
     );
@@ -2971,6 +3177,294 @@ fn native_algorithm_vc_storage_preserves_refusals() {
     );
 }
 
+#[test]
+fn native_algorithm_vc_v2_storage_replays_complete_inputs() {
+    use mizar_driver::{
+        native_algorithm_core_storage_bytes, native_algorithm_vc_from_storage_bytes,
+        native_algorithm_vc_storage_bytes, native_algorithm_vc_v2_from_storage_bytes,
+    };
+    use mizar_vc::{
+        generator::{ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2},
+        vc_ir::{
+            GenerationSchemaVersion, LocalContext, VcFormulaRef, VcGeneratedFormulaShape, VcKind,
+            VcSchemaVersion, VcSet, VcSetParts, VcStatus,
+        },
+    };
+    let text = "definition let x,y be object; algorithm choosexy(x,y) -> object ensures result = x do return x; end; end;";
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (_, submission, adapter, handle, _) =
+        native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+    let (_, source) = native_disk_lookup_context(&submission, &ids);
+    let retained = adapter.publisher().storage().get(&handle).unwrap();
+    let ast = retained.ast.as_ref().unwrap();
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let core = genuine_algorithm_core(ast, &module);
+    let generation = GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2);
+    let schema = VcSchemaVersion::new(ALGORITHM_VC_V2);
+    let expected = mizar_vc::generator::generate_source_algorithm_postconditions(
+        &core,
+        source.snapshot,
+        &generation,
+        &schema,
+    )
+    .unwrap();
+    let [vc] = expected.vcs() else {
+        panic!("one postcondition obligation expected");
+    };
+    assert_eq!(vc.kind, VcKind::AlgorithmPostcondition);
+    assert_eq!(vc.status, VcStatus::Open);
+    assert_eq!(vc.premises.len(), 2);
+    assert_eq!(vc.local_context.entries().len(), 2);
+    assert_ne!(vc.premises[0], vc.premises[1]);
+    let (_, algorithm) = core.algorithms().iter().next().unwrap();
+    for (entry, parameter) in vc.local_context.entries().iter().zip(&algorithm.params) {
+        assert_eq!(entry.formula, parameter.ty_guard.map(VcFormulaRef::Core));
+    }
+    let VcFormulaRef::Generated(goal) = vc.goal else {
+        panic!("generated equality expected");
+    };
+    let VcGeneratedFormulaShape::Equals { left, right } =
+        expected.generated_formulas()[goal.index()].shape
+    else {
+        panic!("equality expected");
+    };
+    assert_eq!(
+        core.terms().get(left).unwrap().kind,
+        mizar_core::core_ir::CoreTermKind::Var(algorithm.params[0].var)
+    );
+    assert_eq!(
+        core.terms().get(right).unwrap().kind,
+        mizar_core::core_ir::CoreTermKind::Var(algorithm.params[0].var)
+    );
+    let bytes = native_algorithm_vc_storage_bytes(
+        ast,
+        &module,
+        &core,
+        &expected,
+        source.snapshot,
+        &generation,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(bytes.starts_with(b"mizar-driver/native-algorithm-vc-storage/v2\0"));
+    assert_eq!(
+        native_algorithm_vc_v2_from_storage_bytes(&bytes, ast, &module, source.snapshot),
+        Ok(Some(expected.clone())),
+    );
+    let frame = |domain: &[u8], fields: [&[u8]; 3]| {
+        let mut framed = domain.to_vec();
+        for field in fields {
+            framed.extend_from_slice(&u64::try_from(field.len()).unwrap().to_le_bytes());
+            framed.extend_from_slice(field);
+        }
+        framed
+    };
+    let core_bytes = native_algorithm_core_storage_bytes(ast, &module, &core)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        bytes,
+        frame(
+            b"mizar-driver/native-algorithm-vc-storage/v2\0",
+            [
+                ALGORITHM_GENERATION_V2.as_bytes(),
+                ALGORITHM_VC_V2.as_bytes(),
+                &core_bytes
+            ]
+        )
+    );
+    assert_eq!(
+        native_algorithm_vc_from_storage_bytes(&bytes, ast.source_id, &module, source.snapshot),
+        Ok(None)
+    );
+    for (generation_bytes, schema_bytes) in [
+        (b"unknown".as_slice(), ALGORITHM_VC_V2.as_bytes()),
+        (ALGORITHM_GENERATION_V2.as_bytes(), b"unknown".as_slice()),
+        (b"legacy".as_slice(), b"legacy".as_slice()),
+    ] {
+        let forged = frame(
+            b"mizar-driver/native-algorithm-vc-storage/v2\0",
+            [generation_bytes, schema_bytes, &core_bytes],
+        );
+        assert_eq!(
+            native_algorithm_vc_v2_from_storage_bytes(&forged, ast, &module, source.snapshot),
+            Ok(None)
+        );
+    }
+    let wrong_generation = GenerationSchemaVersion::new("unknown");
+    assert_eq!(
+        native_algorithm_vc_storage_bytes(
+            ast,
+            &module,
+            &core,
+            &expected,
+            source.snapshot,
+            &wrong_generation
+        ),
+        Ok(None)
+    );
+    let legacy_envelope = frame(
+        b"mizar-driver/native-algorithm-vc-storage/v1\0",
+        [b"legacy", b"legacy", &core_bytes],
+    );
+    assert_eq!(
+        native_algorithm_vc_from_storage_bytes(
+            &legacy_envelope,
+            ast.source_id,
+            &module,
+            source.snapshot
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        native_algorithm_vc_v2_from_storage_bytes(&legacy_envelope, ast, &module, source.snapshot),
+        Ok(None)
+    );
+    let foreign = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("foreign"));
+    assert_eq!(
+        native_algorithm_vc_v2_from_storage_bytes(&bytes, ast, &foreign, source.snapshot),
+        Ok(None)
+    );
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert_eq!(
+        native_algorithm_vc_v2_from_storage_bytes(&trailing, ast, &module, source.snapshot),
+        Ok(None)
+    );
+    for remove in [true, false] {
+        let mut vcs = expected.vcs().to_vec();
+        let mut entries = vcs[0].local_context.entries().to_vec();
+        if remove {
+            entries.pop();
+            vcs[0].premises.pop();
+        } else {
+            let first = entries[0].formula;
+            entries[0].formula = entries[1].formula;
+            entries[1].formula = first;
+        }
+        vcs[0].local_context =
+            LocalContext::try_new(entries, vc.local_context.policy_inputs().to_vec()).unwrap();
+        let forged = VcSet::try_new(VcSetParts {
+            schema_version: schema.clone(),
+            snapshot: source.snapshot,
+            source: ast.source_id,
+            module: expected.module().clone(),
+            generated_formulas: expected.generated_formulas().to_vec(),
+            vcs,
+            seed_accounting: expected.seed_accounting().to_vec(),
+        })
+        .unwrap();
+        assert_eq!(forged.vcs()[0].goal, vc.goal);
+        assert_eq!(
+            native_algorithm_vc_storage_bytes(
+                ast,
+                &module,
+                &core,
+                &forged,
+                source.snapshot,
+                &generation
+            ),
+            Ok(None)
+        );
+    }
+    for changed in [
+        text.to_owned(),
+        text.replace("x,y", "x"),
+        text.replace("choosexy(x,y)", "choosexy(y,x)"),
+    ] {
+        let alternate = Fixture::new(changed.as_bytes());
+        let (_, alternate_submission, alternate_adapter, alternate_handle, _) =
+            native_disk_frontend_record_submission(&alternate, &ids, &snapshots, 0);
+        let (_, alternate_source) = native_disk_lookup_context(&alternate_submission, &ids);
+        let alternate_retained = alternate_adapter
+            .publisher()
+            .storage()
+            .get(&alternate_handle)
+            .unwrap();
+        let alternate_ast = alternate_retained.ast.as_ref().unwrap();
+        let alternate_core = genuine_algorithm_core(alternate_ast, &module);
+        assert_ne!(alternate_ast.source_id, ast.source_id);
+        assert_ne!(alternate_source.snapshot, source.snapshot);
+        if changed == text {
+            let rebound = mizar_vc::generator::generate_source_algorithm_postconditions(
+                &alternate_core,
+                alternate_source.snapshot,
+                &generation,
+                &schema,
+            )
+            .unwrap();
+            assert_ne!(rebound, expected);
+            assert_eq!(
+                native_algorithm_vc_v2_from_storage_bytes(
+                    &bytes,
+                    alternate_ast,
+                    &module,
+                    alternate_source.snapshot
+                ),
+                Ok(Some(rebound.clone()))
+            );
+            assert_eq!(
+                native_algorithm_vc_storage_bytes(
+                    alternate_ast,
+                    &module,
+                    &alternate_core,
+                    &rebound,
+                    alternate_source.snapshot,
+                    &generation
+                ),
+                Ok(Some(bytes.clone()))
+            );
+        } else {
+            assert_eq!(
+                native_algorithm_vc_v2_from_storage_bytes(
+                    &bytes,
+                    alternate_ast,
+                    &module,
+                    alternate_source.snapshot
+                ),
+                Ok(None)
+            );
+            let shortened =
+                native_algorithm_core_storage_bytes(alternate_ast, &module, &alternate_core)
+                    .unwrap()
+                    .unwrap();
+            let changed_bytes = frame(
+                b"mizar-driver/native-algorithm-vc-storage/v2\0",
+                [
+                    ALGORITHM_GENERATION_V2.as_bytes(),
+                    ALGORITHM_VC_V2.as_bytes(),
+                    &shortened,
+                ],
+            );
+            assert_eq!(
+                native_algorithm_vc_v2_from_storage_bytes(
+                    &changed_bytes,
+                    ast,
+                    &module,
+                    source.snapshot
+                ),
+                Ok(None)
+            );
+        }
+    }
+    let invalid = Fixture::new(text.replace("return x", "return 0").as_bytes());
+    let (_, _, invalid_adapter, invalid_handle, _) =
+        native_disk_frontend_record_submission(&invalid, &ids, &snapshots, 0);
+    let invalid_retained = invalid_adapter
+        .publisher()
+        .storage()
+        .get(&invalid_handle)
+        .unwrap();
+    let invalid_ast = invalid_retained.ast.as_ref().unwrap();
+    let error = native_algorithm_core_storage_bytes(invalid_ast, &module, &core).unwrap_err();
+    assert_eq!(
+        native_algorithm_vc_v2_from_storage_bytes(&bytes, invalid_ast, &module, source.snapshot),
+        Err(error)
+    );
+}
+
 fn genuine_algorithm_core(
     ast: &<MizarParserSeam as ParserSeam>::Ast,
     module: &ResolverModuleId,
@@ -3001,4 +3495,82 @@ fn genuine_algorithm_core(
     let check =
         mizar_checker::type_checker::check_source_algorithm_types(&arena, &neutral, &env).unwrap();
     mizar_core::elaborator::lower_source_algorithms(&check).unwrap()
+}
+
+#[test]
+fn native_algorithm_v2_replay_rejects_redirected_reads_and_state_facts() {
+    use mizar_vc::{
+        generator::{
+            ALGORITHM_GENERATION_V2, ALGORITHM_VC_V2, generate_source_algorithm_postconditions,
+        },
+        vc_ir::{
+            GenerationSchemaVersion, VcGeneratedFormulaShape as Shape, VcSchemaVersion, VcSet,
+            VcSetParts,
+        },
+    };
+    for body in [
+        "return y;",
+        "var z := x; assert z = x; z := y; return z;",
+        "var z := x; while not z = y do invariant z = z; z := y; end; return z;",
+        "if x = y do return x; else return y; end;",
+    ] {
+        let text = format!(
+            "definition let x,y be object; algorithm project(x,y) -> object ensures result = x do {body} end; end;"
+        );
+        let fixture = Fixture::new(text.as_bytes());
+        let ids = InMemorySessionIdAllocator::new();
+        let snapshots = SnapshotRegistry::new();
+        let (_, submission, adapter, handle, _) =
+            native_disk_frontend_record_submission(&fixture, &ids, &snapshots, 0);
+        let (_, source) = native_disk_lookup_context(&submission, &ids);
+        let retained = adapter.publisher().storage().get(&handle).unwrap();
+        let ast = retained.ast.as_ref().unwrap();
+        let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+        let core = genuine_algorithm_core(ast, &module);
+        let generation = GenerationSchemaVersion::new(ALGORITHM_GENERATION_V2);
+        let schema = VcSchemaVersion::new(ALGORITHM_VC_V2);
+        let expected =
+            generate_source_algorithm_postconditions(&core, source.snapshot, &generation, &schema)
+                .unwrap();
+        let save = |set: &VcSet| {
+            mizar_driver::native_algorithm_vc_storage_bytes(
+                ast,
+                &module,
+                &core,
+                set,
+                source.snapshot,
+                &generation,
+            )
+        };
+        assert!(save(&expected).unwrap().is_some());
+        let (_, algorithm) = core.algorithms().iter().next().unwrap();
+        let mut mutations = 0;
+        for index in 0..expected.generated_formulas().len() {
+            let mut formulas = expected.generated_formulas().to_vec();
+            match &mut formulas[index].shape {
+                Shape::Equals { left, right } => *left = *right,
+                Shape::ProgramEquals { left, .. } => {
+                    left.var = algorithm.params[0].var;
+                    left.definition = None;
+                }
+                Shape::ProgramTypePredicate { subject, .. } => subject.definition = None,
+                _ => continue,
+            }
+            assert_ne!(formulas, expected.generated_formulas());
+            // Retain the checked Core, every site ID and every guard premise.
+            let forged = VcSet::try_new(VcSetParts {
+                schema_version: schema.clone(),
+                snapshot: source.snapshot,
+                source: ast.source_id,
+                module: expected.module().clone(),
+                generated_formulas: formulas,
+                vcs: expected.vcs().to_vec(),
+                seed_accounting: expected.seed_accounting().to_vec(),
+            })
+            .unwrap();
+            assert_eq!(save(&forged), Ok(None), "{body} formula {index}");
+            mutations += 1;
+        }
+        assert!(mutations > 0);
+    }
 }
