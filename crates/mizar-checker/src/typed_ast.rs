@@ -4441,10 +4441,11 @@ fn validate_source_type(parts: &TypedAstParts) -> Result<(), TypedAstError> {
         let mut heads = BTreeSet::new();
         let mut resolved = BTreeSet::new();
         let mut first_use = BTreeSet::new();
-        for ((_, application), (_, declaration)) in handoff
+        for (index, ((id, application), (_, declaration))) in handoff
             .applications()
             .iter()
             .zip(context.declarations().iter())
+            .enumerate()
         {
             let expression = handoff
                 .expressions()
@@ -4571,7 +4572,9 @@ fn validate_source_type(parts: &TypedAstParts) -> Result<(), TypedAstError> {
                 .nodes
                 .node(*token_id)
                 .ok_or(TypedAstError::InvalidSourceType)?;
-            if application.binding() != declaration.binding
+            if id.index() != index
+                || expression.id() != application.root()
+                || application.binding() != declaration.binding
                 || application.source_ordinal() != declaration.source_ordinal
                 || expression.source_range() != declaration.written_type_range
                 || expression.site() != &TypedSiteRef::Node(site)

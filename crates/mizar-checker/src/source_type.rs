@@ -6137,6 +6137,81 @@ mod tests {
     }
 
     #[test]
+    fn native_interleaved_reserve_type_row_identity_survives_replay() {
+        use crate::typed_ast::tests::{
+            task257b5_native_case, task257b5_native_forged_replay, task257b5_native_replay,
+        };
+        let text = "theorem First: for a being set holds a = a proof let a be set; thus a = a; end;
+reserve x for set;
+lemma Middle: ex x st x = x proof let x be set; thus x = x; end;
+reserve y for set;
+theorem Last: for x, y holds x = y proof let y be set; thus y = y; end;
+reserve z for set;
+";
+        task257b5_native_case(text, |installed, parts, primary, expressions, _| {
+            let baseline = installed.unwrap();
+            let pristine = task257b5_native_replay(&baseline, expressions.clone()).unwrap();
+            let types = baseline.source_type().unwrap();
+            // Both omitted x binders share the first reserve, even across reserve y.
+            assert_eq!(
+                types
+                    .applications()
+                    .iter()
+                    .map(|(id, row)| {
+                        assert_eq!(types.applications().get(id), Some(row));
+                        let written = types.expressions().get(row.root()).unwrap();
+                        assert_eq!(written.id(), row.root());
+                        row.root().index()
+                    })
+                    .collect::<Vec<_>>(),
+                [0, 1, 2, 2, 3, 4, 2, 4, 5, 6]
+            );
+            let replay = |changed| {
+                task257b5_native_forged_replay(
+                    baseline.clone(),
+                    changed,
+                    primary.clone(),
+                    expressions.clone(),
+                )
+            };
+            let (lower, resolved) = replay(parts.clone());
+            assert_eq!(lower.unwrap().source_type(), Some(types));
+            assert_eq!(resolved.unwrap(), pristine);
+
+            let rejection = (
+                Some(TypedAstError::InvalidSourceType),
+                Some(ResolvedTypedAstError::InvalidSourceFormulaComposition),
+            );
+            let errors = |changed| {
+                let (lower, resolved) = replay(changed);
+                (lower.err(), resolved.err())
+            };
+            let mut wrong_root = parts.clone();
+            let types = wrong_root.source_type.as_mut().unwrap();
+            types.applications.entries[6].root = SourceTypeExpressionId::new(4);
+            assert_eq!(errors(wrong_root), rejection);
+
+            // Transpose only the stored IDs, retaining all sites, roots and bindings.
+            let mut applications = parts.clone();
+            let types = applications.source_type.as_mut().unwrap();
+            types.applications.entries[6].id = SourceTypeApplicationId::new(7);
+            types.applications.entries[7].id = SourceTypeApplicationId::new(6);
+            let mut written = parts;
+            let types = written.source_type.as_mut().unwrap();
+            types.expressions.entries[2].id = SourceTypeExpressionId::new(4);
+            types.expressions.entries[4].id = SourceTypeExpressionId::new(2);
+            assert_eq!(
+                [errors(applications), errors(written)],
+                [rejection.clone(), rejection]
+            );
+            assert_eq!(
+                task257b5_native_replay(&baseline, expressions).unwrap(),
+                pristine
+            );
+        });
+    }
+
+    #[test]
     fn native_implicit_quantifier_shared_type_expression_is_authenticated() {
         use crate::typed_ast::{
             TypedArena, TypedAstError,
