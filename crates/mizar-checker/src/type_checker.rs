@@ -25309,6 +25309,27 @@ impl SourceVariableSemanticsChecker {
             }
         }
 
+        // Omitted quantifier annotations use the unique prior module default
+        // (§4.5). Project them only onto the fresh binder, never into the
+        // statement checks above. Re-reservation has no defined winner.
+        let mut defaults = BTreeMap::new();
+        for binding in scope.bindings() {
+            match binding.kind() {
+                SourceVariableBindingKind::Reserve if binding.scope().path().is_empty() => {
+                    defaults
+                        .entry(binding.spelling())
+                        .and_modify(|ty| *ty = None)
+                        .or_insert(binding.declared_type());
+                }
+                SourceVariableBindingKind::Quantifier if binding.declared_type().is_none() => {
+                    if let Some(&Some(ty)) = defaults.get(binding.spelling()) {
+                        binding_types.insert(binding.id(), ty.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+
         SourceVariableSemanticsOutput {
             source_id,
             module_id,
