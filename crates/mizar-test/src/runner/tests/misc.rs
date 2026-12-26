@@ -2744,6 +2744,58 @@ fn source_variable_type_projection_preserves_builtin_and_plain_attribute_checkin
 }
 
 #[test]
+fn reserved_types_reach_implicit_quantifier_bindings() {
+    use mizar_checker::type_checker::{SourceVariableSemanticsChecker, SourceVariableSemanticsInput};
+    use mizar_resolve::names::{
+        SourceVariableBindingKind as Kind, SourceVariableScopeError, SourceVariableScopeInput,
+        SourceVariableScopeResolver, SourceVariableTypeRadix,
+    };
+
+    let resolve = |text| {
+        let (frontend, source, collection) =
+            source_registration_owner_inputs(text, "quantifier-defaults", "main", 0);
+        assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+        assert!(collection.diagnostics().is_empty(), "{:?}", collection.diagnostics());
+        SourceVariableScopeResolver::resolve(SourceVariableScopeInput::new(
+            frontend.ast.as_ref().unwrap(), source.module(), collection.env(),
+        ))
+    };
+    let text = "definition let X be set; attr MarkDef: X is marked1 means X = X; end;
+reserve x for set;
+reserve y for marked1 set;
+reserve z for object;
+theorem Mixed: for x being object for y,z ex x st x = y;";
+    let scope = resolve(text).unwrap();
+    let [rx, ry, rz, outer, y, z, inner] = scope.bindings() else {
+        panic!("expected three reservations and four quantified variables");
+    };
+    assert_eq!(rx.declared_type().unwrap().radix(), SourceVariableTypeRadix::Set);
+    assert_eq!(ry.declared_type().unwrap().attributes(), ["marked1"]);
+    assert_eq!(rz.declared_type().unwrap().radix(), SourceVariableTypeRadix::Object);
+    assert_eq!(outer.declared_type().unwrap().radix(), SourceVariableTypeRadix::Object);
+    assert_ne!(outer.scope(), inner.scope());
+    assert_eq!(scope.references().iter().map(|r| r.binding()).collect::<Vec<_>>(), [inner.id(), y.id()]);
+    let output = SourceVariableSemanticsChecker::check(SourceVariableSemanticsInput::new(&scope));
+    assert!(output.diagnostics().is_empty());
+    assert!(output.assumptions().is_empty());
+    assert_eq!(output.thesis(), scope.thesis());
+    assert_eq!(output.binding_types().get(&outer.id()), outer.declared_type());
+    for (binder, default) in [(y, ry), (z, rz), (inner, rx)] {
+        assert_eq!(binder.kind(), Kind::Quantifier);
+        assert_eq!(default.kind(), Kind::Reserve);
+        assert_ne!(binder.id(), default.id());
+        assert_eq!(binder.spelling(), default.spelling());
+        assert!(binder.declared_type().is_none());
+        assert_eq!(output.binding_types().get(&binder.id()), default.declared_type(), "{}", binder.spelling());
+    }
+    assert_eq!(output.binding_types().len(), scope.bindings().len());
+    assert_eq!(
+        resolve("theorem Late: ex u st u = u; reserve u for set;").unwrap_err(),
+        SourceVariableScopeError::UnreservedImplicitVariable
+    );
+}
+
+#[test]
 fn def_otherwise_required_preserves_cases_and_explicit_fallback_in_source_order() {
     use mizar_syntax::SurfaceNodeKind as K;
     for (introducer, body, kind, case_kind, expected) in [
