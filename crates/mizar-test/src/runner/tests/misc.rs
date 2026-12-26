@@ -2669,6 +2669,75 @@ fn bracket_actual_recovery_retains_actuals_closers_and_outer_fields() {
 }
 
 #[test]
+fn source_variable_terms_keep_outer_grouping_and_inner_references() {
+    use mizar_checker::type_checker::{SourceVariableSemanticsChecker, SourceVariableSemanticsInput};
+    use mizar_resolve::names::{
+        SourceVariableBindingKind as B, SourceVariableFormula as Formula, SourceVariableScopeInput,
+        SourceVariableScopeResolver, SourceVariableTerm, SourceVariableTypeRadix,
+    };
+    use mizar_syntax::SurfaceNodeKind as K;
+
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (rhs, call, arg, tail) in [
+        ("x", "F(x)", "x", "set saved = x;"),
+        ("((x))", "(F((x)))", "(x)", "set saved = ((x));"),
+        ("(x)", "((F(((x)))))", "((x))", "reconsider saved = (x) as set;"),
+    ] {
+        let text = format!("theorem Wrapped: for x being object holds x = {rhs}
+proof
+  deffunc F(p being object) -> object equals p;
+  let x be object;
+  A: x = {call};
+  {tail}
+end;");
+        let (frontend, source, collection) =
+            source_registration_owner_inputs(&text, "variable-grouping", "main", 0);
+        assert!(frontend.diagnostics.is_empty(), "{:?}", frontend.diagnostics);
+        assert!(collection.diagnostics().is_empty());
+        let ast = frontend.ast.as_ref().unwrap();
+        let scope = SourceVariableScopeResolver::resolve(SourceVariableScopeInput::new(
+            ast, source.module(), collection.env(),
+        )).unwrap();
+        let checked = SourceVariableSemanticsChecker::check(SourceVariableSemanticsInput::new(&scope));
+        let saved = scope.bindings().iter().find(|b| b.spelling() == "saved").unwrap();
+        if tail.starts_with("reconsider") {
+            let [error] = checked.diagnostics() else { panic!("expected narrowing refusal") };
+            assert_eq!(error.detail_key(), "variables.reconsider.unjustified_narrowing");
+            let start = text.find(tail).unwrap();
+            assert_eq!(error.source_range(), range(ast.source_id, start, start + tail.len()));
+            assert!(!checked.binding_types().contains_key(&saved.id()));
+        } else {
+            assert!(checked.diagnostics().is_empty());
+            assert_eq!(checked.binding_types()[&saved.id()].radix(), SourceVariableTypeRadix::Object);
+        }
+
+        let Some(Formula::Equality { right, .. }) = checked.thesis() else { panic!("missing thesis") };
+        let [Formula::Equality { right: applied, .. }] = checked.assumptions() else { panic!("missing fact") };
+        let [argument] = applied.arguments() else { panic!("expected one argument") };
+        let mut check = |term: &SourceVariableTerm, start, written: &str, bare, name: &str, kind| {
+            let span = range(ast.source_id, start, start + written.len());
+            let outer = if written.starts_with('(') { K::ParenthesizedTerm } else { bare };
+            let site = ast.node_views().find(|n| n.range() == span && n.kind() == &outer).unwrap();
+            expected.push((site.id(), span));
+            actual.push((term.node(), term.range()));
+            let id = term.reference().or_else(|| term.definition_reference()).unwrap();
+            let reference = &scope.references()[id.index()];
+            let at = start + written.find(name).unwrap();
+            assert_eq!(reference.range(), range(ast.source_id, at, at + name.len()));
+            assert_eq!(reference.spelling(), name);
+            assert_eq!(scope.bindings()[reference.binding().index()].kind(), kind);
+        };
+        let start = text.find("holds x = ").unwrap() + "holds x = ".len();
+        check(right, start, rhs, K::TermReference, "x", B::Quantifier);
+        let start = text.find("A: x = ").unwrap() + "A: x = ".len();
+        check(applied, start, call, K::ApplicationTerm, "F", B::InlineFunctor);
+        check(argument, start + call.find("F(").unwrap() + 2, arg, K::TermReference, "x", B::Let);
+    }
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn source_variable_type_projection_rejects_unrepresented_attribute_payloads() {
     use mizar_resolve::names::{
         SourceVariableScopeError, SourceVariableScopeInput as Input,
