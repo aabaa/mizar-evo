@@ -5471,6 +5471,75 @@ const ALIASES: &str = include_str!("../../../tests/fixtures/m-alias/types.miz");
 const ALIAS_CLIENT: &str = include_str!("../../../tests/fixtures/m-alias/client.miz");
 
 #[test]
+fn imported_functor_uses_its_own_alias_environment() {
+    let w = Workspace::new();
+    let producer = "import .containers as Forms; export Forms;
+        definition let item be Forms.Parcel;
+        func CarryDef: carry_item(item) -> Parcel equals item; end;";
+    let client = "import old.conduit as Gate;
+        theorem Shipment: for z being Gate.Parcel holds z in Gate.carry_item(z);";
+    w.write("v1/src/containers.miz", "type Parcel = set;");
+    w.write("v1/src/conduit.miz", producer);
+    w.write("app/src/client.miz", client);
+    let cold = w.load(client, &BTreeMap::new()).unwrap();
+    let [containers, conduit, entry] = cold.import_views() else {
+        panic!("expected the alias owner, functor owner and client")
+    };
+    let [(span, owner)] = conduit.exports() else {
+        panic!("expected one forwarded module")
+    };
+    assert_eq!(span.source_id, conduit.source_id());
+    assert_eq!(&producer[span.start..span.end], "Forms");
+    assert_eq!(owner.package_version.as_deref(), Some("1.0.0"));
+    assert_eq!(owner.package_id, containers.module().package().as_str());
+    assert_eq!(owner.module_path, "containers");
+    let selected = cold.references().unwrap();
+    let call = selected
+        .iter()
+        .find(|(_, r)| r.site().spelling() == "carry_item")
+        .unwrap()
+        .1;
+    let NameResolution::Resolved(target) = call.resolution() else {
+        panic!("expected the original functor")
+    };
+    assert_eq!(target.symbol().module(), conduit.module());
+    assert_eq!(target.range().source_id, entry.source_id());
+    assert_eq!(
+        &client[target.range().start..target.range().end],
+        "Gate.carry_item(z)"
+    );
+    assert_eq!(check_module_references(&cold).unwrap(), selected);
+    let warm = w.load(client, &saved_summaries(&cold)).unwrap();
+    assert_eq!(check_module_references(&warm).unwrap(), selected);
+
+    // The caller's Forms names the other version. The producer's ordinary
+    // import remains usable in its own header, without leaking through Gate.
+    w.write(
+        "v1/src/conduit.miz",
+        &producer.replace(" export Forms;", ""),
+    );
+    w.write("v2/src/containers.miz", "type Parcel = object;");
+    w.write("app/src/wharf.miz", "import old.conduit as C; export C;");
+    let forwarded = client.replace("old.conduit", "modern.containers as Forms, .wharf");
+    let valid = forwarded.replace("Gate.Parcel", "set");
+    let check = |text: &str| {
+        w.write("app/src/client.miz", text);
+        check_module_references(&w.load(text, &BTreeMap::new()).unwrap())
+    };
+    let checked = check(&valid).unwrap();
+    assert!(checked.iter().any(|(_, r)| matches!(
+        r.resolution(), NameResolution::Resolved(t) if t.symbol().module() == conduit.module()
+    )));
+    assert_eq!(check(&forwarded).unwrap_err(), "checker.alias.unresolved");
+    assert_eq!(
+        check(&forwarded.replace("Gate.Parcel", "Forms.Parcel")).unwrap_err(),
+        "checker.operand-type"
+    );
+    w.write("v1/src/containers.miz", "private type Parcel = set;");
+    assert_eq!(check(&valid).unwrap_err(), "checker.alias.unresolved");
+}
+
+#[test]
 fn transparent_alias_matches_its_expansion_on_import() {
     let w = Workspace::new();
     w.write("v1/src/types.miz", ALIASES);
