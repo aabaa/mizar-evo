@@ -3223,8 +3223,8 @@ pub fn check_source_actual_spine(
         let leaf = only(only(id, &K::TypeExpression)?, &K::TypeHead)?;
         match node(leaf)?.kind() {
             K::Token(t) if t.kind == SurfaceTokenKind::ReservedWord => match t.text.as_ref() {
-                "set" => Ok(TypeHeadRef::BuiltinSet),
-                "object" => Ok(TypeHeadRef::BuiltinObject),
+                spelling @ "set" => Ok((TypeHeadRef::BuiltinSet, spelling)),
+                spelling @ "object" => Ok((TypeHeadRef::BuiltinObject, spelling)),
                 _ => Err(invalid()),
             },
             _ => Err(invalid()),
@@ -3303,7 +3303,7 @@ pub fn check_source_actual_spine(
     let [_, _, _, ty, _] = parts(*field, &K::StructureField)? else {
         return Err(invalid());
     };
-    if primitive(*ty)? != TypeHeadRef::BuiltinSet {
+    if primitive(*ty)?.0 != TypeHeadRef::BuiltinSet {
         return Err(invalid());
     }
     let formals =
@@ -3387,12 +3387,12 @@ pub fn check_source_actual_spine(
         let mut path = vec![1, 0];
         path.extend(std::iter::repeat_n(0, groups.len()));
         let scope = LocalTermScope::new(path);
-        let ty = if let Ok(head) = primitive(*written) {
+        let ty = if let Ok((head, spelling)) = primitive(*written) {
             normalized.intern(NormalizedTypeDraft {
                 head,
                 args: Vec::new(),
                 attributes: AttributeSet::empty(),
-                source: TypeSource::new("builtin", range(*written)?),
+                source: TypeSource::new(spelling, range(*written)?),
                 status: NormalizedTypeStatus::Known,
             })
         } else {
@@ -3435,12 +3435,7 @@ pub fn check_source_actual_spine(
             token(*comma2, ",")?;
             token(*close, "]")?;
             // Spec17.3.4 supplies foundation inhabitation only for authenticated plain builtins.
-            let type_head = primitive(*type_arg)?;
-            let selector = if type_head == TypeHeadRef::BuiltinSet {
-                "set"
-            } else {
-                "object"
-            };
+            let (type_head, selector) = primitive(*type_arg)?;
             mizar_resolve::resolved_ast::BuiltinId::language_core(selector)?;
             let type_id = normalized.intern(NormalizedTypeDraft {
                 head: type_head,
@@ -3471,7 +3466,7 @@ pub fn check_source_actual_spine(
                 ty.head != TypeHeadRef::BuiltinSet
                     || !ty.args.is_empty()
                     || !ty.attributes.is_empty()
-            }) || primitive(*target)? != TypeHeadRef::BuiltinObject
+            }) || primitive(*target)?.0 != TypeHeadRef::BuiltinObject
             {
                 return Err(invalid());
             }
