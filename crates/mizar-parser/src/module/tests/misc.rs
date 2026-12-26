@@ -1211,6 +1211,124 @@ fn parser_groups_active_operator_terms_before_qua() {
 }
 
 #[test]
+fn parser_keeps_symbol_postfix_inside_fixed_comparison() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord, UserSymbol};
+
+    let source = source_id(193);
+    for (comparison, rhs) in [
+        ("=", ("x", Identifier)),
+        ("<>", ("x", Identifier)),
+        ("=", ("true", ReservedWord)),
+        ("<>", ("false", ReservedWord)),
+    ] {
+        let tokens = token_sequence(
+            source,
+            &[
+                ("theorem", ReservedWord),
+                ("Post", Identifier),
+                (":", ReservedSymbol),
+                ("Atom", UserSymbol),
+                ("!", UserSymbol),
+                (comparison, ReservedSymbol),
+                rhs,
+                (";", ReservedSymbol),
+            ],
+        );
+        let postfix = OperatorFixityEntry::postfix("!", 90).with_active_from(tokens[4].span.start);
+        let output = parse(ParseRequest::new(
+            source,
+            Edition::new("2026"),
+            tokens.clone(),
+            vec![postfix],
+        ));
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let ast = output.ast.unwrap();
+        assert!(ast.nodes().iter().all(|node| !node.recovered));
+        let formula = formula_root_for_label(&ast, "Post");
+        assert_eq!(formula.kind, SurfaceNodeKind::BuiltinPredicateApplication);
+        assert_eq!(formula.range, range(source, 15, tokens[6].span.end));
+        assert_eq!(
+            subtree_token_texts(&ast, formula),
+            ["Atom", "!", comparison, rhs.0]
+        );
+        let node = |id| ast.node(id).unwrap();
+        let [left, fixed, right] = formula.children[..] else {
+            panic!("expected a binary comparison");
+        };
+        assert_eq!(node(fixed).token_text(), Some(comparison));
+        assert_eq!(node(fixed).range, tokens[5].span);
+        assert_eq!(node(right).kind, SurfaceNodeKind::TermExpression);
+        assert_eq!(node(right).range, tokens[6].span);
+        assert_eq!(node(left).kind, SurfaceNodeKind::TermExpression);
+        assert_eq!(node(left).range, range(source, 15, 21));
+        let postfix = builtin_predicate_left_term_payload(&ast, formula);
+        assert_eq!(postfix.range, node(left).range);
+        assert!(
+            matches!(&postfix.kind, SurfaceNodeKind::PostfixExpression(op)
+                if op.spelling.as_ref() == "!" && op.precedence == 90)
+        );
+        let [base, operator] = postfix.children[..] else {
+            panic!("expected base followed by postfix token");
+        };
+        assert_eq!(node(base).kind, SurfaceNodeKind::TermReference);
+        assert_eq!(node(base).range, tokens[3].span);
+        assert_eq!(node(operator).token_text(), Some("!"));
+        assert_eq!(node(operator).range, tokens[4].span);
+    }
+}
+
+#[test]
+fn parser_keeps_head_first_predicate_without_active_postfix_comparison() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord, UserSymbol};
+
+    let source = source_id(194);
+    let tokens = token_sequence(
+        source,
+        &[
+            ("theorem", ReservedWord),
+            ("Early", Identifier),
+            (":", ReservedSymbol),
+            ("Atom", UserSymbol),
+            ("!", UserSymbol),
+            ("=", ReservedSymbol),
+            ("x", Identifier),
+            (";", ReservedSymbol),
+            ("theorem", ReservedWord),
+            ("Bare", Identifier),
+            (":", ReservedSymbol),
+            ("Atom", UserSymbol),
+            ("!", UserSymbol),
+            (";", ReservedSymbol),
+        ],
+    );
+    let postfix = OperatorFixityEntry::postfix("!", 90).with_active_from(tokens[4].span.end);
+    let output = parse(ParseRequest::new(
+        source,
+        Edition::new("2026"),
+        tokens,
+        vec![postfix],
+    ));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.unwrap();
+    for (label, segments) in [("Early", 2), ("Bare", 1)] {
+        let formula = formula_root_for_label(&ast, label);
+        assert_eq!(formula.kind, SurfaceNodeKind::PredicateApplication);
+        assert_eq!(formula.children.len(), segments);
+        let first = ast.node(formula.children[0]).unwrap();
+        assert_eq!(first.kind, SurfaceNodeKind::PredicateSegment);
+        assert_eq!(subtree_token_texts(&ast, first), ["Atom", "!"]);
+        let [head, term] = first.children[..] else {
+            panic!("expected predicate head and argument");
+        };
+        assert_eq!(ast.node(head).unwrap().kind, SurfaceNodeKind::PredicateHead);
+        assert_eq!(
+            ast.node(term).unwrap().kind,
+            SurfaceNodeKind::TermExpression
+        );
+    }
+}
+
+#[test]
 fn parser_retains_head_first_predicate_when_same_spelling_has_prefix_fixity() {
     let source_id = source_id(193);
     let tokens = token_sequence(
