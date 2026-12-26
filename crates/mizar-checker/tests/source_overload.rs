@@ -1913,7 +1913,7 @@ fn ac2_r3_unterminated_decreasing_preserves_sibling() {
             let key = output.cache_keys.ast.as_ref().unwrap();
             assert_eq!(
                 key.parser_version.version.as_ref(),
-                "mizar-parser/surface-ast-v54"
+                "mizar-parser/surface-ast-v55"
             );
             let mut historical = key.clone();
             historical.parser_version.version = "mizar-parser/surface-ast-v50".into();

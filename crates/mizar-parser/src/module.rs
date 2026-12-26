@@ -14211,14 +14211,9 @@ impl Parser {
         close_symbol: &str,
     ) -> Option<ParsedItem> {
         let mut cursor = position;
-        while cursor < self.request.tokens.len()
-            && !self.is_semicolon_at(cursor)
+        while !self.is_term_argument_list_boundary_at(cursor)
             && !self.is_reserved_symbol_at(cursor, ",")
-            && !self.is_reserved_symbol_at(cursor, ")")
-            && !self.is_reserved_symbol_at(cursor, "]")
-            && !self.is_reserved_symbol_at(cursor, "}")
             && (close_symbol.is_empty() || !self.is_reserved_symbol_at(cursor, close_symbol))
-            && !self.is_item_start_at(cursor)
         {
             cursor += 1;
         }
@@ -18171,6 +18166,7 @@ impl Parser {
     fn is_term_argument_list_boundary_at(&self, position: usize) -> bool {
         position >= self.request.tokens.len()
             || self.is_semicolon_at(position)
+            || self.is_end_keyword_at(position)
             || self.is_reserved_symbol_at(position, ")")
             || self.is_reserved_symbol_at(position, "]")
             || self.is_reserved_symbol_at(position, "}")

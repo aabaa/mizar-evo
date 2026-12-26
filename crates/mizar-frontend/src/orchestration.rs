@@ -2768,6 +2768,124 @@ mod tests {
     }
 
     #[test]
+    fn unclosed_term_lists_preserve_algorithm_end_and_sibling_predicate() {
+        use mizar_syntax::SyntaxRecoveryKind::{
+            MissingTerm, SkippedToken, UnmatchedOpeningDelimiter,
+        };
+
+        let fixture = PackageFixture::new();
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let ids = InMemorySessionIdAllocator::new();
+        let sibling = "pred After: ready means thesis;";
+        for (prefix, binder, tail, closer) in [
+            ("g(", "x |-> x", "", ")"),
+            ("r.project(", "(x,y) |-> y", "", ")"),
+            ("r with (value := ", "x |-> x", "", ")"),
+            ("[", "x |->", "", "]"),
+            ("{", "x |-> x", " : 7", "}"),
+            ("g(", "x |-> x", ");", ""),
+        ] {
+            let statement = format!("return {prefix}{binder}{tail}");
+            let algorithm = format!("algorithm f() -> set do {statement} end;");
+            let text = format!("definition {algorithm} {sibling} end;");
+            fixture.write("src/term_end.miz", &text);
+            let output = frontend
+                .run(fixture.request("src/term_end.miz"), &ids)
+                .unwrap();
+            let ast = output.ast.unwrap();
+            let spans = |kind| {
+                ast.nodes()
+                    .iter()
+                    .filter(|n| n.kind == kind)
+                    .map(|n| &text[n.range.start..n.range.end])
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                spans(SurfaceNodeKind::PredicateDefinition),
+                [sibling],
+                "{text}"
+            );
+            assert_eq!(
+                spans(SurfaceNodeKind::AlgorithmDefinition),
+                [algorithm.as_str()]
+            );
+            assert_eq!(
+                spans(SurfaceNodeKind::ReturnStatement),
+                [statement.as_str()]
+            );
+            assert_eq!(spans(SurfaceNodeKind::BinderExpression), [binder]);
+            let end = ast
+                .token_views()
+                .find(|n| &text[n.range().start..n.range().end] == "end")
+                .unwrap();
+            let body = ast
+                .node_views()
+                .find(|n| *n.kind() == SurfaceNodeKind::AlgorithmBody)
+                .unwrap();
+            assert_eq!(body.children().last(), Some(&end.id()));
+            let recovery = ast
+                .node_views()
+                .filter_map(|n| Some((n.as_recovery()?, n.range())))
+                .collect::<Vec<_>>();
+            if closer.is_empty() {
+                assert!(output.diagnostics.is_empty() && recovery.is_empty());
+                continue;
+            }
+
+            let range = |start, len: usize| SourceRange {
+                source_id: ast.source_id,
+                start,
+                end: start + len,
+            };
+            let insertion = range(end.range().start, 0);
+            let mut expected = Vec::new();
+            if binder == "x |->" {
+                expected.push((MissingTerm, insertion));
+            }
+            if !tail.is_empty() {
+                let skipped = range(text.find(": 7").unwrap(), 3);
+                expected.push((SkippedToken, skipped));
+                assert_eq!(ast.trivia().skipped_token_ranges()[0].range, skipped);
+            }
+            expected.push((UnmatchedOpeningDelimiter, insertion));
+            assert_eq!(recovery, expected, "{text}");
+            assert_eq!(
+                output.diagnostics.len(),
+                expected.len() + 1,
+                "{text}: {:?}",
+                output.diagnostics
+            );
+            let open = text.find(prefix).unwrap() + prefix.find(['(', '[', '{']).unwrap();
+            let message = format!("expected `{closer}` to close term delimiter");
+            let delimiter = output
+                .diagnostics
+                .iter()
+                .find(|d| d.message.as_ref() == message)
+                .unwrap();
+            assert_eq!(
+                delimiter.location,
+                DiagnosticLocation::SourceRange(end.range())
+            );
+            assert_eq!(delimiter.secondary, [SourceAnchor::Range(range(open, 1))]);
+            let (semicolon, terms) = output.diagnostics.split_last().unwrap();
+            assert_eq!(
+                semicolon.code,
+                DiagnosticCode::Syntax("missing_semicolon".into())
+            );
+            assert_eq!(
+                semicolon.location,
+                DiagnosticLocation::SourceRange(end.range())
+            );
+            assert!(terms.iter().all(|d| matches!(&d.code, DiagnosticCode::Syntax(code) if code.as_ref() == "malformed_term_expression")));
+
+            let key = output.cache_keys.ast.unwrap();
+            let mut old = key.clone();
+            old.parser_version.version = "mizar-parser/surface-ast-v54".into();
+            assert_ne!(old.stable_hash(), key.stable_hash());
+        }
+    }
+
+    #[test]
     fn ac1_required_result_and_value_recover_without_consuming_boundaries() {
         use mizar_syntax::SyntaxRecoveryKind;
         let fixture = PackageFixture::new();
@@ -3363,7 +3481,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v54");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v55");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3417,7 +3535,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v54",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v55",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3499,7 +3617,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v54"
+                "mizar-parser/surface-ast-v55"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3547,7 +3665,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v54",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v55",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3623,7 +3741,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v54"
+            "mizar-parser/surface-ast-v55"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3682,7 +3800,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v54"
+            "mizar-parser/surface-ast-v55"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);
