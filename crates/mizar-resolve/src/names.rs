@@ -4214,7 +4214,9 @@ fn resolution_from_symbol_candidates(
     candidate: &NameReferenceCandidate,
     projections: Vec<&NameSymbolProjection>,
 ) -> NameResolution {
-    let projections = sorted_name_symbol_projections(projections);
+    let mut projections = sorted_name_symbol_projections(projections);
+    // Several import paths can contribute the same declaration to this lookup.
+    projections.dedup_by(|a, b| matches!(a.source(), NameProjectionSource::Imported) && a == b);
     if projections.len() == 1 {
         return NameResolution::Resolved(
             SymbolRef::new(projections[0].symbol().clone(), candidate.site().range())
@@ -4367,6 +4369,7 @@ fn name_symbol_projection_cmp(
             range_key(left.declaration_range()).cmp(&range_key(right.declaration_range()))
         })
         .then_with(|| left.source().cmp(&right.source()))
+        .then_with(|| left.overload_group().cmp(&right.overload_group()))
 }
 
 fn name_reference_candidate_cmp(

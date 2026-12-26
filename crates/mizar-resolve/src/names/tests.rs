@@ -2199,6 +2199,127 @@ fn qualified_lookup_restricts_namespace_and_visibility() {
 }
 
 #[test]
+fn two_import_aliases_resolve_each_dot_chain_to_the_original_symbol() {
+    let source = source_id();
+    let current = module_id("app", "main");
+    let provider = fixture_provider();
+    let input = ModuleIndexInput::new(&provider);
+    let paths = [(0, "A"), (1, "B")].map(|(i, alias)| {
+        ImportPathCandidate::new(
+            vec!["dep".into(), "logic".into()],
+            ImportPathPrefix::Unprefixed,
+            Some(alias.into()),
+            range(source, i * 24, i * 24 + 22),
+            i,
+        )
+    });
+    let imports = ImportPathResolver::new(input).resolve(&current, &paths);
+    assert!(imports.unresolved().is_empty());
+    assert_eq!(imports.resolved().len(), 2);
+    let projections = imports
+        .resolved()
+        .iter()
+        .map(|binding| {
+            imported_projection(
+                source,
+                binding.target().clone(),
+                NamespacePath::new("logic"),
+                "P",
+                "dep::logic::P",
+                Visibility::Public,
+                0,
+            )
+        })
+        .collect::<Vec<_>>();
+    let chains = [(50, "A"), (60, "B")].map(|(at, alias)| {
+        dot_chain_candidate(
+            source,
+            current.clone(),
+            at,
+            at,
+            &[alias, "P"],
+            LocalTermScope::new(vec![]),
+        )
+    });
+    let resolved = DotChainFinalizer::new(
+        NamespaceResolver::new(input),
+        SymbolNameResolver::new(&projections, &[]),
+        &[],
+    )
+    .finalize(
+        &current,
+        &NamespacePath::new("main"),
+        imports.resolved(),
+        imports.unresolved(),
+        &chains,
+    );
+    assert_eq!(resolved.namespaces().resolved().len(), 2);
+    let original = symbol_id(module_id("dep", "logic"), "P", "dep::logic::P");
+    for (i, at) in [52, 62].into_iter().enumerate() {
+        let entry = resolved.table().get(resolved.ids()[i]).unwrap();
+        assert_eq!(
+            entry.resolution(),
+            &NameResolution::Resolved(
+                SymbolRef::new(original.clone(), range(source, at, at + 1)).with_spelling("P")
+            )
+        );
+    }
+}
+
+#[test]
+fn bare_import_multiplicity_preserves_package_and_overload_identity() {
+    let source = source_id();
+    let current = module_id("app", "main");
+    let namespace = NamespacePath::new("main");
+    let uses = [name_candidate(source, current.clone(), 1, 30, "P")];
+    let resolve = |rows: &[NameSymbolProjection]| {
+        SymbolNameResolver::new(rows, &[]).resolve(&current, &namespace, &uses)
+    };
+    let row = |package, visibility| {
+        imported_projection(
+            source,
+            module_id(package, "logic"),
+            namespace.clone(),
+            "P",
+            "logic::P",
+            visibility,
+            0,
+        )
+    };
+    let private = row("dep", Visibility::Private);
+    let hidden = resolve(&[private.clone(), private]);
+    assert_unresolved(&hidden, 0, NameLookupClass::Symbol, "P");
+
+    let p = row("dep", Visibility::Public);
+    let other = row("altdep", Visibility::Public);
+    let group = symbol_id(module_id("dep", "logic"), "group", "logic::group");
+    let grouped = p.clone().with_overload_group(group);
+    for distinct in [other, grouped.clone()] {
+        let result = resolve(&[p.clone(), distinct.clone(), p.clone()]);
+        let entry = result.table().get(result.ids()[0]).unwrap();
+        let NameResolution::Ambiguous(ambiguous) = entry.resolution() else {
+            panic!("distinct imported projections must compete");
+        };
+        assert_eq!(
+            ambiguous.candidates(),
+            &[distinct, p.clone()].map(|row| {
+                NameResolutionCandidate::new(row.symbol().clone(), row.declaration_range())
+            })
+        );
+    }
+    for single in [p, grouped] {
+        let resolved = resolve(&[single.clone(), single.clone()]);
+        let entry = resolved.table().get(resolved.ids()[0]).unwrap();
+        assert_eq!(
+            entry.resolution(),
+            &NameResolution::Resolved(
+                SymbolRef::new(single.symbol().clone(), range(source, 30, 31)).with_spelling("P")
+            )
+        );
+    }
+}
+
+#[test]
 fn overload_groups_collapse_without_names_phase_ambiguity() {
     let source_id = source_id();
     let current = module_id("app", "main");
