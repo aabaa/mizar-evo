@@ -5728,6 +5728,31 @@ fn transparent_alias_cycles_visibility_and_source_order() {
 }
 
 #[test]
+fn transparent_alias_forward_chain_stops_at_a_shadowing_type_formal() {
+    let w = Workspace::new();
+    let client = ALIAS_CLIENT.replace("lib.Tagged[set,x]", "lib.Boxed");
+    let use_site = "type Boxed = Wrap[set];";
+    let shadow = "definition let Boxed be type; public type Wrap[Boxed] = Boxed; end;";
+    let renamed = "definition let T be type; public type Wrap[T] = T; end;";
+    let cycle = "definition let T be type; public type Wrap[T] = Boxed; end;";
+    assert_eq!(
+        check_alias(&w, &format!("{shadow} {use_site}"), &client),
+        Ok(2)
+    );
+    assert_eq!(
+        check_alias(&w, &format!("{use_site} {cycle}"), &client).unwrap_err(),
+        "checker.alias.cycle"
+    );
+    for declaration in [renamed, shadow] {
+        assert_eq!(
+            check_alias(&w, &format!("{use_site} {declaration}"), &client).unwrap_err(),
+            "checker.alias.forward",
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
 fn transparent_alias_interfaces_are_versioned_and_reproduced() {
     let w = Workspace::new();
     let original = "type First = set; type Other = object;";
