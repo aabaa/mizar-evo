@@ -7752,7 +7752,7 @@ fn ac2_r2_driver_current_generation_hits_shared_storage() {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v54"
+            "mizar-parser/surface-ast-v55"
         );
         let bytes = output.canonical_disk_bytes().unwrap();
         if let Some(previous) = previous {
