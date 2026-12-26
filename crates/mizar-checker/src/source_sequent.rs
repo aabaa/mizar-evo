@@ -2541,7 +2541,7 @@ struct Root {
     domains: Vec<Radix>,
 }
 
-struct Definitions<'a> {
+struct Definitions<'a, 'loc> {
     imports: Option<&'a mizar_resolve::imports::PublishedImportView>,
     aliases: BTreeMap<SymbolId, BTreeSet<String>>,
     r: Reader<'a>,
@@ -2558,6 +2558,7 @@ struct Definitions<'a> {
     result: bool,
     // Only interface comparison retains static binders after their scopes close.
     header: Option<Vec<String>>,
+    location: Option<&'loc mut ReplayLocation<'a>>,
 }
 
 fn declaration_at(symbols: &SymbolEnv, range: SourceRange) -> Result<&SymbolEntry, String> {
@@ -2743,7 +2744,7 @@ impl Reader<'_> {
     }
 }
 
-impl<'a> Definitions<'a> {
+impl<'a> Definitions<'a, '_> {
     fn new(source: &'a SurfaceResolvedArena) -> Self {
         Self {
             r: Reader(source),
@@ -2760,6 +2761,15 @@ impl<'a> Definitions<'a> {
             structures: BTreeMap::new(),
             result: false,
             header: None,
+            location: None,
+        }
+    }
+
+    // Only committed syntax and terminal refusals, never lookup probes.
+    fn site(&mut self, stage: &'static str, id: Id) {
+        if let Some(location) = &mut self.location {
+            location.stage = stage;
+            location.range = self.r.range(id).ok();
         }
     }
 
@@ -3071,6 +3081,7 @@ impl<'a> Definitions<'a> {
             }
             _ => Err(invalid()),
         }
+        .inspect_err(|_| self.site("term", node))
     }
 
     fn functor(
@@ -3306,7 +3317,7 @@ impl<'a> Definitions<'a> {
         let parts = r.nodes(id)?.to_vec();
         match (r.kind(id)?, parts.as_slice()) {
             (K::FormulaExpression, [child]) | (K::ParenthesizedFormula, [_, child, _]) => {
-                self.formula_with_domains(*child, domain)
+                return self.formula_with_domains(*child, domain);
             }
             (K::PrefixFormula(_), [op, p]) if r.text(*op)? == "not" => {
                 Ok(E::Not(self.formula_with_domains(*p, domain)?.into()))
@@ -3341,7 +3352,9 @@ impl<'a> Definitions<'a> {
                             .into_iter()
                             .map(|arg| self.term(arg))
                             .collect::<Result<_, _>>()?;
-                        return self.predicate_call(name, actuals, false);
+                        return self
+                            .predicate_call(name, actuals, false)
+                            .inspect_err(|_| self.site("formula", id));
                     }
                     [a, head, b] => (*a, *head, *b),
                     _ => return Err(invalid()),
@@ -3351,7 +3364,9 @@ impl<'a> Definitions<'a> {
                     [h] if self.header.is_some() && r.nodes(*h)?.len() > 1 => {
                         let name = r.symbol_name(*h)?;
                         let args = vec![self.term(a)?, self.term(b)?];
-                        return self.predicate_call(name, args, true);
+                        return self
+                            .predicate_call(name, args, true)
+                            .inspect_err(|_| self.site("formula", id));
                     }
                     [h] => (r.local_name(*h)?, false),
                     [path, dot, h]
@@ -3416,6 +3431,7 @@ impl<'a> Definitions<'a> {
             }
             _ => Err(invalid()),
         }
+        .inspect_err(|_| self.site("formula", id))
     }
 
     fn cases(
@@ -4199,27 +4215,97 @@ pub fn check_public_statement(
     Ok((body, checker.header.ok_or_else(invalid)?))
 }
 
+struct ReplayLocation<'a> {
+    module: &'a ModuleId,
+    stage: &'static str,
+    range: Option<SourceRange>,
+}
+
 /// Replay locked originals before their users. Application slots retain private
 /// dependencies, but lookup sees only the current module's visible roots.
 /// Return comparison data without granting access to proof evidence.
 pub fn check_definition_interfaces(
     resolver: &mizar_resolve::imports::ModuleResolver,
 ) -> Result<Vec<(DefinitionItem, Vec<String>)>, String> {
-    let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    check_definition_interfaces_with_location(resolver, |_, _, _, _| {})
+}
+
+/// Same comparison and result. On final refusal report the original module,
+/// enclosing symbol if known, stage and half-open loaded UTF-8 byte range.
+/// An unavailable source has no range.
+pub fn check_definition_interfaces_with_location<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) -> Result<Vec<(DefinitionItem, Vec<String>)>, String> {
     let mut headers = Vec::new();
-    let items = definitions(
-        source,
-        symbols,
-        Some(resolver),
-        Some(&mut headers),
-        &[],
-        BTreeSet::new(),
-    )?
-    .items;
-    if headers.len() != items.len() {
-        return Err(invalid());
-    }
-    Ok(items.into_iter().zip(headers).collect())
+    let mut replay = ReplayLocation {
+        module: resolver.entry(),
+        stage: "interface",
+        range: None,
+    };
+    let result = resolver
+        .source(resolver.entry())
+        .ok_or_else(invalid)
+        .and_then(|(source, symbols)| {
+            definitions(
+                source,
+                symbols,
+                Some(resolver),
+                Some(&mut headers),
+                Some(&mut replay),
+                &[],
+                BTreeSet::new(),
+            )
+        })
+        .and_then(|sequence| {
+            if headers.len() != sequence.items.len() {
+                replay.stage = "interface";
+                return Err(invalid());
+            }
+            Ok(sequence.items.into_iter().zip(headers).collect())
+        });
+    result.inspect_err(|_| report_location(resolver, replay, report))
+}
+
+fn report_location<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    replay: ReplayLocation<'a>,
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) {
+    let Some((source, env)) = resolver.source(replay.module) else {
+        return report(replay.module, None, replay.stage, None);
+    };
+    let Some(context) = source.source_context() else {
+        return report(replay.module, None, replay.stage, None);
+    };
+    let text = &context.source_text;
+    let range = replay
+        .range
+        .filter(|r| r.source_id == source.source_id() && text.get(r.start..r.end).is_some());
+    let declaration = range.and_then(|r| {
+        env.symbols()
+            .iter()
+            .filter_map(|entry| {
+                let SourceAnchor::Range(owner) = entry.origin().anchor() else {
+                    return None;
+                };
+                (owner.source_id == r.source_id && owner.start <= r.start && r.end <= owner.end)
+                    .then(|| (owner.end - owner.start, entry))
+            })
+            .min_by_key(|(len, _)| *len)
+            .map(|(_, entry)| entry)
+    });
+    let whole = SourceRange {
+        source_id: source.source_id(),
+        start: 0,
+        end: text.len(),
+    };
+    report(
+        replay.module,
+        declaration,
+        replay.stage,
+        Some(range.unwrap_or(whole)),
+    );
 }
 
 /// Replays every local declaration against the authenticated prelude and
@@ -4228,7 +4314,7 @@ pub fn check_source_definitions<'a>(
     source: &'a SurfaceResolvedArena,
     symbols: &SymbolEnv,
 ) -> Result<DefinitionSequence<'a>, String> {
-    definitions(source, symbols, None, None, &[], BTreeSet::new())
+    definitions(source, symbols, None, None, None, &[], BTreeSet::new())
 }
 
 /// Build one opaque candidate with a disjoint signature for each original.
@@ -4239,11 +4325,34 @@ pub fn check_imported_definitions(
     check_staged_definitions(resolver, &[])
 }
 
+/// Collect the same mathematical candidate for comparison. Report only a final
+/// intake failure, with the source coordinates of [`check_definition_interfaces_with_location`].
+pub fn check_imported_definitions_with_location<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) -> Result<DefinitionSequence<'a>, String> {
+    let mut replay = ReplayLocation {
+        module: resolver.entry(),
+        stage: "module",
+        range: None,
+    };
+    staged_definitions(resolver, &[], Some(&mut replay))
+        .inspect_err(|_| report_location(resolver, replay, report))
+}
+
 /// Read only the mathematical component. Staged symbols identify separate
 /// Algorithm blocks for which the driver must also check execution.
 pub fn check_staged_definitions<'a>(
     resolver: &'a mizar_resolve::imports::ModuleResolver,
     algorithms: &[SymbolId],
+) -> Result<DefinitionSequence<'a>, String> {
+    staged_definitions(resolver, algorithms, None)
+}
+
+fn staged_definitions<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    algorithms: &[SymbolId],
+    location: Option<&mut ReplayLocation<'a>>,
 ) -> Result<DefinitionSequence<'a>, String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
     // Only staging the entry requires its executable Algorithm suffix.
@@ -4260,6 +4369,7 @@ pub fn check_staged_definitions<'a>(
         symbols,
         Some(resolver),
         None,
+        location,
         algorithms,
         BTreeSet::new(),
     )
@@ -4622,7 +4732,15 @@ pub fn check_assertion_instance(
             );
         }
     }
-    let mut sequence = definitions(producer, env, Some(resolver), None, &staged, dependencies)?;
+    let mut sequence = definitions(
+        producer,
+        env,
+        Some(resolver),
+        None,
+        None,
+        &staged,
+        dependencies,
+    )?;
     let slot = |symbol: &SymbolId, kind| {
         sequence
             .items
@@ -4846,10 +4964,12 @@ fn definitions<'a>(
     symbols: &SymbolEnv,
     resolver: Option<&'a mizar_resolve::imports::ModuleResolver>,
     mut headers: Option<&mut Vec<Vec<String>>>,
+    location: Option<&mut ReplayLocation<'a>>,
     algorithms: &[SymbolId],
     mut originals: BTreeSet<ModuleId>,
 ) -> Result<DefinitionSequence<'a>, String> {
     let mut d = Definitions::new(source);
+    d.location = location;
     if headers.is_some() {
         d.header = Some(Vec::new());
     }
@@ -4887,22 +5007,41 @@ fn definitions<'a>(
             };
             let mut aliases = BTreeMap::<_, BTreeSet<_>>::new();
             let mut registrations = BTreeSet::new();
+            if let Some(replay) = &mut d.location {
+                replay.module = view.module();
+                replay.stage = "imports";
+            }
             for (binding, owner, row, _) in view.visible_symbols().ok_or_else(invalid)? {
                 if caller && row.declaration_kind != "registration" {
                     continue;
-                }
-                match row.declaration_kind.as_str() {
-                    "attribute" | "mode" | "functor" | "predicate" => {}
-                    "registration" | "structure" if headers.is_none() => {}
-                    // Mathematical modules and staged assertions both replay originals.
-                    "theorem" if headers.is_none() => {}
-                    _ if headers.is_some() => return Err("unsupported definition context".into()),
-                    _ => continue,
                 }
                 let module = ModuleId::new(
                     mizar_session::PackageId::new(&owner.package_id),
                     mizar_session::ModulePath::new(&owner.module_path),
                 );
+                match row.declaration_kind.as_str() {
+                    "attribute" | "mode" | "functor" | "predicate" => {}
+                    "registration" | "structure" if headers.is_none() => {}
+                    // Mathematical modules and staged assertions both replay originals.
+                    "theorem" if headers.is_none() => {}
+                    _ if headers.is_some() => {
+                        if let Some(replay) = &mut d.location
+                            && let Some((original, env)) = resolver.source(&module)
+                        {
+                            replay.module = original.module();
+                            if let Some(entry) = env
+                                .symbols()
+                                .iter()
+                                .find(|e| e.symbol().local().as_str() == row.origin_id)
+                                && let SourceAnchor::Range(range) = entry.origin().anchor()
+                            {
+                                replay.range = Some(*range);
+                            }
+                        }
+                        return Err("unsupported definition context".into());
+                    }
+                    _ => continue,
+                }
                 if caller && !originals.contains(&module) {
                     continue;
                 }
@@ -4964,6 +5103,11 @@ fn definitions<'a>(
             let Some((aliases, references)) = environments.remove(module) else {
                 continue;
             };
+            if let Some(replay) = &mut d.location {
+                replay.module = module;
+                replay.stage = "module";
+                replay.range = None;
+            }
             let (original, env) = resolver.source(module).ok_or_else(invalid)?;
             d.r = Reader(original);
             d.imports = Some(view);
@@ -5014,11 +5158,24 @@ fn definitions<'a>(
     } else {
         read_definitions(&mut d, symbols, None, &[], None, &mut Vec::new())?;
     }
-    if resolver.is_some()
-        && d.items
+    if let Some(resolver) = resolver
+        && let Some(item) = d
+            .items
             .iter()
-            .any(|item| item.kind == S::Structure && !item.parameters.is_empty())
+            .find(|item| item.kind == S::Structure && !item.parameters.is_empty())
     {
+        // This check runs after all modules. The last reader may be a client.
+        if let Some(replay) = &mut d.location
+            && let Some((original, env)) = resolver.source(item.symbol.module())
+        {
+            replay.module = original.module();
+            replay.stage = "structure";
+            if let Some(entry) = env.symbols().get(&item.symbol)
+                && let SourceAnchor::Range(range) = entry.origin().anchor()
+            {
+                replay.range = Some(*range);
+            }
+        }
         return Err(invalid());
     }
     Ok(DefinitionSequence {
@@ -5091,7 +5248,7 @@ fn check_assertion_rows(
 }
 
 fn read_definitions(
-    d: &mut Definitions<'_>,
+    d: &mut Definitions<'_, '_>,
     symbols: &SymbolEnv,
     imports: Option<&BTreeSet<SymbolId>>,
     algorithms: &[SymbolId],
@@ -5113,6 +5270,7 @@ fn read_definitions(
         prelude = false;
         d.scope.clear();
         d.quantified.clear();
+        d.site("item", id);
         if let Some(header) = &mut d.header {
             if r.kind(id)? != &K::DefinitionBlockItem {
                 return Err("unsupported definition context".into());
@@ -5125,6 +5283,7 @@ fn read_definitions(
             if r.kind(child)? != &K::TheoremItem {
                 return Err(invalid());
             }
+            d.site("item", child);
             child
         } else {
             id
@@ -5298,6 +5457,7 @@ fn read_definitions(
                 r.tokens(&[(be, "be"), (set, "set")])?;
                 BuiltinId::language_core(r.text(set)?)?;
             }
+            d.site("structure", part);
             let [kw, pattern, where_kw, fields @ .., end, semi] = r.nodes(part)? else {
                 return Err(invalid());
             };
@@ -5360,6 +5520,10 @@ fn read_definitions(
             )
             .ok_or_else(invalid)?;
             if let Some(diagnostic) = checked.diagnostics().first() {
+                if let Some(replay) = &mut d.location {
+                    replay.stage = "structure";
+                    replay.range = Some(diagnostic.source_range());
+                }
                 return Err(diagnostic.detail_key().into());
             }
             d.structures.insert(symbol.clone(), checked);
@@ -5390,6 +5554,7 @@ fn read_definitions(
         let mut owner = false;
         let mut correctness = None;
         for &part in content {
+            d.site("definition", part);
             match r.kind(part)? {
                 K::DefinitionParameter | K::RegistrationParameter => {
                     let [kw, segment, semi] = r.parts(part, r.kind(part)?)?;
@@ -5451,6 +5616,7 @@ fn read_definitions(
                 _ => {
                     let part = if r.kind(part)? == &K::VisibleItem {
                         let [_, declaration] = r.parts(part, &K::VisibleItem)?;
+                        d.site("definition", declaration);
                         declaration
                     } else {
                         part
@@ -5469,6 +5635,10 @@ fn read_definitions(
     }
     // An import-only client can request the visible registration identities.
     // An imported call-only module can finish with no mathematical rows.
+    if let Some(replay) = &mut d.location {
+        replay.stage = "module";
+        replay.range = None;
+    }
     if d.items.len() == start
         && (!prelude || imports.is_none_or(BTreeSet::is_empty))
         && (prior.len() == first_algorithm
@@ -5737,6 +5907,161 @@ fn bind_let_in_now_block() {
 }
 
 #[cfg(test)]
+mod interface_locations {
+    use super::quantified_groups::load_with_laws;
+    use super::*;
+
+    const CALLER: &str = "import .laws as L; definition let y be set;
+        pred ClientRule: client(y) means L.probe(y); end;";
+    const LAWS: &str = "definition mode ParcelDef: Parcel is set; end;
+        definition let x be set; pred ProbeRule: probe(x) means x = x; end;";
+    const UNSUPPORTED: &str = "subset.source.unsupported_or_inconsistent";
+
+    fn refusal(
+        caller: &str,
+        laws: &str,
+        reason: &str,
+        (module, stage, span, declaration): (&str, &str, &str, Option<&str>),
+    ) {
+        let graph = load_with_laws(caller, laws).unwrap();
+        let mut site = None;
+        let error =
+            check_definition_interfaces_with_location(&graph, |owner, decl, step, range| {
+                site = Some((owner, decl, step, range.unwrap()));
+            })
+            .unwrap_err();
+        assert_eq!(error, reason);
+        assert_eq!(check_definition_interfaces(&graph).unwrap_err(), reason);
+        let (owner, decl, step, range) = site.unwrap();
+        assert_eq!((owner.path().as_str(), step), (module, stage));
+        let source = graph.source(owner).unwrap().0;
+        let text = if module == "client" { caller } else { laws };
+        assert_eq!(source.source_context().unwrap().source_text.as_ref(), text);
+        assert_eq!(range.source_id, source.source_id());
+        assert_eq!(range.start, text.find(span).unwrap());
+        assert_eq!(&text[range.start..range.end], span);
+        let original = decl.map(|entry| {
+            assert_eq!(entry.symbol().module(), owner);
+            let SourceAnchor::Range(r) = entry.origin().anchor() else {
+                panic!()
+            };
+            assert_eq!(r.source_id, range.source_id);
+            &text[r.start..r.end]
+        });
+        assert_eq!(original, declaration);
+    }
+
+    #[test]
+    fn imported_unsupported_formula() {
+        let decl = "pred ProbeRule: probe(x) means x = x & contradiction;";
+        let laws = format!(":: 数学 🧭\ndefinition let x be set; {decl} end;");
+        refusal(
+            CALLER,
+            &laws,
+            UNSUPPORTED,
+            ("laws", "formula", "contradiction", Some(decl)),
+        );
+    }
+
+    #[test]
+    fn private_producer_failure_precedes_client() {
+        let decl = "pred HiddenRule: hidden(t) means not (contradiction);";
+        let laws = format!("{LAWS}\n:: 内部\ndefinition let t be set; private {decl} end;");
+        refusal(
+            CALLER,
+            &laws,
+            UNSUPPORTED,
+            ("laws", "formula", "contradiction", Some(decl)),
+        );
+    }
+
+    #[test]
+    fn caller_term_after_mode_lookup() {
+        // Parcel fails the structure lookup and succeeds as a mode.
+        let decl = "pred UseRule: uses(y) means L.probe(y) & y = 0;";
+        let caller =
+            format!("import .laws as L; :: 利用側 🐦\ndefinition let y be Parcel; {decl} end;");
+        refusal(
+            &caller,
+            LAWS,
+            UNSUPPORTED,
+            ("client", "term", "0", Some(decl)),
+        );
+    }
+
+    #[test]
+    fn caller_operand_preserves_reason() {
+        let decl = "pred ClientRule: client(y) means L.probe(y);";
+        let caller = CALLER.replace("be set", "be object");
+        refusal(
+            &caller,
+            LAWS,
+            "checker.definition.operand_type",
+            ("client", "formula", "L.probe(y)", Some(decl)),
+        );
+    }
+
+    #[test]
+    fn conflicting_loci_use_whole_declaration() {
+        let decl = "pred SwapRule: swapped(b,a) means a = b;";
+        let caller = format!(
+            "import .laws; definition let a,b be set;
+            pred FirstRule: first(a,b) means a = b; {decl} end;"
+        );
+        refusal(
+            &caller,
+            LAWS,
+            "checker.definition.loci",
+            ("client", "definition", decl, Some(decl)),
+        );
+    }
+
+    #[test]
+    fn exported_context_uses_producer_origin() {
+        let decl = "theorem Dawn: for a being set holds a = a;";
+        let laws = format!("{LAWS}\n:: 原文\n{decl}");
+        refusal(
+            CALLER,
+            &laws,
+            "unsupported definition context",
+            ("laws", "imports", decl, Some(decl)),
+        );
+    }
+
+    #[test]
+    fn empty_caller_has_no_declaration() {
+        let caller = ":: 空\nimport .laws;\n";
+        refusal(
+            caller,
+            LAWS,
+            "checker.definition.empty",
+            ("client", "module", caller, None),
+        );
+    }
+
+    #[test]
+    fn successful_mode_lookup_keeps_interfaces() {
+        let caller = CALLER.replace("be set", "be Parcel");
+        let graph = load_with_laws(&caller, LAWS).unwrap();
+        let rows = check_definition_interfaces_with_location(&graph, |_, _, _, _| {
+            panic!("lookup probe escaped")
+        })
+        .unwrap();
+        let normal = check_definition_interfaces(&graph).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(normal.len(), rows.len());
+        for ((item, header), (expected, original)) in rows.iter().zip(normal) {
+            assert_eq!(item.symbol, expected.symbol);
+            assert_eq!(item.cases, expected.cases);
+            assert_eq!(header, &original);
+        }
+        assert_eq!(rows[2].1, ["let:set", "predicate", "client", "ClientRule"]);
+        assert_eq!(rows[2].0.parameters, [E::App(0, vec![E::Var(0)])]);
+        assert_eq!(rows[2].0.cases, [(E::True, E::App(1, vec![E::Var(0)]))]);
+    }
+}
+
+#[cfg(test)]
 mod quantified_groups {
     use super::*;
     use DefinitionExpr::*;
@@ -5748,6 +6073,13 @@ mod quantified_groups {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn load(text: &str) -> Result<ModuleResolver, String> {
+        load_with_laws(
+            text,
+            "definition let x,y be set; pred PairDef: paired(x,y) means x = y; end;",
+        )
+    }
+
+    pub(super) fn load_with_laws(text: &str, laws: &str) -> Result<ModuleResolver, String> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "checker-groups-{}-{}",
@@ -5768,11 +6100,7 @@ mod quantified_groups {
             "version = 4\n[[package]]\nname='binders'\nversion='0.1.0'\n",
         )
         .unwrap();
-        fs::write(
-            root.join("src/laws.miz"),
-            "definition let x,y be set; pred PairDef: paired(x,y) means x = y; end;",
-        )
-        .unwrap();
+        fs::write(root.join("src/laws.miz"), laws).unwrap();
         fs::write(root.join("src/client.miz"), text).unwrap();
         let workspace = WorkspaceRoot::new(root.to_str().unwrap());
         let packages = LockedWorkspace::read(&workspace, None).unwrap();
