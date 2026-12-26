@@ -1,0 +1,150 @@
+--- a/crates/mizar-checker/src/source_sequent.rs
++++ b/crates/mizar-checker/src/source_sequent.rs
+@@ -810,2 +810,9 @@
+             {
++                let at = reference.site().range();
++                println!(
++                    "operand {}..{} {}",
++                    at.start,
++                    at.end,
++                    reference.site().spelling()
++                );
+                 return Err(operand());
+@@ -2506,4 +2513,10 @@
+         match (self.kind(id)?, self.nodes(id)?) {
+-            (K::FormulaExpression | K::TermExpression, [child])
+-            | (K::ParenthesizedFormula | K::ParenthesizedTerm, [_, child, _]) => read(*child),
++            (K::FormulaExpression | K::TermExpression, [child]) => read(*child),
++            (K::ParenthesizedFormula | K::ParenthesizedTerm, [open, child, close]) => {
++                self.tokens(&[(*open, "("), (*close, ")")])?;
++                read(*child)
++            }
++            (K::PrefixFormula(_), [op, child]) if self.text(*op)? == "not" => {
++                Ok(E::Not(read(*child)?.into()))
++            }
+             (K::BinaryFormula(op), [a, _, b]) if !op.repeated => {
+@@ -4154,10 +4167,26 @@
+     r.tokens(&[(*assert, "assert"), (*semi, ";")])?;
+-    let mut root = r.only(*formula, &K::FormulaExpression)?;
+-    while r.kind(root)? == &K::ParenthesizedFormula {
+-        let [_, inner, _] = r.parts(root, &K::ParenthesizedFormula)?;
+-        root = r.only(inner, &K::FormulaExpression)?;
+-    }
++    let outer = |r: &Reader<'_>, expr| -> Result<_, String> {
++        let mut root = r.only(expr, &K::FormulaExpression)?;
++        while r.kind(root)? == &K::ParenthesizedFormula {
++            let [_, inner, _] = r.parts(root, &K::ParenthesizedFormula)?;
++            root = r.only(inner, &K::FormulaExpression)?;
++        }
++        let compound = matches!(r.kind(root)?, K::BinaryFormula(_) | K::PrefixFormula(_));
++        Ok((root, compound))
++    };
++    let (root, compound) = outer(&r, *formula)?;
+     let quantified = matches!(r.kind(root)?, K::QuantifiedFormula(_));
+     let named = r.kind(root)? == &K::PredicateApplication;
+-    let member = !quantified && !named && r.text(atom(*formula)?[1])? == "in";
++    if compound {
++        // Syntax probe only. Occurrence offsets are opaque leaves, never proof slots.
++        let shape = r.checkpoint(
++            *formula,
++            &|id, _| Ok(r.range(id)?.start),
++            &mut |_, token, field| Ok(E::Var(r.range(field.unwrap_or(token))?.start)),
++        )?;
++        let at = r.range(*formula)?;
++        println!("shape {}..{} {shape:?}", at.start, at.end);
++    }
++    let isolated = quantified || compound;
++    let member = !isolated && !named && r.text(atom(*formula)?[1])? == "in";
+     let binding =
+@@ -4221,3 +4250,3 @@
+         .ok_or_else(invalid)?;
+-    let capture = if proof.is_empty() && !member && !named && !quantified {
++    let capture = if proof.is_empty() && !member && !named && !isolated {
+         let [left, op, right] = atom(*formula)?;
+@@ -4236,5 +4265,5 @@
+     };
+-    let contextual = named || quantified || capture.is_some();
++    let contextual = named || isolated || capture.is_some();
+     let mut local = &siblings[..0];
+-    if contextual && !quantified {
++    if contextual && !isolated {
+         // Walk only the normal suffix of this list. Never cross a loop or
+@@ -4268,3 +4297,3 @@
+     let mut write = None;
+-    let by = if capture.is_some() {
++    let by = if capture.is_some() || (compound && proof.is_empty()) {
+         None
+@@ -4325,3 +4354,3 @@
+         r.tokens(&[(keyword, "by")])?;
+-        if quantified {
++        if isolated {
+             r.separated(&r.children(list, &K::ReferenceList)?)?
+@@ -4330,2 +4359,4 @@
+         }
++    } else if compound {
++        Vec::new()
+     } else {
+@@ -4344,3 +4375,3 @@
+                 let at = r.range(id)?;
+-                if quantified
++                if isolated
+                     && node.kind() == &K::AssignmentStatement
+@@ -4399,2 +4430,10 @@
+     };
++    if citations.is_empty() {
++        return Err("s4.no-producer".into());
++    }
++    let mut remaining = 32_u8;
++    let mut debit = || -> Result<(), String> {
++        remaining = remaining.checked_sub(1).ok_or("s4.compound-limit")?;
++        Ok(())
++    };
+     let mut uses = Vec::new();
+@@ -4406,4 +4445,12 @@
+         let law = target.symbol();
+-        let (_, env) = resolver.source(law.module()).ok_or_else(invalid)?;
++        let (origin, env) = resolver.source(law.module()).ok_or_else(invalid)?;
+         let entry = env.symbols().get(law).ok_or_else(invalid)?;
++        let at = r.range(citation)?;
++        println!(
++            "cite {}..{} {} {:?}",
++            at.start,
++            at.end,
++            reference.site().spelling(),
++            entry.kind()
++        );
+         if law.module() == module || entry.visibility() != mizar_resolve::env::Visibility::Public {
+@@ -4416,2 +4463,8 @@
+         } else if explicit_theorem(resolver, law)? {
++            let reader = Reader(origin);
++            let [_, _, _, claim, _, _] =
++                reader.parts(resolver.declaration(law)?, &K::TheoremItem)?;
++            if outer(&reader, claim)?.1 {
++                debit()?;
++            }
+             S::Theorem
+@@ -4435,2 +4488,5 @@
+     }
++    if compound {
++        debit()?;
++    }
+     // Keep the sequence source stable across citation orders and aliases.
+@@ -4458,3 +4514,3 @@
+     let mut staged = vec![];
+-    if quantified {
++    if isolated {
+         for view in resolver.import_views() {
+@@ -4521,2 +4577,3 @@
+                     let mut goal = read(*formula)?;
++                    println!("read {goal:?}");
+                     for premise in guards.into_iter().rev() {
+--- a/crates/mizar-kernel/src/checker.rs
++++ b/crates/mizar-kernel/src/checker.rs
+@@ -5353,2 +5353,3 @@
+     if let Some((index, goal)) = sequence.assertion() {
++        println!("prerequisites ok");
+         definitions::assertion(sequence, index, goal).map_err(|e| format!("kernel.{e}"))?;
+@@ -5744,2 +5745,3 @@
+                 if !matches!(goal, All(..) | Exists(..)) {
++                    println!("multi gate");
+                     return Err("theorem.unproved");

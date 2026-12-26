@@ -1,0 +1,33 @@
+line	start	end	formula	root	by	#194	collection	items	slots	prerequisites	selected	first_stop	trial_sha256
+368	20385	20461	20392..20443	And	1	shape	yes	218	213	ok	unproved	kernel.theorem.unproved	9c7b985ddf8667be42b87dbde5ee286ffeeb228b520ca9aeba6df9e2b9e892c4
+421	24222	24302	24229..24286	Or	1	shape	no	-	-	-	-	checker.definition.citation 24290..24301 PcLengthDef Functor	4c73831818153759591e427e155cf1f87e1ad5435e635279c7577e1e4cce2ef8
+424	24438	24516	24445..24497	And	1	shape	yes	523	518	ok	unproved	kernel.theorem.unproved	65db465ac038f5f3a6249b7aa96a515dfe8744f0a2dea663b3a50d4216dedd47
+425	24527	24866	24534..24835	Implies	1	shape	no	-	-	-	-	checker.operand-type 24535..24558 pilot_client_match	62d06866c9a8f9afc684babc5a1be9ad63b057b3b19f1c0d83f3985fe2e7f1aa
+430	24877	25474	24884..25443	Implies	1	shape	no	-	-	-	-	checker.operand-type 24885..24910 pilot_provider_match	890b3169aece3d10ce978d11ef2827a4339fdcb1f5324fbcd8cb30284744894c
+510	30921	31048	30928..31012	Or	1	shape	yes	572	566	ok	unproved	kernel.theorem.unproved	7cf060c36661aa16edfd2a5d9ca173e6c3718e766cb5e0c2e0cc6a005d2ddff3
+541	32963	33123	32970..33090	And	1	shape	yes	422	414	ok	unproved	kernel.theorem.unproved	5bd33993c3a6b974cde99af163401938cd7696ca271df7e6134e7733d1660369
+562	34322	34481	34329..34467	And	1	shape	yes	270	244	ok	unproved	kernel.theorem.unproved	0c08c9851edce86a17694ef7d76d095805e719bc5e18a404d7fd33907b183755
+579	35481	35554	35488..35532	And	1	shape	no	-	-	-	-	checker.operand-type 35501..35531 pilot_term_table	a37b6b53b70566223b2c7adeaf1f9a8645463c9fed3373d93e77c33b8357ed23
+253	11963	12169	11970..12079	And	5	shape	no	-	-	-	-	checker.definition.citation 12089..12102 PilotReadyDef Predicate	b6035541378f3816997184242ba4ad8b3f09e50a56608dc378b634c69d6cccc9
+301	15804	16084	15811..15873	Implies	9	shape	no	-	-	-	-	checker.operand-type 15812..15837 pilot_provider_match	f202548dccd45d6965befcc7d0fd9f4caad9ca1f9375dcf9d856fa994ec80357
+305	16089	16357	16096..16154	Implies	9	shape	no	-	-	-	-	checker.operand-type 16097..16120 pilot_client_match	debf42a56e1d660c5dfe022b0a299947fbc342033d9a1484fb4b4a1a641dcd1c
+309	16362	16713	16369..16618	And	4	shape	no	-	-	-	-	checker.operand-type 16371..16396 pilot_provider_match	0f3c683b3abca25c73271ba55e1912c9319fa250f0b023bd5745e750b34aea98
+315	16765	16934	16772..16879	And	4	shape	no	-	-	-	-	checker.definition.citation 16883..16892 FolOneDef Functor	628ed2c2778a353e6f81bc851c342d5f4a6caee0a1ff55300d17bd02340bfba0
+339	18457	18658	18464..18547	And	6	shape	no	-	-	-	-	checker.definition.citation 18557..18579 PilotProviderGroupsDef Functor	18d44e21a4e948f691a6cb13e893575565dee3516ab4ddb2a3c5c3c09db1f8af
+363	19955	20133	19962..20047	And	5	shape	no	-	-	-	-	checker.definition.citation 20061..20069 PcGetDef Functor	0df7281c9d9adc68c773a5fb32df73e8b10cf9cee7e53a51844d36ae29f002ed
+365	20142	20376	20149..20265	And	6	shape	no	-	-	-	-	checker.definition.citation 20310..20330 PilotProviderUsesDef Predicate	77a90b904ae8c91c1a99cdea62d65ab6fc552145bcdccb38a3dee39d79948cb6
+392	22236	22825	22243..22672	Implies	6	shape	no	-	-	-	-	checker.operand-type 22244..22267 pilot_client_match	fc7080d61ade52ff7e23216bfd13d9c5bfea8966e1083f1d5e7edc59bea19b3b
+400	22834	23763	22841..23606	Implies	6	shape	no	-	-	-	-	checker.operand-type 22842..22867 pilot_provider_match	6a3d2f273a462ad939757290e705d137da14ed37e4eff7d29195513181f3b893
+462	27307	27510	27314..27422	And	5	shape	no	-	-	-	-	checker.definition.citation 27440..27448 PcAddDef Functor	106943dee3d4014ab126a0ba4bd88714f7574a0822ca94304911dcc94b646554
+468	27672	27797	27679..27731	And	4	shape	no	-	-	-	-	checker.definition.citation 27749..27760 SrcLinksDef Predicate	1f732d445f4e23311a3f060c91ff608a4d68ffcc92c84c0440ff16bd3ee826a3
+554	33673	33957	33680..33855	And	6	shape	no	-	-	-	-	checker.definition.citation 33867..33878 PcLengthDef Functor	ab758795642fc5eb168aa8c5e1cc8c3de79a49c080538b2e8c8ea4289dff4c12
+557	33964	34074	33971..34024	And	2	shape	no	-	-	-	-	checker.definition.citation 34055..34073 PilotTermPrefixDef Predicate	54bbba50dd228f4564b23e0eb6be9445c617ca4df033f92d4dcdb56f9e9c2a32
+560	34164	34315	34171..34235	And	4	shape	no	-	-	-	-	checker.definition.citation 34280..34298 PilotTermPrefixDef Predicate	016a7c015191c0b31f64adae80fd49977127dd295f48d5076f22fd95a4b0978f
+566	34666	34824	34673..34752	And	4	shape	no	-	-	-	-	checker.definition.citation 34801..34809 PcAddDef Functor	2f707f8b1f7538cb90bcfd95233d942ff874f86ea304ca9197815d42dde68518
+569	34925	35039	34932..34996	And	2	shape	no	-	-	-	-	checker.definition.citation 35024..35038 FolSequenceDef Predicate	255347106e4382c573450a45ff212da4ff0175f638e160abc9d71498fb087c9d
+633	37963	38128	37970..38049	Not	4	shape	no	-	-	-	-	checker.operand-type 37994..38047 pilot_term_table	e411e664bdd22318a5ae08f89cdbac9fe1b60f7af20d6bead06a9d7a41ef1b0b
+639	38250	38413	38257..38334	Not	4	shape	no	-	-	-	-	checker.operand-type 38281..38332 pilot_term_table	472e606de771e62ecebacb5c445d1fb230d128a734513bdca639c529d7dcd707
+328	17741	17860	17748..17859	And	0	shape	no	-	-	-	-	s4.no-producer	45c9240481117b83ab7f2f6776aa3f0c3cddf10bb4fe3bacc97ad31edb88288a
+532	32346	32415	32353..32414	Iff	0	shape	no	-	-	-	-	s4.no-producer	1e83b1b8a92cc057ae4ad163c0278ab5dfa70963650c9f920e761c375ef124aa
+552	33523	33606	33530..33605	And	0	shape	no	-	-	-	-	s4.no-producer	0b8527a1863797bb33c9666b7d1a82701a45778b61fb7c67c339846b90aebf6c
+553	33613	33666	33620..33665	And	0	shape	no	-	-	-	-	s4.no-producer	c8c3bda9d59d95fd0e468f4d288f332627f554664ab738938bb554ae61c0f215
