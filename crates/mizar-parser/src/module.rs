@@ -17510,6 +17510,17 @@ impl Parser {
         if self.is_reserved_word_at(head_end - 1, "in") {
             return true;
         }
+        // In `Atom ! = x`, let term Pratt consume the active postfix before
+        // a head-first predicate can claim it as a bare symbol argument.
+        if self.is_user_symbol_at(head_end)
+            && self.postfix_operator_at(head_end).is_some()
+            && self.is_fixed_predicate_at(head_end + 1)
+            && (self.can_start_formula_term_at(head_end + 2)
+                || self.is_reserved_word_at(head_end + 2, "true")
+                || self.is_reserved_word_at(head_end + 2, "false"))
+        {
+            return false;
+        }
         let mut after_head = head_end;
         if self.is_reserved_symbol_at(head_end, "[") {
             let Some(arguments_end) = self.template_arguments_end_at(head_end) else {
