@@ -492,7 +492,7 @@ pub fn source_type_aliases(
                 let mut seen = BTreeSet::from([name]);
                 let mut next = spelling;
                 while seen.insert(next) {
-                    let Some((_, _, _, _, _, _, rhs)) = declarations[i + 1..].iter().find(
+                    let Some((_, decl, block, _, _, _, rhs)) = declarations[i + 1..].iter().find(
                         |&&(_, _, block, visibility, n, _, _)| {
                             n == next
                                 && (block.is_none() || block == owner || visibility == "public")
@@ -507,6 +507,18 @@ pub fn source_type_aliases(
                     let head = only(*rhs).and_then(node).map_err(|_| "alias.forward")?;
                     next = text(*head.children().first().ok_or("alias.forward")?)
                         .map_err(|_| "alias.forward")?;
+                    // A bare type formal in this declaration is not an alias edge.
+                    if head.children().len() == 1
+                        && let Some(block) = block
+                        && let Ok(block) = node(*block)
+                        && definition_formals(
+                            source,
+                            block.children().iter().take_while(|id| *id != decl),
+                        )
+                        .is_ok_and(|params| matches!(params.get(next), Some((_, None))))
+                    {
+                        return Err("alias.forward");
+                    }
                 }
                 Err("alias.cycle")
             };
