@@ -2642,8 +2642,13 @@ impl Reader<'_> {
                 };
                 Ok(make(read(*a)?.into(), read(*b)?.into()))
             }
-            (K::QuantifiedFormula(q), [_, segment, tail @ ..]) => {
+            (K::QuantifiedFormula(q), [_, parts @ ..]) => {
                 let all = *q == SurfaceQuantifierKind::Universal;
+                let last = parts
+                    .iter()
+                    .rposition(|&id| self.kind(id) == Ok(&K::QuantifierVariableSegment))
+                    .ok_or_else(invalid)?;
+                let (segments, tail) = parts.split_at(last + 1);
                 let mut body = match tail {
                     [op, body] if self.text(*op)? == if all { "holds" } else { "st" } => {
                         read(*body)?
@@ -2654,21 +2659,28 @@ impl Reader<'_> {
                     }
                     _ => return Err(invalid()),
                 };
-                let parts = self.children(*segment, &K::QuantifierVariableSegment)?;
-                let [names @ .., be, ty] = parts.as_slice() else {
-                    return Err(invalid());
-                };
-                let set = self.only(self.only(*ty, &K::TypeExpression)?, &K::TypeHead)?;
-                self.tokens(&[(*be, "being"), (set, "set")])?;
-                for name in self.separated(names)?.into_iter().rev() {
-                    let E::Var(v) = variable(*ty, name, None)? else {
+                // The resolver checks use sites, but an unused binder can also collide.
+                let mut seen = BTreeSet::new();
+                for segment in self.separated(segments)?.into_iter().rev() {
+                    let parts = self.children(segment, &K::QuantifierVariableSegment)?;
+                    let [names @ .., be, ty] = parts.as_slice() else {
                         return Err(invalid());
                     };
-                    body = if all {
-                        E::All(v, body.into())
-                    } else {
-                        E::Exists(v, body.into())
-                    };
+                    let set = self.only(self.only(*ty, &K::TypeExpression)?, &K::TypeHead)?;
+                    self.tokens(&[(*be, "being"), (set, "set")])?;
+                    for name in self.separated(names)?.into_iter().rev() {
+                        if !seen.insert(self.identifier(name)?) {
+                            return Err(invalid());
+                        }
+                        let E::Var(v) = variable(*ty, name, None)? else {
+                            return Err(invalid());
+                        };
+                        body = if all {
+                            E::All(v, body.into())
+                        } else {
+                            E::Exists(v, body.into())
+                        };
+                    }
                 }
                 Ok(body)
             }
@@ -3359,10 +3371,18 @@ impl<'a> Definitions<'a> {
                 let subject = self.term(*t)?;
                 self.attribute(r.only(*chain, &K::AttributeTestChain)?, subject)
             }
-            (K::QuantifiedFormula(q), [_, segment, tail @ ..]) => {
+            (K::QuantifiedFormula(q), [_, parts @ ..]) => {
                 let all = *q == SurfaceQuantifierKind::Universal;
+                let last = parts
+                    .iter()
+                    .rposition(|&id| r.kind(id) == Ok(&K::QuantifierVariableSegment))
+                    .ok_or_else(invalid)?;
+                let (segments, tail) = parts.split_at(last + 1);
                 let start = self.scope.len();
-                let vars = self.bind(*segment, start, false, domain)?;
+                let mut vars = Vec::new();
+                for segment in r.separated(segments)? {
+                    vars.extend(self.bind(segment, start, false, domain)?);
+                }
                 let mut body = match tail {
                     [op, body] if self.r.text(*op)? == if all { "holds" } else { "st" } => {
                         self.formula_with_domains(*body, domain)?
@@ -5714,4 +5734,205 @@ fn bind_let_in_now_block() {
         );
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+mod quantified_groups {
+    use super::*;
+    use DefinitionExpr::*;
+    use mizar_resolve::imports::{LockedWorkspace, ModuleResolver};
+    use mizar_session::{
+        BuildSnapshotId, InMemorySessionIdAllocator, ModulePath, WorkspaceRoot, hash_text,
+    };
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn load(text: &str) -> Result<ModuleResolver, String> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "checker-groups-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='binders'\nversion='0.1.0'\nedition='2024'\n\
+             [package.metadata.mizar]\nedition='2026'\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Cargo.lock"),
+            "version = 4\n[[package]]\nname='binders'\nversion='0.1.0'\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/laws.miz"),
+            "definition let x,y be set; pred PairDef: paired(x,y) means x = y; end;",
+        )
+        .unwrap();
+        fs::write(root.join("src/client.miz"), text).unwrap();
+        let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+        let packages = LockedWorkspace::read(&workspace, None).unwrap();
+        let (_, package, _) = packages.members().next().unwrap();
+        let entry = ModuleId::new(package.package_id.clone(), ModulePath::new("client"));
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{:064x}",
+            1
+        ))
+        .unwrap();
+        let graph = ModuleResolver::load(
+            &workspace,
+            &entry,
+            hash_text(text),
+            snapshot,
+            &InMemorySessionIdAllocator::new(),
+            &BTreeMap::new(),
+        );
+        fs::remove_dir_all(root).unwrap();
+        graph
+    }
+
+    fn token(source: &SurfaceResolvedArena, name: &str, occurrence: usize) -> usize {
+        source
+            .arena()
+            .iter()
+            .filter(|(id, _)| Reader(source).identifier(*id) == Ok(name))
+            .nth(occurrence)
+            .unwrap()
+            .0
+            .index()
+    }
+
+    const ROUTE: &str = "definition struct Parcel where field payload -> set; end; end;
+            definition let t be set; pred Route: route(t) means
+            for p being Parcel, z being object, x,y being set st p.payload = x & z in t holds
+            (ex q being Parcel, w being object st q.payload = y & w in t); end;";
+
+    // EN 14.4.4, 14.7.5. Structure guards enclose the later groups and the restriction.
+    #[test]
+    fn definition_guards_and_selectors() {
+        let graph = load(ROUTE).unwrap();
+        let (source, env) = graph.source(graph.entry()).unwrap();
+        let seq = check_source_definitions(source, env).unwrap();
+        let [p, z, x, y, q, w] = ["p", "z", "x", "y", "q", "w"]
+            .map(|name| source.arena().len() + token(source, name, 0));
+        let field = |v| Select(0, vec![], 0, Var(v).into());
+        let guard = |v| App(0, vec![Var(v)]);
+        let inner = And(
+            Eq(field(q).into(), Var(y).into()).into(),
+            Member(Var(w).into(), Var(0).into()).into(),
+        );
+        let exists = Exists(
+            q,
+            And(guard(q).into(), Exists(w, inner.into()).into()).into(),
+        );
+        let condition = And(
+            Eq(field(p).into(), Var(x).into()).into(),
+            Member(Var(z).into(), Var(0).into()).into(),
+        );
+        let restricted = Implies(condition.into(), exists.into());
+        let groups = All(z, All(x, All(y, restricted.into()).into()).into());
+        let expected = All(p, Implies(guard(p).into(), groups.into()).into());
+        assert_eq!(seq.items()[1].cases, [(True, expected)]);
+    }
+
+    #[test]
+    fn undeclared_type_spelling() {
+        // EN 2.10. No import or local declaration introduces this type spelling.
+        let error = load(&ROUTE.replace("w being object", "w being Missing")).unwrap_err();
+        assert!(error.starts_with("frontend.") && error.contains("malformed_type_expression"));
+    }
+
+    #[test]
+    fn invalid_definition_groups() {
+        for (from, to, error) in [
+            (
+                "w being object",
+                "w being Unseen.Parcel",
+                "checker.definition.unknown",
+            ),
+            ("q.payload", "q.absent", "checker.definition.unknown"),
+            ("w in t", "w in outside", "checker.definition.unknown"),
+            ("w in t)", "w in t) & w = t", "checker.definition.unknown"),
+            ("w in t", "t in w", "checker.definition.operand_type"),
+            ("x,y being set", "x,p being set", &invalid()),
+            ("x,y being set", "x,y", &invalid()),
+        ] {
+            let bad = load(&ROUTE.replace(from, to)).unwrap();
+            let (source, env) = bad.source(bad.entry()).unwrap();
+            assert_eq!(
+                check_source_definitions(source, env).unwrap_err(),
+                error,
+                "{to}"
+            );
+        }
+        let malformed = ROUTE.replace("being set st", "being set, st");
+        let error = load(&malformed).unwrap_err();
+        assert!(error.starts_with("frontend.") && error.contains("malformed_formula_expression"));
+    }
+
+    #[test]
+    fn domains_and_proof_witnesses() {
+        use DefinitionStep::{Let, Take, Thus};
+        let text = "theorem Relay: for s being set, o being object holds
+            ex a being object, b being set st a = o & b = s
+            proof let s be set; let o be object; take o,s; thus thesis; end;";
+        let graph = load(text).unwrap();
+        let (source, env) = graph.source(graph.entry()).unwrap();
+        let seq = check_source_definitions(source, env).unwrap();
+        let item = &seq.items()[0];
+        let (goal, domains) = check_public_statement(&graph, item.symbol.local().as_str()).unwrap();
+        assert_eq!(domains, ["set", "object", "object", "set"]);
+        assert_eq!(item.cases, [(True, goal)]);
+        let [s, o] = ["s", "o"].map(|name| source.arena().len() + token(source, name, 0));
+        assert!(matches!(seq.proof(0).unwrap(),
+            [Let, Let, Take(Var(first)), Take(Var(second)), Thus { .. }] if (*first,*second) == (o,s)));
+        let bad = load(&text.replace("take o,s", "take o,o")).unwrap();
+        let (source, env) = bad.source(bad.entry()).unwrap();
+        assert_eq!(
+            check_source_definitions(source, env).unwrap_err(),
+            "checker.definition.operand_type"
+        );
+    }
+
+    #[test]
+    fn checkpoint_set_groups() {
+        let text = "import .laws; definition let t be set; algorithm relay(t) -> set do
+            assert for a,b being set, c being set st c = b holds
+            (ex d being set, e being set st paired(d,a) & e = c) by PairDef;
+            return t; end; end;";
+        let site = |source: &SurfaceResolvedArena| {
+            source
+                .arena()
+                .iter()
+                .find(|(_, node)| node.kind() == &K::AssertStatement)
+                .unwrap()
+                .0
+        };
+        let graph = load(text).unwrap();
+        let (source, _) = graph.source(graph.entry()).unwrap();
+        let seq = check_assertion_instance(&graph, site(source)).unwrap();
+        // Checkpoints key the first read of each name by its lexical declaration.
+        let [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(|name| token(source, name, 1));
+        let inner = And(
+            App(0, vec![Var(d), Var(a)]).into(),
+            Eq(Var(e).into(), Var(c).into()).into(),
+        );
+        let exists = Exists(d, Exists(e, inner.into()).into());
+        let body = Implies(Eq(Var(c).into(), Var(b).into()).into(), exists.into());
+        let expected = All(a, All(b, All(c, body.into()).into()).into());
+        assert_eq!(seq.assertion(), Some((0, &expected)));
+        for extra in ["u being object", "u being set, u being set"] {
+            let bad = load(&text.replace("c being set", &format!("c being set, {extra}"))).unwrap();
+            let (source, _) = bad.source(bad.entry()).unwrap();
+            assert_eq!(
+                check_assertion_instance(&bad, site(source)).unwrap_err(),
+                invalid(),
+                "{extra}"
+            );
+        }
+    }
 }
