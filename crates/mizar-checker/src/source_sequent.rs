@@ -6223,9 +6223,7 @@ mod comparative_predicates {
         assert_eq!(error.unwrap_err(), "checker.definition.loci");
         assert_eq!(site, Some(("laws", "definition")));
         let seq = compare(&graph);
-        let [law, client] = seq.items() else {
-            panic!()
-        };
+        let [law, client] = seq.items() else { panic!() };
         assert_eq!(law.cases, [(True, Member(Var(2).into(), Var(4).into()))]);
         assert_eq!(
             client.cases,
