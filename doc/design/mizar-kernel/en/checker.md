@@ -1056,8 +1056,10 @@ For `iff` and reuse of quantified facts, compare the complete normalized
 formulas up to bound variable renaming. Open corresponding quantifiers of
 the same kind at a variable fresh for both bodies, including their guards.
 Keep outer references, free terms and resolved symbols distinct. No witness
-escapes the comparison. Check conjuncts independently and allow a known
-disjunct. A disjunctive premise requires both cases in separate contexts.
+escapes the comparison. Check conjuncts independently. Before trying either
+disjunct, compare the complete normalized disjunction in order with each
+available assumption up to bound variable renaming. A known disjunct still
+suffices. Case analysis on a premise requires both cases in separate contexts.
 
 At a cited predicate occurrence with Structure parameters, use the admitted
 unconditional equivalence under every instantiated parameter guard.
