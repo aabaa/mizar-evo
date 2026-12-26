@@ -149,12 +149,24 @@ impl LockedWorkspace {
 
 /// Source-bound resolution of a locked entry and its reachable interfaces.
 /// The retained sources authenticate references, without admitting claims.
-#[derive(Debug)]
 pub struct ModuleResolver {
     snapshot: mizar_session::BuildSnapshotId,
     sources: BTreeMap<ModuleId, ModuleSource>,
     imports: Vec<PublishedImportView>,
     summary: ModuleSummary,
+    entry_references: std::sync::OnceLock<(NameRefTable, BTreeMap<Id, String>)>,
+}
+
+// Keep the graph's original representation independent of query history.
+impl std::fmt::Debug for ModuleResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModuleResolver")
+            .field("snapshot", &self.snapshot)
+            .field("sources", &self.sources)
+            .field("imports", &self.imports)
+            .field("summary", &self.summary)
+            .finish()
+    }
 }
 
 impl ModuleResolver {
@@ -808,6 +820,7 @@ impl ModuleResolver {
                     sources,
                     imports: views,
                     summary,
+                    entry_references: std::sync::OnceLock::new(),
                 });
             }
             summaries.insert(module.clone(), summary);
@@ -920,6 +933,10 @@ impl ModuleResolver {
         module: &ModuleId,
         algorithm: Option<Id>,
     ) -> Result<(NameRefTable, BTreeMap<Id, String>), String> {
+        let whole_entry = algorithm.is_none() && module == self.entry();
+        if whole_entry && let Some(pair) = self.entry_references.get() {
+            return Ok(pair.clone());
+        }
         let mut inferred = BTreeMap::new();
         let invalid = || "name.unresolved: unsupported source occurrence".to_owned();
         let (source, env) = self.source(module).ok_or_else(invalid)?;
@@ -1276,7 +1293,12 @@ impl ModuleResolver {
                 _ => return Err(format!("name.unresolved: {}", path.join("."))),
             }
         }
-        Ok((table, inferred))
+        let pair = (table, inferred);
+        if whole_entry {
+            // Concurrent misses may finish independently. Retain only the first success.
+            let _ = self.entry_references.set(pair.clone());
+        }
+        Ok(pair)
     }
 
     /// Only a citation to an exported terminating label can bind a contract.
