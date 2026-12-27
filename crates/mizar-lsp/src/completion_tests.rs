@@ -268,6 +268,60 @@ fn comments_strings_and_invalid_utf16_boundaries_refuse_completion() {
 }
 
 #[test]
+fn local_citation_resumes_at_closed_block_comment_end() {
+    use mizar_resolve::{
+        declarations::DeclarationShellCollector, env::NamespacePath, resolved_ast::ModuleId,
+        symbols::SignatureProjectionExtractor,
+    };
+
+    let text = concat!(
+        "theorem Orchid: for U being set holds U = U proof let U be set; thus U = U; end;\n",
+        "theorem Petal: for V being set holds V = V proof let V be set; ",
+        "thus V = V by ::= 🌱;\n note =::Orchid; end;",
+    );
+    let (frontend, _) = import_fixture(text, "garden", &[]);
+    assert!(
+        frontend.diagnostics.is_empty(),
+        "{:?}",
+        frontend.diagnostics
+    );
+    let ast = frontend.ast.as_ref().unwrap();
+    let source = &frontend.source;
+    let module = ModuleId::new(source.package_id.clone(), source.module_path.clone());
+    let shells = DeclarationShellCollector::new(ast, &module).collect();
+    let summary = SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new("garden"))
+        .collect(&module)
+        .source_theorem_module_summary_candidate(
+            &frontend,
+            &ModuleSummaryIdentity {
+                package_id: "app".into(),
+                package_version: Some("0.1.0".into()),
+                lockfile_identity: None,
+                module_path: "garden".into(),
+                language_edition: "2026".into(),
+            },
+        )
+        .unwrap()
+        .expect("local theorem summary");
+    assert_eq!(summary.exported_labels.len(), 2);
+    let cursor = text.rfind("Orchid").unwrap();
+    assert!(completion_context(text, position(text, cursor - 1)).is_none());
+    assert!(at_end(&text[..cursor - 1]).is_none());
+    let context = completion_context(text, position(text, cursor)).expect("after =::");
+    let mut items = syntax_items(&context);
+    super::append_semantic_items(
+        &mut items,
+        &summary,
+        None,
+        None,
+        (cursor, cursor),
+        &context,
+        "Source: file:///garden.miz (version 1)",
+    );
+    assert_eq!(labels(&items), ["Orchid"]);
+}
+
+#[test]
 fn byte_offsets_preserve_bom_and_crlf_utf16_coordinates() {
     let text = "\u{feff}x\r\n😀be ";
     assert_eq!(
