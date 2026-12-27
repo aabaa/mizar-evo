@@ -10979,6 +10979,7 @@ impl Parser {
         }
 
         let fixed = self.is_fixed_predicate_at(cursor);
+        let right_child_start;
         if fixed {
             if marked || (!require_right_terms && left_count != 1) {
                 self.diagnose_malformed_formula_expression(
@@ -10989,25 +10990,49 @@ impl Parser {
             }
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
-        } else {
-            let head = self.parse_predicate_head_at(cursor)?;
-            children.push(head.id);
-            recovery_nodes.extend(head.recovery_nodes);
-            cursor = head.next_position;
-        }
-        let right_child_start = children.len();
-        if fixed {
+            right_child_start = children.len();
             if let Some(term) = self.parse_binder_term_expression_at(cursor, false) {
                 children.push(term.id);
                 recovery_nodes.extend(term.recovery_nodes);
                 cursor = term.next_position;
             }
         } else {
-            cursor = self.parse_optional_predicate_term_list_at(
-                cursor,
-                &mut children,
-                &mut recovery_nodes,
-            );
+            right_child_start = children.len() + 1;
+            // A suffix cannot supply a chain's required operand (§14.2.1).
+            // Try the bracket term only if the suffix leaves no operand.
+            let mut parts = Vec::new();
+            let mut next = cursor;
+            if require_right_terms
+                && let Some(open) = self.predicate_head_next_at(cursor)
+                && let Some(end) = self.template_arguments_end_at(open)
+                && !self.can_start_formula_term_at(end)
+                && (self.is_formula_expression_boundary_at(end)
+                    || self.can_start_predicate_tail_at(end))
+                && self.try_predicate_interpretation(|parser| {
+                    let Some(head) = parser.parse_predicate_head_at(cursor, false) else {
+                        return false;
+                    };
+                    parts.push(head.id);
+                    next = parser.parse_optional_predicate_term_list_at(
+                        head.next_position,
+                        &mut parts,
+                        &mut Vec::new(),
+                    );
+                    next >= end
+                })
+            {
+                children.extend(parts);
+                cursor = next;
+            } else {
+                let head = self.parse_predicate_head_at(cursor, true)?;
+                children.push(head.id);
+                recovery_nodes.extend(head.recovery_nodes);
+                cursor = self.parse_optional_predicate_term_list_at(
+                    head.next_position,
+                    &mut children,
+                    &mut recovery_nodes,
+                );
+            }
         }
         if (require_right_terms || fixed) && children.len() == right_child_start {
             self.diagnose_malformed_term_expression(
@@ -11039,7 +11064,11 @@ impl Parser {
         })
     }
 
-    fn parse_predicate_head_at(&mut self, position: usize) -> Option<ParsedTypeNode> {
+    fn parse_predicate_head_at(
+        &mut self,
+        position: usize,
+        allow_template: bool,
+    ) -> Option<ParsedTypeNode> {
         let mut children = Vec::new();
         let mut cursor = if let Some(end) = self.predicate_symbol_next_at(position)
             && self.is_reserved_word_at(end - 1, "in")
@@ -11071,7 +11100,8 @@ impl Parser {
                 && cursor == position + 3
                 && self.request.tokens[position].text.as_ref() == "core")
         };
-        if template
+        if allow_template
+            && template
             && self.is_reserved_symbol_at(cursor, "[")
             && self.template_arguments_end_at(cursor).is_none_or(|end| {
                 self.is_formula_expression_boundary_at(end)
@@ -11600,7 +11630,7 @@ impl Parser {
                     || self.is_reserved_symbol_at(end, "["))
         }) {
             let head = self
-                .parse_predicate_head_at(position)
+                .parse_predicate_head_at(position, true)
                 .expect("reserved predicate reference");
             let id = self.events.emit(SyntaxEvent::Node {
                 kind: SurfaceNodeKind::TemplateArgument,
