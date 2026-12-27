@@ -322,6 +322,77 @@ fn phase_dispatch_provider_error_fails_without_dispatch_gap() {
 }
 
 #[test]
+fn partial_dispatch_failure_preserves_task_progress_transitions() {
+    use mizar_build::scheduler::SchedulerEventKind;
+
+    let mut driver = CompilerDriver::new(scheduler_fixture_registry());
+    let mut input = submit_input(vec![WorkspaceSourceFile::new("src/bd.miz", "bd.miz")]);
+    input.phase_dispatch_inputs = Some(Box::new(ErrorPhaseInputs));
+    let submission = driver
+        .submit(
+            request(184),
+            &InMemorySessionIdAllocator::new(),
+            &SnapshotRegistry::new(),
+            input,
+            Default::default(),
+        )
+        .unwrap();
+
+    assert_eq!(
+        submission.session.state(),
+        BuildSessionState::Finished(BuildSessionOutcome::Failed)
+    );
+    assert!(
+        submission
+            .scheduler_run
+            .as_ref()
+            .unwrap()
+            .phase_results
+            .is_empty()
+    );
+    let stream = driver.events(submission.session.id());
+    for (phase, terminal) in [
+        (PipelinePhase::SourceLoad, TaskState::Failed),
+        (PipelinePhase::PackageResolve, TaskState::Completed),
+        (PipelinePhase::Frontend, TaskState::Blocked),
+    ] {
+        let id = task_id_for_phase(&submission, phase);
+        assert_eq!(state_for_task(&submission, &id), terminal);
+        let progress: Vec<_> = stream
+            .events()
+            .iter()
+            .filter_map(|event| match &event.kind {
+                BuildEventKind::TaskProgress { task } if task.task_id == id.as_str() => {
+                    Some((task.scheduler_event, task.state))
+                }
+                _ => None,
+            })
+            .collect();
+        if terminal == TaskState::Blocked {
+            assert_eq!(
+                progress,
+                [(SchedulerEventKind::TaskBlocked, Some(terminal))]
+            );
+        } else if phase == PipelinePhase::PackageResolve {
+            assert_eq!(
+                progress,
+                [(SchedulerEventKind::TaskFinished, Some(terminal))]
+            );
+        } else {
+            assert_eq!(
+                progress,
+                [
+                    (SchedulerEventKind::TaskBecameReady, Some(TaskState::Ready)),
+                    (SchedulerEventKind::TaskStarted, Some(TaskState::Running)),
+                    (SchedulerEventKind::TaskFinished, Some(terminal)),
+                ],
+                "{phase:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn phase_dispatch_provider_none_blocks_as_dispatch_gap() {
     let ids = InMemorySessionIdAllocator::new();
     let snapshots = SnapshotRegistry::new();
