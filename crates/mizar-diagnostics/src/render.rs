@@ -278,9 +278,21 @@ fn render_span_block(
     options: RenderOptions,
 ) -> Vec<String> {
     let range = span.range();
-    let Some(line_column) = context.line_column(range) else {
+    let Some(mut line_column) = context.line_column(range) else {
         return vec![render_missing_source(span, context, label)];
     };
+    // A half-open range ending at the next line's start covers none of that line.
+    let ends_at_line_start =
+        line_column.end.line > line_column.start.line && line_column.end.column == 1;
+    if ends_at_line_start {
+        line_column.end.line -= 1;
+    }
+    let Some(end_text) = context.line_text(range.source_id, line_column.end.line) else {
+        return vec![render_missing_source(span, context, label)];
+    };
+    if ends_at_line_start {
+        line_column.end.column = display_end_column(end_text);
+    }
     let path = context
         .path_for(range.source_id)
         .map_or_else(|| context.source_key_for(range.source_id), str::to_owned);
@@ -293,12 +305,9 @@ fn render_span_block(
     ];
 
     if line_column.start.line == line_column.end.line {
-        let Some(line_text) = context.line_text(range.source_id, line_column.start.line) else {
-            return vec![render_missing_source(span, context, label)];
-        };
         lines.extend(render_line_with_underline(
             line_column.start.line,
-            line_text,
+            end_text,
             line_column.start.column,
             line_column.end.column,
             marker,
@@ -316,9 +325,6 @@ fn render_span_block(
     let should_elide = usize::try_from(span_lines)
         .map_or(true, |count| count > options.multiline_context_limit.max(2));
     let Some(start_text) = context.line_text(range.source_id, line_column.start.line) else {
-        return vec![render_missing_source(span, context, label)];
-    };
-    let Some(end_text) = context.line_text(range.source_id, line_column.end.line) else {
         return vec![render_missing_source(span, context, label)];
     };
     lines.extend(render_line_with_underline(
