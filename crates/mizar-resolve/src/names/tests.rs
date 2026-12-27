@@ -420,6 +420,106 @@ fn proof_binding_source_ast(source: SourceId, text: &str) -> SurfaceAst {
 }
 
 #[test]
+fn local_formal_tracks_nested_let_identity() {
+    let case = "private theorem Turn: for axis being object holds axis = axis
+proof
+  let axis be object;
+  Split: axis = axis;
+  per cases by Split;
+  case axis = axis;
+    let axis be set;
+    thus axis = axis;
+  end;
+end;";
+    let suppose = case.replace("case axis", "suppose axis");
+    let branch = &[(1, 0), (4, 3), (6, 3), (9, 8)][..];
+    for (text, targets) in [
+        (case, branch),
+        (suppose.as_str(), branch),
+        (
+            "private theorem Orbit: for axis being object holds axis = axis
+proof
+  let axis be object;
+  now
+    let axis be set;
+    thus axis = axis;
+  end;
+  thus axis = axis;
+end;",
+            &[(1, 0), (5, 4), (7, 3)][..],
+        ),
+        (
+            "private theorem Relay: for axis being object holds axis = axis
+proof
+  let axis be object;
+  hereby
+    axis = axis;
+    let axis be set;
+    now thus axis = axis; end;
+  end;
+  now thus axis = axis; end;
+end;",
+            &[(1, 0), (4, 3), (7, 6), (9, 3)][..],
+        ),
+    ] {
+        let ast = proof_binding_source_ast(source_id(), text);
+        let arena = SurfaceResolvedArena::lower(&ast, &module_id("pkg", "orbit")).unwrap();
+        // Index written occurrences of axis, independently of arena allocation order.
+        let tokens = text
+            .match_indices("axis")
+            .map(|(start, _)| {
+                let token = ast
+                    .node_views()
+                    .find(|node| node.range().start == start && node.as_token().is_some())
+                    .unwrap();
+                arena.resolved_node_for(token.id()).unwrap()
+            })
+            .collect::<Vec<_>>();
+        for &(left, declaration) in targets {
+            for &site in &tokens[left..=left + 1] {
+                let target = resolve_template_formal(&arena, site);
+                assert_eq!(target, Ok(tokens[declaration]), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn local_formal_rejects_forward_duplicate_and_escaped_lets() {
+    // The scope skeleton rejects the second declaration before resolver intake.
+    let duplicate = "private theorem Twice: 0 = 0 proof now let pivot be set; let pivot be object; thus pivot = pivot; end; end;";
+    let raw = mizar_lexer::scan_raw(duplicate).unwrap();
+    let skeleton = mizar_lexer::build_scope_skeleton(&raw);
+    let [diagnostic] = skeleton.diagnostics.as_slice() else {
+        panic!("{:?}", skeleton.diagnostics);
+    };
+    assert_eq!(
+        diagnostic.code,
+        mizar_lexer::ScopeSkeletonDiagnosticCode::DuplicateBindingName
+    );
+    let start = duplicate.find("pivot be object").unwrap();
+    assert_eq!(diagnostic.span.start, start);
+    assert_eq!(diagnostic.span.end, start + "pivot".len());
+
+    for text in [
+        "private theorem Early: 0 = 0 proof now thus pivot = pivot; let pivot be set; end; end;",
+        "private theorem Exit: 0 = 0 proof now let pivot be set; end; thus pivot = pivot; end;",
+    ] {
+        let ast = proof_binding_source_ast(source_id(), text);
+        let arena = SurfaceResolvedArena::lower(&ast, &module_id("pkg", "orbit")).unwrap();
+        let site = ast
+            .node_views()
+            .find(|node| {
+                node.kind() == &SurfaceNodeKind::TermReference
+                    && node.range().start == text.find("pivot =").unwrap()
+            })
+            .unwrap();
+        let token = arena.resolved_node_for(site.children()[0]).unwrap();
+        assert!(resolve_template_formal(&arena, token).is_err(), "{text}");
+    }
+}
+
+#[test]
 fn bracket_mapper_source_controls_preserve_original_occurrences() {
     let source = source_id();
     let module = module_id("pkg", "bracket_mapper");
