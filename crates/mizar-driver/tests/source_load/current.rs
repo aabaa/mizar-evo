@@ -2073,6 +2073,40 @@ fn scoped_optional_checks_follow_independent_scope_and_profile_precedence() {
 }
 
 #[test]
+fn scoped_release_mode_minimum_matches_the_captured_dev_claim() {
+    use mizar_proof::policy::{BuildMode, VerifierPolicy};
+
+    let fixture = ScopedCargoPolicyFixture::new(
+        "theorem ScopedIdentity: for Y being set holds Y = Y proof let Y be set; thus Y = Y; end;",
+        "proof_evidence=false\noptional_checks=false",
+        "[package.metadata.mizar.profile.dev]\nproof_evidence=false\noptional_checks=true",
+        BuildTargets::default(),
+    );
+    let targets = fixture.exported_theorem_targets();
+    assert_eq!(targets.len(), 1);
+    let consumer = VerifierPolicy::development()
+        .with_build_mode(BuildMode::Release)
+        .with_optional_checks(Some(false));
+    let policy = fixture.policy(Some(&consumer), &targets).unwrap();
+    assert_eq!(policy.profile_id(), "dev");
+    assert_eq!(
+        policy.effective_consumer_settings(),
+        Some((false, Some(false)))
+    );
+    assert_eq!(policy.optional_checks(), Some(false));
+
+    let claim = fixture.claim(&policy).unwrap();
+    let record = claim.record();
+    assert_eq!(
+        record.targets,
+        [mizar_proof::claim::source_claim_identity(&targets[0])]
+    );
+    assert_eq!(record.decisions[0].disposition, "no_claim");
+    assert!(record.proof_evidence);
+    assert_eq!(policy.require_kernel_certificates(), record.proof_evidence);
+}
+
+#[test]
 fn scoped_targets_expand_completely_and_refuse_bad_identity_or_unsupported_profile() {
     use mizar_resolve::resolved_ast::{FullyQualifiedName, LocalSymbolId, ModuleId, SymbolId};
 
