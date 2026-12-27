@@ -682,6 +682,35 @@ fn fingerprint_changes_for_each_policy_relevant_setting() {
 }
 
 #[test]
+fn effective_target_fingerprint_is_order_independent_without_rewriting_the_record() {
+    let bind = |targets: &[&str]| {
+        VerifierPolicy::release().with_effective_context(
+            hash(173),
+            targets.iter().map(|s| (*s).to_owned()).collect(),
+            false,
+            Some(false),
+        )
+    };
+    let a = "lumen::orbit::Dawn";
+    let b = "lumen::orbit::Dusk";
+    let ordered = bind(&[a, b]);
+    let reversed = bind(&[b, a]);
+    let fingerprint = ordered.policy_fingerprint();
+
+    assert_ne!(ordered, reversed);
+    assert_eq!(reversed.effective_targets().unwrap(), [b, a]);
+    assert!(reversed.requires_independent_evidence());
+    assert_eq!(
+        reversed.effective_consumer_settings(),
+        Some((false, Some(false)))
+    );
+    for other in [bind(&[a]), bind(&[a, "lumen::orbit::Noon"]), bind(&[b, a, a])] {
+        assert_ne!(fingerprint, other.policy_fingerprint());
+    }
+    assert_eq!(fingerprint, reversed.policy_fingerprint());
+}
+
+#[test]
 fn effective_scope_inputs_change_fingerprint_and_strict_policy_requires_kernel_evidence() {
     let targets = vec!["alpha::main::T".to_owned()];
     let base =
