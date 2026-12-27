@@ -18116,7 +18116,10 @@ pub fn lower_source_algorithms(
                 statements.push(AlgorithmStmtSeed::AssignLocal {
                     target: destinations.remove(target).ok_or_else(invalid)?,
                     value: lowered.term_map[&captures.remove(target).ok_or_else(invalid)?],
-                    source: source.clone(),
+                    source: source.clone().with_provenance(vec![CoreProvenance::new(
+                        CoreProvenancePhase::Checker,
+                        format!("algorithm/source-node#{}", target.index()),
+                    )]),
                     provenance: provenance.clone(),
                 });
             }
