@@ -2116,3 +2116,90 @@ fn range(start: usize, end: usize) -> SourceRange {
         end,
     }
 }
+
+#[test]
+fn aliased_theorem_citation_reports_the_first_label_error() {
+    use crate::env::Visibility;
+    use crate::resolved_ast::NameResolution;
+    use mizar_session::{WorkspaceRoot, hash_text};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("citation-order-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='ridge'\nversion='0.1.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='ridge'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let quarry = "private theorem Pebble: for k being set holds k = k;
+        public theorem Cairn: for k being set holds k = k by Pebble;";
+    fs::write(root.join("src/quarry.miz"), quarry).unwrap();
+    let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+    let packages = LockedWorkspace::read(&workspace, None).unwrap();
+    let (_, package, _) = packages.members().next().unwrap();
+    let entry = ModuleId::new(package.package_id.clone(), ModulePath::new("trail"));
+    let owner = ModuleId::new(package.package_id.clone(), ModulePath::new("quarry"));
+    let load = |text: &str| {
+        fs::write(root.join("src/trail.miz"), text).unwrap();
+        ModuleResolver::load(
+            &workspace,
+            &entry,
+            hash_text(text),
+            BuildSnapshotId::from_published_schema_str(&format!(
+                "mizar-session-build-snapshot-v1:{:064x}",
+                1
+            ))
+            .unwrap(),
+            &InMemorySessionIdAllocator::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+
+    let import = "import .quarry as Spur;";
+    let public = format!("{import}\ntheorem Cairn: for u being set holds u = u by Spur.Cairn;");
+    let graph = load(&public);
+    let (original, env) = graph.source(&owner).unwrap();
+    let (dependencies, _) = graph.references_and_selectors(&owner, None).unwrap();
+    let uses = graph.references().unwrap();
+    for (refs, site, text, citation, visibility) in [
+        (dependencies, &owner, quarry, "Pebble", Visibility::Private),
+        (uses, &entry, &public, "Spur.Cairn", Visibility::Public),
+    ] {
+        assert_eq!(refs.len(), 1);
+        let (_, reference) = refs.iter().next().unwrap();
+        let NameResolution::Resolved(target) = reference.resolution() else {
+            panic!("expected {citation}");
+        };
+        let declaration = env.symbols().get(target.symbol()).unwrap();
+        let label = citation.rsplit('.').next().unwrap();
+        assert_eq!(declaration.primary_spelling(), label);
+        assert_eq!(reference.site().spelling(), label);
+        assert_eq!(declaration.visibility(), visibility);
+        assert_eq!(declaration.origin().source_id(), original.source_id());
+        assert_eq!(target.symbol().module(), &owner);
+        assert_eq!(reference.origin().module_id(), site);
+        let range = target.range();
+        assert_eq!(range, reference.site().range());
+        assert_eq!(range.source_id, graph.source(site).unwrap().0.source_id());
+        assert_eq!(range.start, text.rfind(citation).unwrap());
+        assert_eq!(&text[range.start..range.end], citation);
+    }
+    let private = public.replace("Spur.Cairn", "Spur.Pebble");
+    let duplicate = "theorem Steps: for v being set holds v = v proof let v be set;
+        Mark: v = v; Mark: v = v; thus thesis by Mark; end;";
+    let first = load(&format!("{private}\n{duplicate}")).references();
+    let reversed = private.replace(import, &format!("{import}\n{duplicate}"));
+    let second = load(&reversed).references();
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(first.unwrap_err(), "name.private: Pebble");
+    assert_eq!(second.unwrap_err(), "name.ambiguous: Mark");
+}
