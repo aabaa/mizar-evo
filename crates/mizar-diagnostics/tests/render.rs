@@ -1091,6 +1091,126 @@ fn unicode_scalar_columns_and_multiline_context_are_byte_stable() {
 }
 
 #[test]
+fn unicode_spans_exclude_the_next_line_but_keep_related_points_in_order() {
+    let snapshot = snapshot_id(61);
+    let source_id = source_id(snapshot);
+    let text = "🦀α\nβγ\nδ!";
+    let context = TestSourceContext::new().with_source(source_id, "bounds.miz", "bounds", text);
+    let second = "🦀α\n".len();
+    let third = "🦀α\nβγ\n".len();
+    let related = DiagnosticSpan::secondary(
+        SourceRange {
+            source_id,
+            start: second,
+            end: third,
+        },
+        Some("related".into()),
+    )
+    .unwrap();
+    let point = DiagnosticSpan::from_anchor(
+        SourceAnchor::Point {
+            source_id,
+            offset: third,
+        },
+        DiagnosticSpanRole::Related,
+        Some("point".into()),
+        SpanFreshness::Current,
+        None,
+    )
+    .unwrap();
+    let spans = vec![related.clone(), point, related];
+    let record = record(
+        RecordFixture::new(snapshot, source_id, '🦀'.len_utf8(), third, "bounds")
+            .secondary_spans(spans.clone()),
+    );
+    assert_eq!(record.secondary_spans(), spans);
+    assert_eq!(
+        render_diagnostics(DiagnosticRenderInput::new(
+            &[record],
+            &context,
+            RenderOptions::plain(),
+        )),
+        concat!(
+            "error[E0001]: bounds (syntax.unexpected_token)\n",
+            "  --> bounds.miz:1:2\n",
+            "   |\n",
+            " 1 | 🦀α\n",
+            "   |  ^ bounds\n",
+            " 2 | βγ\n",
+            "   | ^^\n",
+            "  --> bounds.miz:2:1\n",
+            "   |\n",
+            " 2 | βγ\n",
+            "   | -- related\n",
+            "  --> bounds.miz:3:1\n",
+            "   |\n",
+            " 3 | δ!\n",
+            "   | - point\n",
+            "  --> bounds.miz:2:1\n",
+            "   |\n",
+            " 2 | βγ\n",
+            "   | -- related",
+        )
+    );
+}
+
+#[test]
+fn canonical_end_order_survives_elision_across_a_unicode_line_boundary() {
+    let snapshot = snapshot_id(62);
+    let source_id = source_id(snapshot);
+    let text = "a\nb\ne\u{301}\n🦀!";
+    let context = TestSourceContext::new().with_source(source_id, "end.miz", "end", text);
+    let boundary = text.find('🦀').unwrap();
+    let mut sink = DiagnosticSink::new(DiagnosticProducerScope::new(
+        PipelinePhase::Parser,
+        snapshot,
+        "unicode-bounds",
+    ));
+    for end in [boundary + '🦀'.len_utf8(), boundary] {
+        let range = SourceRange {
+            source_id,
+            start: 0,
+            end,
+        };
+        let draft = DiagnosticDraft::new(DiagnosticDraftInput {
+            source_snapshot: snapshot,
+            code: DiagnosticCode::from_str("E0001").unwrap(),
+            phase: PipelinePhase::Parser,
+            category: FailureCategory::ParseError,
+            stable_detail_key: "syntax.unexpected_token".into(),
+            message: "token".into(),
+            primary_location: DiagnosticPrimaryLocation::Span(
+                DiagnosticSpan::primary(range, None).unwrap(),
+            ),
+            secondary_spans: vec![],
+            notes: vec![],
+            details: DiagnosticDetails::new(),
+            fixes: vec![],
+            explanation: None,
+        })
+        .unwrap();
+        sink.emit(draft).unwrap();
+    }
+    let index = BuildDiagnosticIndex::from_batches(snapshot, vec![sink.into_batch()]).unwrap();
+    let prefix = concat!(
+        "error[E0001]: token (syntax.unexpected_token)\n",
+        "  --> end.miz:1:1\n",
+        "   |\n",
+        " 1 | a\n",
+        "   | ^ token\n",
+        "   | ...\n",
+    );
+    assert_eq!(
+        render_diagnostics(DiagnosticRenderInput::new(
+            index.records(),
+            &context,
+            RenderOptions::plain(),
+        )),
+        format!("{prefix} 3 | e\u{301}\n   | ^^\n\n{prefix} 4 | 🦀!\n   | ^")
+    );
+}
+
+#[test]
 fn source_key_missing_text_cause_related_and_zero_width_rendering_are_stable() {
     let snapshot = snapshot_id(5);
     let source_id = source_id(snapshot);
