@@ -53,8 +53,11 @@ fn completion_context(text: &str, position: LspPosition) -> Option<(Context, Str
     if source.comments.iter().any(|comment| {
         comment.span.start <= offset
             && offset <= comment.span.end
-            && (comment.kind == mizar_lexer::CommentKind::MultiLine
-                || !raw[..offset].ends_with('\n'))
+            && if comment.kind == mizar_lexer::CommentKind::MultiLine {
+                offset < comment.span.end || !comment.lexeme.ends_with("=::")
+            } else {
+                !raw[..offset].ends_with('\n')
+            }
     }) {
         return None;
     }
