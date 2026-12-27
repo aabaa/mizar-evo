@@ -1979,6 +1979,10 @@ impl<'a> FlowBuilder<'a> {
             .available_facts
             .extend(invariant_facts.iter().copied());
         let mut condition_exit_context = self.context(cursor.context).clone();
+        push_unique(
+            &mut condition_exit_context.negated_path_conditions,
+            condition,
+        );
         condition_exit_context
             .active_invariants
             .extend(invariants.iter().copied());
@@ -5662,6 +5666,45 @@ mod tests {
                 .terminator,
             ControlFlowTerminator::Return(None)
         ));
+    }
+
+    #[test]
+    fn while_false_edge_retains_guard_without_leaking_it_to_break() {
+        let mut fixture = CoreFixture::new();
+        let params = vec![
+            fixture.binder(0, "parameter", 2),
+            fixture.binder(1, "parameter", 3),
+        ];
+        let left = fixture.term_var(0, 11);
+        let right = fixture.term_var(1, 13);
+        let guard = fixture.formula(CoreFormulaKind::Equals { left, right }, 12);
+        let jump = fixture.stmt(CoreAlgorithmStmtKind::Break, 14);
+        let loop_stmt = fixture.stmt(
+            CoreAlgorithmStmtKind::While {
+                condition: guard,
+                invariants: vec![],
+                decreasing: vec![],
+                body: vec![jump],
+            },
+            10,
+        );
+        let core = fixture.finish(params, None, vec![loop_stmt]);
+        let output = build_control_flow_ir(&core);
+        let flow = only_flow(&output);
+        assert!(flow.diagnostics.is_empty());
+        let record = flow.loops.get(LoopId::new(0)).unwrap();
+        let header = flow.blocks.get(record.header).unwrap();
+        let body = flow.blocks.get(record.body).unwrap();
+        let exit = flow.blocks.get(record.exit).unwrap();
+        let on_break = flow.contexts.get(body.context_out[0]).unwrap();
+        let on_false = flow.contexts.get(header.context_out[1]).unwrap();
+        let joined = flow.contexts.get(exit.context_in).unwrap();
+        assert_eq!(on_break.path_conditions, [guard]);
+        assert!(on_break.negated_path_conditions.is_empty());
+        assert!(joined.path_conditions.is_empty());
+        assert!(joined.negated_path_conditions.is_empty());
+        assert!(on_false.path_conditions.is_empty());
+        assert_eq!(on_false.negated_path_conditions, [guard]);
     }
 
     #[test]
