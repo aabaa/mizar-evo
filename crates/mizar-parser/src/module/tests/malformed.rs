@@ -22,6 +22,134 @@ fn predicate_argument_case_tokens(source_id: SourceId, formula: &str) -> Vec<Par
 }
 
 #[test]
+fn chain_continuation_needs_an_operand_after_a_template_suffix() {
+    use SurfaceNodeKind::{ApplicationTerm, PredicateSegment, TemplateArguments};
+
+    let id = source_id(231);
+    for (tail, head, operand) in [
+        ("in [ p , q ]", "in", "[ p , q ]"),
+        ("in [ p , q ] r", "in [ p , q ]", "r"),
+        ("in", "in", ""),
+    ] {
+        let source = format!(
+            "definition let m , n , d , e be set ; pred Link : m in [ d , e ] n means m = n ; end ; \
+             theorem Arc : u = v {tail} ; lemma Tail : z = z ;"
+        );
+        let entries = source
+            .split_whitespace()
+            .map(|word| {
+                let kind = match word {
+                    "definition" | "let" | "be" | "set" | "pred" | "in" | "means" | "end"
+                    | "theorem" | "lemma" => ParserTokenKind::ReservedWord,
+                    "," | ";" | ":" | "[" | "]" | "=" => ParserTokenKind::ReservedSymbol,
+                    _ => ParserTokenKind::Identifier,
+                };
+                (word, kind)
+            })
+            .collect::<Vec<_>>();
+        let tokens = token_sequence(id, &entries);
+        let output = parse(ParseRequest::new(
+            id,
+            Edition::new("2026"),
+            tokens.clone(),
+            vec![],
+        ));
+        let ast = output.ast.expect("retain the chain and following lemma");
+        let span = |text: &str| {
+            let start = source.rfind(text).unwrap();
+            range(id, start, start + text.len())
+        };
+        let lemma = single_node(&ast, |k| matches!(k, SurfaceNodeKind::LemmaItem));
+        assert_eq!(lemma.range, span("lemma Tail : z = z ;"));
+        assert_eq!(formula_root_for_label(&ast, "Tail").range, span("z = z"));
+        let chain = formula_root_for_label(&ast, "Arc");
+        assert!(matches!(chain.kind, SurfaceNodeKind::PredicateApplication));
+        let segments = structural_children(&ast, chain);
+        assert_eq!(segments.len(), 2);
+        assert!(segments.iter().all(|s| matches!(s.kind, PredicateSegment)));
+        assert_eq!(direct_token_texts(&ast, segments[0]), ["="]);
+        assert_eq!(segments[0].range, span("u = v"));
+        assert_eq!(segments[1].range, span(tail));
+        let parts = structural_children(&ast, segments[1]);
+        assert_eq!(parts.len(), 2);
+        assert!(matches!(parts[0].kind, SurfaceNodeKind::PredicateHead));
+        if operand.is_empty() {
+            assert_eq!(output.diagnostics.len(), 1);
+            assert_matches_expected_diagnostic(
+                &output.diagnostics[0],
+                &tokens,
+                &ExpectedParserDiagnostic::term("expected term after predicate-chain head", ";", 3),
+            );
+            let at = output.diagnostics[0].primary.start;
+            assert_eq!(parts[1].range, range(id, at, at));
+            assert!(matches!(
+                parts[1].kind,
+                SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::MissingTerm)
+            ));
+        } else {
+            assert!(
+                output.diagnostics.is_empty(),
+                "{tail}: {:?}",
+                output.diagnostics
+            );
+            assert!(ast.nodes().iter().all(|n| !n.recovered));
+            assert!(matches!(parts[1].kind, SurfaceNodeKind::TermExpression));
+            assert_eq!(parts[1].range, span(operand));
+            let (owner, kind) = if head == "in" {
+                (parts[1], ApplicationTerm)
+            } else {
+                (parts[0], TemplateArguments)
+            };
+            let brackets = structural_children(&ast, owner)[0];
+            assert_eq!(brackets.kind, kind);
+            assert_eq!(brackets.range, span("[ p , q ]"));
+        }
+        assert_eq!(parts[0].range, span(head));
+    }
+}
+
+#[test]
+fn chain_bracket_reading_preserves_logical_actual_recovery() {
+    use SurfaceNodeKind::{ApplicationTerm, TemplateArguments};
+
+    let id = source_id(231);
+    for (formula, expected, missing) in [
+        ("i <> j R [ k , in ]", TemplateArguments, true),
+        ("i <> j R [ k , h ]", ApplicationTerm, false),
+        ("i <> j R [ k , h ] = w", ApplicationTerm, false),
+        ("i <> j R [ k , h ] w", TemplateArguments, false),
+    ] {
+        let tokens = predicate_argument_case_tokens(id, formula);
+        let output = parse(ParseRequest::new(
+            id,
+            Edition::new("2026"),
+            tokens.clone(),
+            vec![],
+        ));
+        let ast = output.ast.unwrap();
+        assert_eq!(
+            formula_root_for_label(&ast, "Following").range,
+            nth_token_range(&tokens, "thesis", 0)
+        );
+        if missing {
+            assert_eq!(output.diagnostics.len(), 1, "{:?}", output.diagnostics);
+            assert_matches_expected_diagnostic(
+                &output.diagnostics[0],
+                &tokens,
+                &ExpectedParserDiagnostic::term("expected term after predicate-chain head", ";", 0),
+            );
+        } else {
+            assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+            assert!(ast.nodes().iter().all(|n| !n.recovered));
+        }
+        let bracket = single_node(&ast, |k| matches!(k, TemplateArguments | ApplicationTerm));
+        assert_eq!(bracket.kind, expected);
+        assert_eq!(bracket.range.start, nth_token_range(&tokens, "[", 0).start);
+        assert_eq!(bracket.range.end, nth_token_range(&tokens, "]", 0).end);
+    }
+}
+
+#[test]
 fn grouped_mixed_predicate_chains_parse_and_recover_following_theorem() {
     for formula in [
         "x R ( y ) = z",
