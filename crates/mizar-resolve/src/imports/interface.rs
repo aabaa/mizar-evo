@@ -936,7 +936,6 @@ impl ModuleResolver {
         let namespace = NamespacePath::new(source.module().path().as_str());
         let mut table = NameRefTable::new();
         let mut occurrences = Vec::new();
-        let mut proof_labels = BTreeMap::new();
         let parents = &self.sources[module].parents;
         let kind = |id| source.arena().node(id).map(|n| n.kind());
         let context = |id| {
@@ -961,6 +960,7 @@ impl ModuleResolver {
                     continue;
                 }
             }
+            let mut proof_label = None;
             let parts = match (node.kind(), node.children()) {
                 (K::PredicateSegment, [head, _, ..]) if kind(*head) == Some(&K::PredicateHead) => {
                     tokens(source, *head)?
@@ -1018,13 +1018,10 @@ impl ModuleResolver {
                     {
                         continue;
                     }
-                    let name = tokens(source, *label)?;
                     let end =
                         source_range(source.arena().node(step).ok_or_else(invalid)?.origin())?.end;
-                    if proof_labels.insert((block, name[0].clone()), end).is_some() {
-                        return Err(format!("name.ambiguous: {}", name[0]));
-                    }
-                    name
+                    proof_label = Some((block, end));
+                    tokens(source, *label)?
                 }
                 (K::Reference | K::QualifiedReference, _) => tokens(source, id)?,
                 (K::InlinePredicateApplication, _) => {
@@ -1050,12 +1047,19 @@ impl ModuleResolver {
                 return Err(invalid());
             }
             let path = parts.into_iter().step_by(2).collect::<Vec<_>>();
-            occurrences.push((source_range(node.origin())?.start, id, path));
+            occurrences.push((source_range(node.origin())?.start, id, path, proof_label));
         }
         occurrences.sort();
-        for (_, id, path) in occurrences {
+        let mut proof_labels = BTreeMap::new();
+        for (_, id, path, proof_label) in occurrences {
             let node = source.arena().node(id).ok_or_else(invalid)?;
             let spelling = path.last().ok_or_else(invalid)?;
+            // A later duplicate must not mask an earlier citation failure.
+            if let Some((block, end)) = proof_label
+                && proof_labels.insert((block, spelling.clone()), end).is_some()
+            {
+                return Err(format!("name.ambiguous: {spelling}"));
+            }
             let qualified = path.len() > 1;
             let nullary = matches!(
                 (node.kind(), node.children()),
