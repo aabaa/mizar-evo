@@ -1921,6 +1921,11 @@ impl Server {
                     } else if let Some(path) =
                         mizar_session::source::file_path_from_document_uri(uri)
                     {
+                        // A closed alias can suppress its canonical disk target,
+                        // but cannot authorize an open-buffer association.
+                        if let Ok(target) = path.canonicalize() {
+                            self.closed_sources.insert(target);
+                        }
                         self.closed_sources.insert(path);
                     }
                     self.invalidate_non_range_document(uri);

@@ -1896,3 +1896,80 @@ fn unopened_prism_definitions_use_saved_owner_bytes() {
     assert_eq!(imported_location(&mut editor, &client, 43), Value::Null);
     editor.shutdown();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn closing_workspace_alias_suppresses_transitive_disk_owner() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.clone();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['reader','relay','atlas']\nresolver='3'\n",
+    )
+    .unwrap();
+    for (name, dependencies) in [
+        ("reader", "relay={path='../relay'}"),
+        ("relay", "atlas={path='../atlas'}"),
+        ("atlas", ""),
+    ] {
+        let package = root.join(name);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n[dependencies]\n{dependencies}\n"
+        )).unwrap();
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='reader'\nversion='0.1.0'\ndependencies=['relay']\n[[package]]\nname='relay'\nversion='0.1.0'\ndependencies=['atlas']\n[[package]]\nname='atlas'\nversion='0.1.0'\n").unwrap();
+    let caller =
+        "import relay.first as A, relay.last as B;\ntheorem Route: 3 = 3 by A.Start, B.Finish;";
+    let theorem = "public theorem Start: 3 = 3 proof thus 3 = 3; end;";
+    let lemma = "public lemma Finish: 3 = 3 proof thus 3 = 3; end;";
+    let target = "atlas/src/goal.miz";
+    for (file, text) in [
+        ("reader/src/route.miz", caller),
+        ("relay/src/first.miz", theorem),
+        ("relay/src/last.miz", "import atlas.goal as G; export G;"),
+        (target, lemma),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+    }
+    std::os::unix::fs::symlink(target, root.join("shortcut.miz")).unwrap();
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let client = uri("reader/src/route.miz");
+    let open = |editor: &mut Process, file: &str, text: &str| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri(file),"languageId":"mizar","version":1,"text":text}
+            }}),
+        ));
+    };
+    editor.initialize(json!(format!("file://{}", root.display())));
+    open(&mut editor, "reader/src/route.miz", caller);
+    open(&mut editor, "relay/src/first.miz", theorem);
+    editor.assert_silent();
+    let location = json!({"uri":uri(target),"range":{
+        "start":{"line":0,"character":7},"end":{"line":0,"character":49}
+    }});
+    assert_eq!(imported_location(&mut editor, &client, 35), location);
+    open(&mut editor, "shortcut.miz", lemma);
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, &client, 35), Value::Null);
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":uri("shortcut.miz")}
+        }}),
+    ));
+    editor.assert_silent();
+    // The open theorem proves the remaining caller has a fresh publication.
+    assert_eq!(
+        imported_location(&mut editor, &client, 26),
+        json!({"uri":uri("relay/src/first.miz"),"range":{
+            "start":{"line":0,"character":7},"end":{"line":0,"character":50}
+        }})
+    );
+    assert_eq!(imported_location(&mut editor, &client, 35), Value::Null);
+    open(&mut editor, target, lemma);
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, &client, 35), location);
+    editor.shutdown();
+}
