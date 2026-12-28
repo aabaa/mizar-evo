@@ -7108,6 +7108,95 @@ mod declaration_only {
     }
 
     #[test]
+    fn mixed_intake_keeps_structure_identity_and_set_projection() {
+        use mizar_resolve::imports::{ComparisonModule, compare_original_predicate_owner};
+        use mizar_session::{TextRange, hash_text};
+        let laws = ":: 目録
+            definition struct Bin where field contents -> set; end; end;
+            definition struct CopyBin where field contents -> set; end; end;
+            definition let b be Bin; func ReadBin: readBin(b) -> set equals b.contents; end;
+            definition let a be Bin; let x be set;
+              pred BinLaw: stores(a,x) means readBin(a) = x; end;";
+        let client = ":: 照合\nimport .laws as Shelf;
+            theorem MatchBin: for p being Bin, q being CopyBin holds
+              stores(p,p.contents) & stores(p,p) & stores(q,p.contents) by Unchecked;";
+        let graph = load_with_laws(client, laws).unwrap();
+        let (law, pattern) = occurrence(&graph, "laws", "stores(a,x)");
+        let calls = [
+            "stores(p,p.contents)",
+            "stores(p,p)",
+            "stores(q,p.contents)",
+        ]
+        .map(|site| occurrence(&graph, "client", site));
+        let tree = "0123456789abcdef0123456789abcdef01234567";
+        let clause = client.find(".laws as Shelf").unwrap();
+        let modules = [
+            ComparisonModule {
+                path: "client.miz",
+                tree,
+                text_hash: hash_text(client),
+                imports: &[(
+                    TextRange::new(clause, clause + ".laws as Shelf".len()),
+                    ".laws",
+                    Some("Shelf"),
+                    "laws.miz",
+                )],
+            },
+            ComparisonModule {
+                path: "laws.miz",
+                tree,
+                text_hash: hash_text(laws),
+                imports: &[],
+            },
+        ];
+        compare_original_predicate_owner(
+            tree,
+            &BTreeMap::from([
+                ("client.miz", (calls[0].1.source_id, client)),
+                ("laws.miz", (pattern.source_id, laws)),
+            ]),
+            &modules,
+            (
+                "laws.miz",
+                "BinLaw",
+                TextRange::new(pattern.start, pattern.end),
+            ),
+            &calls.map(|(_, r)| ("client.miz", TextRange::new(r.start, r.end))),
+        )
+        .unwrap();
+
+        let row =
+            compare_predicate_declaration(&graph, law, &calls[..1], |_, _, _, _| panic!()).unwrap();
+        let bin = occurrence(&graph, "laws", "struct Bin").0;
+        assert_eq!(row.binders[0].1, Some(bin));
+        assert_eq!(row.binders[1].1, None);
+        let (owner, index, field) = row.calls[0].arguments[1].field.unwrap();
+        assert_eq!((owner, index), (bin, 0));
+        assert_eq!(field.source_id, pattern.source_id);
+        assert_eq!(&laws[field.start..field.end], "field contents -> set;");
+        for (call, prefix) in [(calls[1], "stores(p,"), (calls[2], "stores(")] {
+            let start = call.1.start + prefix.len();
+            let mut site = None;
+            let result =
+                compare_predicate_declaration(&graph, law, &[call], |_, _, stage, range| {
+                    site = Some((stage, range.unwrap()));
+                });
+            assert_eq!(result.unwrap_err(), "checker.definition.operand_type");
+            assert_eq!(
+                site,
+                Some((
+                    "operand",
+                    SourceRange {
+                        start,
+                        end: start + 1,
+                        ..call.1
+                    }
+                ))
+            );
+        }
+    }
+
+    #[test]
     fn reject_wrong_radix_and_wrong_owner_at_actual() {
         for (from, to, bad) in [
             ("z,d,", "z,x,", "x"),
