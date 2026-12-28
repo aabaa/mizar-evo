@@ -960,6 +960,20 @@ fn link_draft(
         let block = &parsed.blocks[occurrence.block];
         if let Some(source) = attachments.blocks[occurrence.block].source_range {
             for segment in &occurrence.destination_ranges {
+                // Doc13 retains the whole code event for occurrence identity. Only
+                // the label inside its delimiters belongs in the diagnostic.
+                let mut segment = segment.clone();
+                if occurrence.form == DocReferenceForm::Code
+                    && segment == occurrence.range
+                    && block.events.iter().any(|(event, range)| {
+                        *range == segment && matches!(event, pulldown_cmark::Event::Code(_))
+                    })
+                {
+                    let raw = &block.text[segment.clone()];
+                    let ticks = raw.len() - raw.trim_start_matches('`').len();
+                    segment.start += ticks;
+                    segment.end -= ticks;
+                }
                 let first = spans.len();
                 let mut covered_end = segment.start;
                 let mut contiguous = true;

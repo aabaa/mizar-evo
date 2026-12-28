@@ -198,6 +198,24 @@ fn lexical_cues_filter_syntax_candidates_and_restart_after_semicolon() {
 }
 
 #[test]
+fn spaced_citation_paths_preserve_only_the_current_entry() {
+    for (input, expected) in [
+        ("by Ore .Co", "Ore.Co"),
+        ("by Ore. Co", "Ore.Co"),
+        ("by Ore . ", "Ore."),
+        ("by First.Name, Ore . Vein\n.\tCo", "Ore.Vein.Co"),
+        ("by Ore . Vein.Co, Co", "Co"),
+    ] {
+        assert_eq!(
+            at_end(input),
+            Some((Context::Citations, expected.into())),
+            "{input}"
+        );
+    }
+    assert!(at_end("by Ore Vein . Co").is_none());
+}
+
+#[test]
 fn comments_strings_and_invalid_utf16_boundaries_refuse_completion() {
     for (text, byte) in [
         ("be :: not code", "be :: not code".len()),
