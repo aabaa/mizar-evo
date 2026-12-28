@@ -2146,7 +2146,7 @@ mod original_metadata {
     fn collection_lexical_locations() {
         use mizar_lexer::UserSymbolKind::{Functor, Structure};
         let files = originals(&[(BASE, DEPOT)]);
-        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[])).unwrap();
+        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[]), false).unwrap();
         assert_eq!(locals.len(), 3);
         for (rank, (name, kind, arity)) in [
             ("CrateBox", Structure, 0),
@@ -2178,8 +2178,8 @@ mod original_metadata {
     #[test]
     fn intake_metadata_has_original_sites_and_distinct_result_domains() {
         let files = originals(&[(BASE, DEPOT)]);
-        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[])).unwrap();
-        let rows = comparison_declarations(BASE, DEPOT, &ast, locals, &[]).unwrap();
+        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[]), false).unwrap();
+        let rows = comparison_declarations(BASE, DEPOT, &ast, locals, &[], None).unwrap();
         let [layout, keep, unpack, inside] = rows.as_slice() else {
             panic!("expected a Structure, two functions and one theorem");
         };
@@ -2258,8 +2258,8 @@ mod original_metadata {
         let text = ":: 原点\ndefinition struct Point where field coord -> set; end; end;
             definition func Origin: origin -> Point means it.coord = {}; end;";
         let files = originals(&[(BASE, text)]);
-        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[])).unwrap();
-        let rows = comparison_declarations(BASE, text, &ast, locals, &[]).unwrap();
+        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[]), false).unwrap();
+        let rows = comparison_declarations(BASE, text, &ast, locals, &[], None).unwrap();
         let [point, origin] = rows.as_slice() else {
             panic!("expected Point and Origin");
         };
@@ -2350,6 +2350,308 @@ mod original_metadata {
             (STATION, "LoadLaw", span(bay, "loadedBox(c,x)")),
             &[(TRIP, span(ARRIVAL, call))],
         )
+    }
+
+    const LEAF: &str = ":: 果実
+        definition struct KernelBox where field seed -> set; end; end;";
+    const BRANCH: &str = "import .depot;
+        definition struct Fruit where field pit -> KernelBox; end; end;
+        definition struct Basket where field pick -> Fruit; end; end;
+        definition let x be set; let y be KernelBox;
+          pred Harvest: harvest(y,x) means y.seed = x; end;";
+    const ORCHARD: &str = ":: 枝
+        import .bay;
+        open theorem Autumn: for b being set holds
+            ex b being Basket st harvest(b.pick.pit,b.pick.pit.seed);";
+    const PICK: &str = "harvest(b.pick.pit,b.pick.pit.seed)";
+
+    fn harvest(
+        leaf: &str,
+        branch: &str,
+        client: &str,
+        call: &str,
+    ) -> Result<Vec<OriginalArgument>, String> {
+        let files = originals(&[(BASE, leaf), (STATION, branch), (TRIP, client)]);
+        let from = [(span(branch, ".depot"), ".depot", None, BASE)];
+        let to = [(span(client, ".bay"), ".bay", None, STATION)];
+        let mut calls = compare_original_predicate_arguments(
+            TREE,
+            &files,
+            &[
+                module(TRIP, client, &to),
+                module(STATION, branch, &from),
+                module(BASE, leaf, &[]),
+            ],
+            (STATION, "Harvest", span(branch, "harvest(y,x)")),
+            &[(TRIP, span(client, call))],
+        )?;
+        assert_eq!(calls.len(), 1);
+        Ok(calls.pop().unwrap())
+    }
+
+    #[test]
+    fn named_path_retains_each_original_owner_and_nearest_binding() {
+        let args = harvest(LEAF, BRANCH, ORCHARD, PICK).unwrap();
+        let [fruit, seed] = args.as_slice() else {
+            panic!("two written operands")
+        };
+        assert_eq!((fruit.slot, seed.slot), (1, 0));
+        assert_eq!(fruit.formal.start, BRANCH.find("y be").unwrap());
+        assert_eq!(seed.formal.start, BRANCH.find("x be").unwrap());
+        assert_eq!(fruit.binding.start, ORCHARD.find("b being Basket").unwrap());
+        assert_eq!(fruit.binding, seed.binding);
+        assert_eq!(fruit.selections.len(), 2);
+        assert_eq!(
+            fruit.domain.as_ref().unwrap().as_str(),
+            "isles/depot.miz#local:0:KernelBox"
+        );
+        assert_eq!(seed.domain, None);
+        assert_eq!(seed.selections.len(), 3);
+        let mut start = ORCHARD.find("b.pick.pit.seed").unwrap() + 2;
+        for (step, (owner, name, source, ty)) in seed.selections.iter().zip([
+            ("isles/bay.miz#local:1:Basket", "pick", BRANCH, "Fruit"),
+            ("isles/bay.miz#local:0:Fruit", "pit", BRANCH, "KernelBox"),
+            ("isles/depot.miz#local:0:KernelBox", "seed", LEAF, "set"),
+        ]) {
+            assert_eq!(step.owner.as_str(), owner);
+            assert_eq!(step.ordinal, 0);
+            assert_eq!(step.selector.start, start);
+            assert_eq!(&ORCHARD[start..step.selector.end], name);
+            assert_eq!(
+                &source[step.declaration.start..step.declaration.end],
+                format!("field {name} -> {ty};")
+            );
+            assert_eq!(&source[step.type_site.start..step.type_site.end], ty);
+            assert_eq!(step.type_site.source_id, step.declaration.source_id);
+            start = step.selector.end + 1;
+        }
+        assert_eq!(
+            seed.selections[0].result.as_ref(),
+            Some(&seed.selections[1].owner)
+        );
+        assert_eq!(seed.selections[1].result, fruit.domain);
+        assert_eq!(seed.selections[2].result, None);
+    }
+
+    #[test]
+    fn named_delta_direct_field_and_local_parameters() {
+        let client = "import .bay;
+            definition let p be Fruit; let z be set;
+              pred Picking: picking(p,z) means harvest(p.pit,z); end;";
+        let args = harvest(LEAF, BRANCH, client, "harvest(p.pit,z)").unwrap();
+        let [pit, var] = args.as_slice() else {
+            panic!("expected two arguments")
+        };
+        let [step] = pit.selections.as_slice() else {
+            panic!("expected a single projection")
+        };
+        assert_eq!(step.owner.as_str(), "isles/bay.miz#local:0:Fruit");
+        assert_eq!(
+            step.result.as_ref().unwrap().as_str(),
+            "isles/depot.miz#local:0:KernelBox"
+        );
+        assert_eq!(pit.domain, step.result);
+        assert_eq!(pit.binding.start, client.find("p be").unwrap());
+        assert_eq!(var.binding.start, client.find("z be").unwrap());
+        assert!(var.selections.is_empty() && var.domain.is_none());
+    }
+
+    #[test]
+    fn named_delta_unused_cycles_unknown_and_private_fields() {
+        for (extra, ty, reason) in [
+            (
+                "definition struct Ring where field recur -> Ring; end; end;",
+                "Ring",
+                "cyclic Structure field",
+            ),
+            (
+                "definition struct LeftBox where field nextBox -> RightBox; end; end;
+              definition struct RightBox where field backBox -> LeftBox; end; end;",
+                "RightBox",
+                "unknown or ambiguous Structure",
+            ),
+            (
+                "definition struct Cart where field item -> LostBox; end; end;",
+                "LostBox",
+                "unknown or ambiguous Structure",
+            ),
+            (
+                "definition private struct HiddenBox where field inside -> set; end; end;
+              definition public struct Exhibit where field item -> HiddenBox; end; end;",
+                "HiddenBox",
+                "private Structure in public field",
+            ),
+        ] {
+            let branch = format!("{BRANCH}\n{extra}");
+            let start = branch.find(&format!("-> {ty}")).unwrap() + 3;
+            assert_eq!(
+                harvest(LEAF, &branch, ORCHARD, PICK).unwrap_err(),
+                format!("{STATION}[{start}..{}]: {reason}", start + ty.len())
+            );
+        }
+    }
+
+    #[test]
+    fn named_delta_rejects_wrong_owner_set_and_missing_selectors() {
+        for (call, at, reason) in [
+            (
+                "harvest(b.pick,b.pick.pit.seed)",
+                "b.pick",
+                "operand type mismatch",
+            ),
+            (
+                "harvest(b.pick.pit,b.pick.pit)",
+                "b.pick.pit",
+                "operand type mismatch",
+            ),
+            (
+                "harvest(b.pick.pit.seed,b.pick.pit.seed)",
+                "b.pick.pit.seed",
+                "operand type mismatch",
+            ),
+            (
+                "harvest(b.pick.missing,b.pick.pit.seed)",
+                "missing",
+                "unknown field",
+            ),
+            (
+                "harvest(b.pick.pit,b.pick.pit.seed.extra)",
+                "extra",
+                "selector on set",
+            ),
+            (
+                "harvest(q.pick.pit,b.pick.pit.seed)",
+                "q",
+                "unknown binding",
+            ),
+        ] {
+            let client = ORCHARD.replace(PICK, call);
+            let start = client.find(call).unwrap()
+                + if call == "harvest(b.pick.pit,b.pick.pit)" {
+                    call.rfind(at).unwrap()
+                } else {
+                    call.find(at).unwrap()
+                };
+            assert_eq!(
+                harvest(LEAF, BRANCH, &client, call).unwrap_err(),
+                format!("{TRIP}[{start}..{}]: {reason}", start + at.len())
+            );
+        }
+    }
+
+    #[test]
+    fn named_delta_distinct_same_spelling_is_not_a_match() {
+        let client = "import .bay;
+            definition struct KernelBox where field seed -> set; end; end;
+            open theorem Wrong: for k being KernelBox holds harvest(k,k.seed);";
+        let start = client.find("harvest(k").unwrap() + "harvest(".len();
+        assert_eq!(
+            harvest(LEAF, BRANCH, client, "harvest(k,k.seed)").unwrap_err(),
+            format!("{TRIP}[{start}..{}]: operand type mismatch", start + 1)
+        );
+    }
+
+    #[test]
+    fn named_delta_proof_occurrence_is_not_a_statement() {
+        let client = "import .bay;
+            theorem Season: for t being Basket holds t = t
+              proof let b be Basket; assume harvest(b.pick.pit,b.pick.pit.seed); thus b = b; end;";
+        let r = span(client, PICK);
+        assert_eq!(
+            harvest(LEAF, BRANCH, client, PICK).unwrap_err(),
+            format!("{TRIP}[{}..{}]: missing application", r.start, r.end)
+        );
+    }
+
+    #[test]
+    fn named_open_statement_excludes_proof_with_nested_fields() {
+        let client = "import .bay;
+            open theorem Season: for p being Basket holds harvest(p.pick.pit,p.pick.pit.seed)
+            proof let b be Basket; thus harvest(b.pick.pit,b.pick.pit.seed); end;";
+        let args = harvest(LEAF, BRANCH, client, "harvest(p.pick.pit,p.pick.pit.seed)").unwrap();
+        assert_eq!(args[1].selections.len(), 3);
+        assert_eq!(args[1].selections[1].result, args[0].domain);
+        assert_eq!(
+            args[1].selections[2].owner.as_str(),
+            "isles/depot.miz#local:0:KernelBox"
+        );
+        assert_eq!(args[1].binding.start, client.find("p being").unwrap());
+        let r = span(client, PICK);
+        assert_eq!(
+            harvest(LEAF, BRANCH, client, PICK).unwrap_err(),
+            format!("{TRIP}[{}..{}]: missing application", r.start, r.end)
+        );
+    }
+
+    #[test]
+    fn named_open_three_calls_keep_fifteen_loci_and_field_order() {
+        let law = "definition struct Page where field num -> set; end; end;
+            definition struct Cover where field tint -> set; end; end;
+            definition struct Spine where field code -> set; end; end;
+            definition struct Book where field front -> Cover; field leaf -> Page; field back -> Spine; end; end;
+            definition let a,d be set; let b be Page; let c be Cover; let e be Spine;
+              let f,g,h,i,j,k,l,m,n,o be set;
+              pred BindLaw: bindBook(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o) means b.num = a; end;
+            definition let v,w be set; let p be Page; let t be Cover; let s be Spine;
+              pred LocalUse: pairBook(v,w,p,t,s) means bindBook(v,p,t,w,s,v,w,v,w,v,w,v,w,v,w); end;
+            definition let r be set;
+              pred Shelf: shelfBook(r) means r = r &
+                (for x being Book st x.leaf.num = r holds ex y,z being set st
+                  bindBook(y,x.leaf,x.front,z,x.back,r,r,r,r,r,r,r,r,r,r)); end;";
+        let client = "import .depot;
+            open theorem Reading: for q being Book, u being set st
+              bindBook(u,q.leaf,q.front,u,q.back,u,u,u,u,u,u,u,u,u,u) holds u = u;
+            open theorem Aside: for v being set holds v = v proof let v be set; thus v = v; end;";
+        let files = originals(&[(BASE, law), (STATION, client)]);
+        let edge = [(span(client, ".depot"), ".depot", None, BASE)];
+        let rows = compare_original_predicate_arguments(
+            TREE,
+            &files,
+            &[module(BASE, law, &[]), module(STATION, client, &edge)],
+            (
+                BASE,
+                "BindLaw",
+                span(law, "bindBook(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o)"),
+            ),
+            &[
+                (BASE, span(law, "bindBook(v,p,t,w,s,v,w,v,w,v,w,v,w,v,w)")),
+                (
+                    BASE,
+                    span(
+                        law,
+                        "bindBook(y,x.leaf,x.front,z,x.back,r,r,r,r,r,r,r,r,r,r)",
+                    ),
+                ),
+                (
+                    STATION,
+                    span(
+                        client,
+                        "bindBook(u,q.leaf,q.front,u,q.back,u,u,u,u,u,u,u,u,u,u)",
+                    ),
+                ),
+            ],
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 3);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(
+                row.iter().map(|a| a.slot).collect::<Vec<_>>(),
+                [0, 2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+            );
+            for (arg, first) in row.iter().zip(&rows[0]) {
+                assert_eq!((arg.formal, &arg.domain), (first.formal, &first.domain));
+            }
+            let fields = row
+                .iter()
+                .flat_map(|a| &a.selections)
+                .map(|s| s.ordinal)
+                .collect::<Vec<_>>();
+            if i == 0 {
+                assert!(fields.is_empty());
+            } else {
+                assert_eq!(fields, [1, 0, 2]);
+            }
+        }
     }
 
     #[test]

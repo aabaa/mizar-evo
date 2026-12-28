@@ -106,6 +106,20 @@ Exclude proof tails and forwarding. The checker owns
 This source comparison creates no package, locked resolver, published
 summary, proof or citation and checks neither argument domains nor guards.
 
+For #298, `compare_original_predicate_arguments` separately compares source
+identities on that same inventory (§§5.1–2, 5.7, 9.1, 12.5, 16.2). Include
+`open theorem` statements as locations only. Resolve every stored field at
+its declaration to `set` or a unique earlier local or directly imported
+Structure. This order excludes cycles. Reject private types in public fields,
+forward references and unsupported or ambiguous domains at the source.
+For each selected call, match written loci to declaration binders and find
+each actual's nearest explicit parameter or quantifier binding. Record every
+selector in order with its use, original owner, member, declaration and result
+domain. Require exact final identity, including for bare variables. Reject
+unknown fields, selection from set and Structure-to-set conversion. This
+comparison grants no proof, fact, citation, artifact, cache or execution
+authority and leaves locked graph checking unchanged.
+
 ## Inputs
 
 - `SurfaceAst` import and export directive nodes, including source ranges,

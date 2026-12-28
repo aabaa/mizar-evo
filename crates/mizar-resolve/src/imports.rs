@@ -321,6 +321,7 @@ fn comparison_syntax(
     path: &str,
     (source_id, text): (SourceId, &str),
     dependencies: Option<&[mizar_lexer::ModuleLexicalSummary]>,
+    located: bool,
 ) -> Result<
     (
         SurfaceAst,
@@ -410,6 +411,14 @@ fn comparison_syntax(
     {
         return Err(comparison_error(path, d.primary, "unsupported declaration"));
     }
+    if located {
+        if let Some(d) = tokens.diagnostics.first() {
+            return Err(comparison_error(path, d.primary, "invalid lexical source"));
+        }
+        if let Some(d) = output.diagnostics.first() {
+            return Err(comparison_error(path, d.primary, "invalid syntax"));
+        }
+    }
     let ast = output.ast.ok_or_else(invalid)?;
     // With no recognized item start the parser can produce an expression
     // and an empty item list. Only a genuinely tokenless module is empty.
@@ -470,6 +479,33 @@ fn comparison_error(path: &str, r: SourceRange, reason: &str) -> String {
     format!("{path}[{}..{}]: {reason}", r.start, r.end)
 }
 
+/// One exact source projection, ordered from the bound receiver outwards.
+#[derive(Debug)]
+pub struct OriginalSelection {
+    pub owner: mizar_lexer::SymbolId,
+    pub ordinal: usize,
+    pub declaration: SourceRange,
+    pub selector: SourceRange,
+    pub type_site: SourceRange,
+    /// None is the builtin set, never an unresolved type.
+    pub result: Option<mizar_lexer::SymbolId>,
+}
+
+/// A written operand and the declaration slot it matches, without proof authority.
+#[derive(Debug)]
+pub struct OriginalArgument {
+    pub slot: usize,
+    pub formal: SourceRange,
+    pub domain: Option<mizar_lexer::SymbolId>,
+    pub actual: SourceRange,
+    pub binding: SourceRange,
+    pub selections: Vec<OriginalSelection>,
+}
+
+type OriginalDomain = (SourceRange, Option<mizar_lexer::SymbolId>);
+type Layouts =
+    BTreeMap<mizar_lexer::SymbolId, BTreeMap<String, (usize, SourceRange, OriginalDomain)>>;
+
 // Keep original declaration identities separate from the public lexical input.
 // Theorems have a statement site, never a lexical symbol or a justification.
 struct OriginalDeclaration {
@@ -480,7 +516,25 @@ struct OriginalDeclaration {
     formula: Option<SourceRange>,
     // Parameter type sites in declaration order, then the functor result.
     // None denotes precisely the built-in set.
-    domains: Vec<(SourceRange, Option<mizar_lexer::SymbolId>)>,
+    domains: Vec<OriginalDomain>,
+    binders: Vec<SourceRange>,
+    written: Vec<usize>,
+}
+
+fn original_domain(
+    path: &str,
+    text: &str,
+    r: SourceRange,
+    structures: &BTreeMap<&str, BTreeSet<mizar_lexer::SymbolId>>,
+) -> Result<OriginalDomain, String> {
+    match &text[r.start..r.end] {
+        "set" => Ok((r, None)),
+        name => structures
+            .get(name)
+            .filter(|ids| ids.len() == 1)
+            .map(|ids| (r, ids.first().cloned()))
+            .ok_or_else(|| comparison_error(path, r, "unknown or ambiguous Structure")),
+    }
 }
 
 fn comparison_declarations(
@@ -489,6 +543,7 @@ fn comparison_declarations(
     ast: &SurfaceAst,
     mut locals: BTreeMap<usize, mizar_lexer::ExportedSymbolShape>,
     inputs: &[mizar_lexer::ModuleLexicalSummary],
+    mut layouts: Option<&mut Layouts>,
 ) -> Result<Vec<OriginalDeclaration>, String> {
     use mizar_lexer::UserSymbolKind as S;
     use mizar_syntax::SurfaceNodeKind as K;
@@ -507,18 +562,6 @@ fn comparison_declarations(
         }
         heads.insert(shape.spelling.clone());
     }
-    let domain = |ty: &SurfaceNodeId,
-                  structures: &BTreeMap<&str, BTreeSet<mizar_lexer::SymbolId>>| {
-        let r = node(ty).range;
-        match spelling(r) {
-            "set" => Ok((r, None)),
-            name => structures
-                .get(name)
-                .filter(|ids| ids.len() == 1)
-                .map(|ids| (r, ids.first().cloned()))
-                .ok_or_else(|| error(r, "unknown or ambiguous Structure")),
-        }
-    };
     let items = ast
         .node_views()
         .find_map(|v| v.as_item_list())
@@ -539,7 +582,8 @@ fn comparison_declarations(
             _ => std::slice::from_ref(&id),
         };
         let mut parameters = Vec::new();
-        let mut binders = BTreeSet::new();
+        let mut binders = BTreeMap::new();
+        let mut sites = Vec::new();
         for child in children {
             let mut decl = node(child);
             let mut private = None;
@@ -554,6 +598,7 @@ fn comparison_declarations(
             let range = decl.range;
             let unsupported = || error(range, "unsupported declaration");
             let mut result = None;
+            let mut members = BTreeMap::new();
             let (name, pattern, formula) = match (&decl.kind, decl.children.as_slice()) {
                 (K::DefinitionParameter, [_, segment, _]) => {
                     let [vars @ .., be, ty] = node(segment).children.as_slice() else {
@@ -562,14 +607,29 @@ fn comparison_declarations(
                     if node(be).token_text() != Some("be") || vars.is_empty() {
                         return Err(unsupported());
                     }
-                    let ty = domain(ty, &structures)?;
+                    let ty = original_domain(path, text, node(ty).range, &structures)?;
                     for var in vars.iter().step_by(2) {
-                        if !binders.insert(node(var).token_text().ok_or_else(unsupported)?) {
+                        if binders
+                            .insert(node(var).token_text().ok_or_else(unsupported)?, sites.len())
+                            .is_some()
+                        {
                             return Err(error(node(var).range, "duplicate binder"));
                         }
+                        sites.push(node(var).range);
                         parameters.push(ty.clone());
                     }
                     continue;
+                }
+                (K::TheoremItem, [open, role, name, colon, formula, tail @ .., semi])
+                    if layouts.is_some()
+                        && node(open).token_text() == Some("open")
+                        && node(role).token_text() == Some("theorem")
+                        && node(colon).token_text() == Some(":")
+                        && (tail.is_empty()
+                            || matches!(tail, [proof] if matches!(node(proof).kind, K::ProofBlock | K::JustificationClause)))
+                        && node(semi).token_text() == Some(";") =>
+                {
+                    (name, None, Some(node(formula).range))
                 }
                 (K::TheoremItem, [role, name, colon, formula, ..])
                     if node(role).token_text() == Some("theorem")
@@ -581,7 +641,7 @@ fn comparison_declarations(
                     (name, Some((pat, S::Predicate)), Some(node(formula).range))
                 }
                 (K::FunctorDefinition, [_, name, _, pat, _, ty, _, _, _]) => {
-                    result = Some(domain(ty, &structures)?);
+                    result = Some(original_domain(path, text, node(ty).range, &structures)?);
                     (name, Some((pat, S::Functor)), None)
                 }
                 (K::StructureDefinition, [_, pat, _, fields @ .., _, _])
@@ -600,7 +660,27 @@ fn comparison_declarations(
                         if !seen.insert(node(name).token_text()) {
                             return Err(error(node(name).range, "duplicate field"));
                         }
-                        if spelling(node(ty).range) != "set" {
+                        if layouts.is_some() {
+                            // Publish this owner only after checking every edge. Even
+                            // unused edges must point strictly backwards in dependency
+                            // and declaration order, excluding self and mutual cycles.
+                            if spelling(node(ty).range) == spelling(node(pat).range) {
+                                return Err(error(node(ty).range, "cyclic Structure field"));
+                            }
+                            let target = original_domain(path, text, node(ty).range, &structures)?;
+                            if private.is_none()
+                                && target
+                                    .1
+                                    .as_ref()
+                                    .is_some_and(|id| private_types.contains(id))
+                            {
+                                return Err(error(target.0, "private Structure in public field"));
+                            }
+                            members.insert(
+                                spelling(node(name).range).to_owned(),
+                                (members.len(), field.range, target),
+                            );
+                        } else if spelling(node(ty).range) != "set" {
                             return Err(error(node(ty).range, "unsupported field type"));
                         }
                     }
@@ -619,6 +699,8 @@ fn comparison_declarations(
                 symbol: None,
                 formula,
                 domains: parameters.iter().cloned().chain(result).collect(),
+                binders: sites.clone(),
+                written: Vec::new(),
             };
             if let Some((pat, kind)) = pattern {
                 let pat = node(pat);
@@ -638,6 +720,9 @@ fn comparison_declarations(
                     return Err(error(r, reason));
                 }
                 if kind == S::Structure {
+                    if let Some(map) = layouts.as_deref_mut() {
+                        map.insert(shape.symbol_id.clone(), members);
+                    }
                     structures.insert(spelling(r), BTreeSet::from([shape.symbol_id.clone()]));
                     if private.is_some() {
                         private_types.insert(shape.symbol_id.clone());
@@ -665,7 +750,11 @@ fn comparison_declarations(
                         || loci.iter().enumerate().any(|(i, id)| {
                             let word = node(id).token_text().unwrap_or_default();
                             if i % 2 == 0 {
-                                !remaining.remove(word)
+                                let Some(slot) = remaining.remove(word) else {
+                                    return true;
+                                };
+                                row.written.push(slot);
+                                false
                             } else {
                                 word != ","
                             }
@@ -703,9 +792,33 @@ pub fn compare_original_predicate_owner(
     tree: &str,
     originals: &BTreeMap<&str, (SourceId, &str)>,
     modules: &[ComparisonModule<'_>],
-    (owner, label, pattern): (&str, &str, mizar_session::TextRange),
+    selected: (&str, &str, mizar_session::TextRange),
     calls: &[(&str, mizar_session::TextRange)],
 ) -> Result<(), String> {
+    compare_original(tree, originals, modules, selected, calls, false).map(drop)
+}
+
+/// Compare exact domains in call order and written argument order on the
+/// caller-authenticated originals. Open statements are locations only.
+/// No declaration, theorem, guard or proof is admitted.
+pub fn compare_original_predicate_arguments(
+    tree: &str,
+    originals: &BTreeMap<&str, (SourceId, &str)>,
+    modules: &[ComparisonModule<'_>],
+    selected: (&str, &str, mizar_session::TextRange),
+    calls: &[(&str, mizar_session::TextRange)],
+) -> Result<Vec<Vec<OriginalArgument>>, String> {
+    compare_original(tree, originals, modules, selected, calls, true)
+}
+
+fn compare_original(
+    tree: &str,
+    originals: &BTreeMap<&str, (SourceId, &str)>,
+    modules: &[ComparisonModule<'_>],
+    (owner, label, pattern): (&str, &str, mizar_session::TextRange),
+    calls: &[(&str, mizar_session::TextRange)],
+    typed: bool,
+) -> Result<Vec<Vec<OriginalArgument>>, String> {
     use mizar_syntax::SurfaceNodeKind as K;
     let mut ids = std::collections::HashSet::new();
     let mut edges = BTreeMap::new();
@@ -738,7 +851,7 @@ pub fn compare_original_predicate_owner(
     let mut preludes = BTreeMap::new();
     for module in modules {
         let path = module.path;
-        let parsed = comparison_syntax(path, originals[path], None)
+        let parsed = comparison_syntax(path, originals[path], None, false)
             .ok()
             .and_then(|(ast, _)| ImportPathCandidate::from_surface_ast(&ast))
             .ok_or_else(|| format!("{path}: invalid prelude"))?;
@@ -820,20 +933,27 @@ pub fn compare_original_predicate_owner(
     let mut lexical = BTreeMap::<&str, mizar_lexer::ModuleLexicalSummary>::new();
     let mut heads = BTreeSet::new();
     let mut declared = None;
+    let mut layouts = Layouts::new();
     for path in order {
         let inputs = edges[path]
             .iter()
             .map(|p| lexical[p].clone())
             .collect::<Vec<_>>();
-        let (ast, locals) = comparison_syntax(path, originals[path], Some(&inputs))?;
+        let (ast, locals) = comparison_syntax(path, originals[path], Some(&inputs), typed)?;
         if ImportPathCandidate::from_surface_ast(&ast).as_ref() != Some(&preludes[path]) {
             return Err(format!("{path}: inconsistent prelude"));
         }
         let mut public = Vec::new();
-        let mut formulas = Vec::new();
         let text = originals[path].1;
-        for row in comparison_declarations(path, text, &ast, locals, &inputs)? {
-            formulas.extend(row.formula);
+        let rows = comparison_declarations(
+            path,
+            text,
+            &ast,
+            locals,
+            &inputs,
+            typed.then_some(&mut layouts),
+        )?;
+        for (index, row) in rows.iter().enumerate() {
             let matches_label = &text[row.name.start..row.name.end] == label;
             if let Some(marker) = row.private {
                 if matches_label && path == owner {
@@ -841,17 +961,17 @@ pub fn compare_original_predicate_owner(
                 }
                 continue;
             }
-            if let Some((r, shape)) = row.symbol {
+            if let Some((r, ref shape)) = row.symbol {
                 let predicate = shape.kind == mizar_lexer::UserSymbolKind::Predicate;
                 if predicate && !heads.insert(shape.spelling.clone()) {
                     return Err(comparison_error(path, r, "competing predicate"));
                 }
                 if matches_label && predicate && r == selected {
-                    declared = Some((row.range.end, shape.spelling.clone()));
+                    declared = Some((index, shape.spelling.clone()));
                 } else if matches_label {
                     return Err(comparison_error(path, row.name, "competing label"));
                 }
-                public.push(shape);
+                public.push(shape.clone());
             } else if matches_label {
                 return Err(comparison_error(path, row.name, "competing label"));
             }
@@ -862,19 +982,22 @@ pub fn compare_original_predicate_owner(
         )
         .ok_or_else(|| format!("{path}: invalid lexical declarations"))?;
         lexical.insert(path, input);
-        syntax.insert(path, (ast, formulas));
+        syntax.insert(path, (ast, rows));
     }
-    let (end, head) =
+    let (index, head) =
         declared.ok_or_else(|| format!("{site}: missing public predicate {label}"))?;
+    let predicate = &syntax[owner].1[index];
+    let end = predicate.range.end;
+    let mut compared = Vec::new();
     for &(path, at) in calls {
         let location = format!("{path}[{}..{}]", at.start, at.end);
-        let Some((ast, formulas)) = syntax.get(path) else {
+        let Some((ast, rows)) = syntax.get(path) else {
             return Err(format!("{location}: missing caller"));
         };
         if (path != owner && !edges[path].contains(&owner)) || (path == owner && at.start < end) {
             return Err(format!("{location}: invisible owner"));
         }
-        let found = ast.node_views().any(|node| {
+        let found = ast.node_views().find(|node| {
             let r = node.range();
             node.kind() == &K::PredicateApplication
                 && node.children().len() == 1
@@ -889,15 +1012,163 @@ pub fn compare_original_predicate_owner(
                             && originals[path].1.get(r.start..r.end) == Some(head.as_str())
                     })
         });
-        if !found
-            || !formulas
-                .iter()
-                .any(|f| f.start <= at.start && at.end <= f.end)
-        {
+        let caller = rows.iter().find(|row| {
+            row.formula
+                .is_some_and(|f| f.start <= at.start && at.end <= f.end)
+        });
+        let (Some(call), Some(caller)) = (found, caller) else {
             return Err(format!("{location}: missing application"));
+        };
+        if !typed {
+            continue;
         }
+        let text = originals[path].1;
+        let spelling = |r: SourceRange| &text[r.start..r.end];
+        let error = |r, reason: &str| comparison_error(path, r, reason);
+        let node = |id: &SurfaceNodeId| ast.node(*id).unwrap();
+        let mut scope = caller
+            .binders
+            .iter()
+            .zip(&caller.domains)
+            .map(|(&r, ty)| (spelling(r), (r, ty.1.clone())))
+            .collect::<BTreeMap<_, _>>();
+        let mut structures = BTreeMap::new();
+        for shape in edges[path]
+            .iter()
+            .flat_map(|p| &lexical[p].exported_symbols)
+            .chain(
+                rows.iter()
+                    .filter(|row| row.range.end <= caller.range.start)
+                    .filter_map(|row| row.symbol.as_ref().map(|(_, s)| s)),
+            )
+            .filter(|s| s.kind == mizar_lexer::UserSymbolKind::Structure)
+        {
+            structures
+                .entry(shape.spelling.as_str())
+                .or_insert_with(BTreeSet::new)
+                .insert(shape.symbol_id.clone());
+        }
+        // Follow just the enclosing formula path. Sibling quantifiers and
+        // proof tails cannot introduce bindings at this occurrence.
+        let mut cursor = ast
+            .node_views()
+            .find(|v| {
+                Some(v.range()) == caller.formula
+                    && matches!(
+                        v.kind(),
+                        K::FormulaExpression | K::FormulaDefiniens | K::PredicateApplication
+                    )
+            })
+            .ok_or_else(|| format!("{location}: missing formula"))?;
+        while cursor.id() != call.id() {
+            match cursor.kind() {
+                K::QuantifiedFormula(_) => {
+                    let mut local = BTreeSet::new();
+                    for segment in cursor
+                        .child_views()
+                        .filter(|v| v.kind() == &K::QuantifierVariableSegment)
+                    {
+                        let [vars @ .., be, ty] = segment.children() else {
+                            return Err(error(segment.range(), "untyped quantifier"));
+                        };
+                        if !matches!(node(be).token_text(), Some("be" | "being"))
+                            || node(ty).kind != K::TypeExpression
+                        {
+                            return Err(error(segment.range(), "untyped quantifier"));
+                        }
+                        let (_, domain) = original_domain(path, text, node(ty).range, &structures)?;
+                        for var in vars.iter().step_by(2) {
+                            let site = node(var).range;
+                            if !local.insert(spelling(site)) {
+                                return Err(error(site, "duplicate binder"));
+                            }
+                            scope.insert(spelling(site), (site, domain.clone()));
+                        }
+                    }
+                }
+                K::FormulaExpression
+                | K::FormulaDefiniens
+                | K::ParenthesizedFormula
+                | K::BinaryFormula(_)
+                | K::PrefixFormula(_) => (),
+                _ => return Err(error(cursor.range(), "unsupported scope")),
+            }
+            cursor = cursor
+                .child_views()
+                .find(|v| v.range().start <= at.start && at.end <= v.range().end)
+                .ok_or_else(|| format!("{location}: missing application"))?;
+        }
+        if scope.contains_key(head.as_str()) {
+            return Err(error(call.range(), "shadowed predicate"));
+        }
+        let segment = node(&call.children()[0]);
+        let args = match segment.children.as_slice() {
+            [_, open, args @ .., close]
+                if node(open).token_text() == Some("(")
+                    && node(close).token_text() == Some(")") =>
+            {
+                args
+            }
+            [_, arg] => std::slice::from_ref(arg),
+            _ => return Err(error(call.range(), "unsupported arguments")),
+        };
+        if args.len() + 1 != predicate.written.len() * 2 {
+            return Err(error(call.range(), "wrong arity"));
+        }
+        let mut arguments = Vec::new();
+        for (arg, &slot) in args.iter().step_by(2).zip(&predicate.written) {
+            let actual = node(arg).range;
+            let mut term = node(arg);
+            let mut keys = Vec::new();
+            let base = loop {
+                match (&term.kind, term.children.as_slice()) {
+                    (K::TermExpression, [inner]) | (K::ParenthesizedTerm, [_, inner, _]) => {
+                        term = node(inner)
+                    }
+                    (K::SelectorAccess, [receiver, _, key]) => {
+                        keys.push(node(key).range);
+                        term = node(receiver);
+                    }
+                    (K::TermReference, [name]) => break node(name).range,
+                    _ => return Err(error(term.range, "unsupported operand")),
+                }
+            };
+            let (binding, mut domain) = scope
+                .get(spelling(base))
+                .cloned()
+                .ok_or_else(|| error(base, "unknown binding"))?;
+            let mut selections = Vec::new();
+            for selector in keys.into_iter().rev() {
+                let owner = domain.ok_or_else(|| error(selector, "selector on set"))?;
+                let &(ordinal, declaration, (type_site, ref result)) = layouts
+                    .get(&owner)
+                    .and_then(|fields| fields.get(spelling(selector)))
+                    .ok_or_else(|| error(selector, "unknown field"))?;
+                domain = result.clone();
+                selections.push(OriginalSelection {
+                    owner,
+                    ordinal,
+                    declaration,
+                    selector,
+                    type_site,
+                    result: domain.clone(),
+                });
+            }
+            if domain != predicate.domains[slot].1 {
+                return Err(error(actual, "operand type mismatch"));
+            }
+            arguments.push(OriginalArgument {
+                slot,
+                formal: predicate.binders[slot],
+                domain,
+                actual,
+                binding,
+                selections,
+            });
+        }
+        compared.push(arguments);
     }
-    Ok(())
+    Ok(compared)
 }
 
 fn import_child<'a>(
