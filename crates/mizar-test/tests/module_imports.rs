@@ -2904,6 +2904,60 @@ fn nullary_functor_lookup_respects_scope_and_role() {
     assert_eq!(w.check(client).unwrap_err(), "name.unresolved: zero_value");
 }
 
+// EN §§11.2.4, 20.1.3, 21.5.2. An annotation does not change lexical scope.
+#[test]
+fn annotated_local_hides_import_qualifier_after_its_initializer() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/shore.miz",
+        "definition func TideDef: tide -> set equals {}; end;",
+    );
+    for prefix in ["", "@show_resolution "] {
+        let text = format!(
+            "import .shore as Bay;
+             definition algorithm depth() -> set do
+               {prefix}const Bay := Bay.tide;
+               return Bay.tide;
+             end; end;"
+        );
+        let graph = predicate_client(&w, &text);
+        assert_eq!(
+            graph.references().unwrap_err(),
+            "name.hidden-qualifier: Bay",
+            "{prefix}"
+        );
+    }
+}
+
+#[test]
+fn annotated_initializer_keeps_the_import_and_later_lookup_finds_the_local() {
+    let w = Workspace::new();
+    w.write(
+        "app/src/reef.miz",
+        "definition func ShellDef: shell -> set equals {}; end;",
+    );
+    let text = "import .reef as Coast;
+        definition algorithm collect_shell() -> set do
+          @show_resolution var Coast := Coast.shell;
+          @show_resolution const sample := {};
+          return Coast.shell;
+        end; end;";
+    let graph = predicate_client(&w, text);
+    let (refs, receivers) = graph.references_and_selectors(graph.entry(), None).unwrap();
+    assert_eq!(refs.len(), 1);
+    let (_, reference) = refs.iter().next().unwrap();
+    let NameResolution::Resolved(target) = reference.resolution() else {
+        panic!("expected the imported initializer");
+    };
+    assert_eq!(target.symbol().module().path().as_str(), "reef");
+    assert_eq!(
+        reference.site().range().start,
+        text.find("Coast.shell").unwrap()
+    );
+    assert_eq!(receivers.len(), 1);
+    assert_eq!(receivers.values().next().unwrap(), "Coast");
+}
+
 #[test]
 fn imported_relations_keep_properties_on_their_functors() {
     let w = Workspace::new();

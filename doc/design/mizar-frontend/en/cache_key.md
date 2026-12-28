@@ -250,6 +250,8 @@ AC1 advances Parser to v54 under the Owner's #232/#245 dispatch, leaving Token v
 
 Parser `mizar-parser/surface-ast-v58` identifies the [combined parser](parsing.md). The separate candidates retain v55 (#257), v56 (#265) and v57 (#283). The local survey found no prior use of v58 across 24 distinct tips, 5,039 reachable commits and the archived reservations. Both Driver dependency digests use the same fixed inputs with the new parser generation. Token v11 and all key and storage formats remain unchanged.
 
+Parser `mizar-parser/surface-ast-v59` separates [branch-import alias recovery](../../mizar-parser/en/recovery.md) from v58 for identical parser inputs. Token v11 and the key and storage formats are unchanged.
+
 ## Algorithm / Logic
 
 `Frontend::run` computes cache keys after each phase has produced the needed

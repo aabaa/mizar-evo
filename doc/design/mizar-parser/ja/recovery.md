@@ -71,7 +71,9 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
   skipped-token recovery path に乗せ、import statement の semicolon 欠落を
   `MissingSemicolon` で診断する。`as` の後の alias 欠落や branch import の `}` 欠落
   など、現在の statement boundary で継続できる import 内部の不正構文は
-  `MalformedImport` で診断する。
+  `MalformedImport` で診断する。閉じた branch import の直後に不正な `as` がある場合、
+  直後の識別子があればそれも含めて、分岐の子である 1 個の `SkippedToken` にまとめる。
+  カンマとセミコロンは外側の import 文に残す。
 - task 7 の export parsing は、export prelude の後に現れる遅れた export を task 5 の
   skipped-token recovery path に乗せ、export statement の semicolon 欠落を
   `MissingSemicolon` で診断する。`export` の後または comma の後の path 欠落など、

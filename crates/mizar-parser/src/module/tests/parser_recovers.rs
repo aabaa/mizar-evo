@@ -833,6 +833,71 @@ fn parser_recovers_bad_import_path_tail_inside_import_item() {
 }
 
 #[test]
+fn branch_import_alias_recovery_stops_before_the_semicolon() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    let source_id = source_id(82);
+    for dangling_as in [true, false] {
+        let mut entries = vec![
+            ("import", ReservedWord),
+            ("Brook", Identifier),
+            ("as", ReservedWord),
+            ("B", Identifier),
+            (",", ReservedSymbol),
+            ("Hill", Identifier),
+            (".{", ReservedSymbol),
+            ("Fern", Identifier),
+            ("}", ReservedSymbol),
+        ];
+        if dangling_as {
+            entries.push(("as", ReservedWord));
+        }
+        entries.push((";", ReservedSymbol));
+        let tokens = token_sequence(source_id, &entries);
+        let suffix = tokens[entries.len() - 2].span;
+        let output = parse(ParseRequest::new(
+            source_id,
+            Edition::new("2026"),
+            tokens,
+            vec![],
+        ));
+        let ast = output.ast.unwrap();
+        let branch = single_node(&ast, |kind| {
+            matches!(kind, SurfaceNodeKind::ModuleBranchImport)
+        });
+        let alias = single_node(&ast, |kind| {
+            matches!(kind, SurfaceNodeKind::ImportAliasDecl)
+        });
+        assert_eq!(subtree_token_texts(&ast, alias), ["Brook", "as", "B"]);
+        assert_eq!(
+            rowan_token_texts(&ast),
+            entries.iter().map(|e| e.0).collect::<Vec<_>>()
+        );
+        if dangling_as {
+            assert_eq!(output.diagnostics.len(), 1);
+            assert_eq!(
+                output.diagnostics[0].code,
+                SyntaxDiagnosticCode::MalformedImport
+            );
+            assert_eq!(output.diagnostics[0].primary, suffix);
+            let skipped = ast.node(*branch.children.last().unwrap()).unwrap();
+            assert_eq!(
+                skipped.kind,
+                SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+            );
+            assert_eq!(skipped.range, suffix);
+        } else {
+            assert!(output.diagnostics.is_empty());
+            assert!(ast.trivia().skipped_token_ranges().is_empty());
+            assert_eq!(
+                subtree_token_texts(&ast, branch),
+                ["Hill", ".{", "Fern", "}"]
+            );
+        }
+    }
+}
+
+#[test]
 fn parser_recovers_bad_alias_tail_without_splitting_a_phantom_item() {
     let source_id = source_id(80);
     let tokens = token_sequence(
