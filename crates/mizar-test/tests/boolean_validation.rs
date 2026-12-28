@@ -1950,6 +1950,89 @@ end;
 }
 
 #[test]
+fn field_initializers_retain_checked_argument_sites() {
+    use mizar_checker::type_checker::check_source_boolean_algorithm_types;
+    use mizar_core::core_ir::{
+        CoreAlgorithmStmtKind, CoreProvenance, CoreProvenancePhase, CoreSourceRef,
+    };
+
+    let (_, _, library) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let mode = library
+        .symbols()
+        .iter()
+        .find(|s| s.primary_spelling() == "Boolean")
+        .unwrap()
+        .symbol();
+    let text = "import base.boolean;
+definition
+  struct Flags where
+    field low -> Boolean;
+    field high -> Boolean;
+  end;
+end;
+definition
+  let a be Boolean;
+  algorithm duplicate(a) -> Boolean
+  do
+    var pair := Flags(high: a, low: a);
+    return pair.low;
+  end;
+end;
+";
+    let path = std::env::temp_dir().join(format!("mizar-field-sites-{}.miz", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    let (source, typed, symbols) =
+        inputs(path.to_str().unwrap(), "bool-client", "client", None).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let check =
+        check_source_boolean_algorithm_types(&source, &typed, &symbols, &library, mode).unwrap();
+    let core = mizar_core::elaborator::lower_source_algorithms(&check).unwrap();
+    let (declaration, node) = typed
+        .iter()
+        .find(|(_, n)| n.kind.as_str() == "VariableDeclaration")
+        .unwrap();
+    let mizar_session::SourceAnchor::Range(span) = node.anchor else {
+        panic!("missing declaration span");
+    };
+    let (_, constructor) = typed
+        .iter()
+        .find(|(_, n)| n.kind.as_str() == "StructureConstructor")
+        .unwrap();
+    let [_, _, first, _, second, _] = constructor.children.as_slice() else {
+        panic!("expected two field arguments");
+    };
+    let mut lets = core.algorithm_statements().iter().filter_map(|(id, row)| {
+        let CoreAlgorithmStmtKind::Let { binder, .. } = &row.kind else {
+            return None;
+        };
+        Some((id, binder, &row.source))
+    });
+    let provenance = |id: TypedNodeId| {
+        CoreProvenance::new(
+            CoreProvenancePhase::Checker,
+            format!("algorithm/source-node#{}", id.index()),
+        )
+    };
+    for (argument, index) in [(*first, 1), (*second, 0)] {
+        assert_eq!(check.field_index(argument), Some(index));
+        let (id, binder, site) = lets.next().unwrap();
+        let guard = core.formulas().get(binder.ty_guard.unwrap()).unwrap();
+        assert_eq!(guard.source.provenance, [provenance(argument)]);
+        let expected = CoreSourceRef::direct(span)
+            .with_provenance(vec![provenance(declaration), provenance(argument)]);
+        assert_eq!(site, &expected);
+        assert_eq!(core.source_map().algorithm_sources[&id], expected);
+    }
+    assert!(lets.next().is_none());
+}
+
+#[test]
 fn boolean_state_outcomes() {
     use mizar_build::cancel::CancellationSignal;
     use mizar_driver::runtime::BooleanRuntime;

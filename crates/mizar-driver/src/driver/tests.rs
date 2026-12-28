@@ -181,6 +181,10 @@ fn request_with_lane_generation(
     }
 }
 
+thread_local! {
+    pub(super) static FRONTEND_INSERTS: std::cell::RefCell<Vec<TaskId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 #[cfg(test)]
 mod imported_cache_lifecycle_tests {
     use std::{fs, sync::Arc};
@@ -257,7 +261,20 @@ mod imported_cache_lifecycle_tests {
                 )
                 .unwrap();
             }
-            let ids = InMemorySessionIdAllocator::new();
+            Self::submit(
+                fixture,
+                InMemorySessionIdAllocator::new(),
+                intermediate,
+                cross_package,
+            )
+        }
+
+        fn submit(
+            fixture: ImportedFixture,
+            ids: InMemorySessionIdAllocator,
+            intermediate: bool,
+            cross_package: bool,
+        ) -> Self {
             let snapshots = SnapshotRegistry::new();
             let (session, mut input) = fixture.capture(&ids, &snapshots);
             if intermediate && !cross_package {
@@ -340,7 +357,7 @@ mod imported_cache_lifecycle_tests {
                         })
                         .unwrap();
                     let [result] = run.phase_results[&task.id].as_slice() else {
-                        panic!("cold run must produce one real result for {module} {kind:?}");
+                        panic!("run must produce one real result for {module} {kind:?}");
                     };
                     assert_eq!(result.status, PhaseStatus::Complete);
                     assert_eq!(result.output_refs.len(), 1);
@@ -535,6 +552,65 @@ mod imported_cache_lifecycle_tests {
             };
             record.header.key.clone()
         }
+    }
+
+    #[test]
+    fn moving_an_import_to_a_leaf_only_persists_executed_frontends() {
+        use mizar_build::scheduler::TaskState;
+
+        let cold = CacheCase::new(false);
+        assert_eq!(FRONTEND_INSERTS.take().len(), 3);
+        let src = cold._fixture.root.join("alpha/src");
+        fs::write(
+            src.join("main.miz"),
+            b"import alpha.leaf;\nimport alpha.leaf;\ndefinition\nend;\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("leaf.miz"),
+            b"import alpha.twig;\ndefinition\nend;\n",
+        )
+        .unwrap();
+
+        let edited = CacheCase::submit(cold._fixture, cold.ids, true, false);
+        let inserts = FRONTEND_INSERTS.take();
+        for (path, expected) in [
+            ("main", TaskState::Completed),
+            ("leaf", TaskState::Completed),
+            ("twig", TaskState::CacheHit),
+        ] {
+            let run = edited.submission.scheduler_run.as_ref().unwrap();
+            for kind in [TaskKind::SourceLoad, TaskKind::Frontend] {
+                let task = edited.task(kind, path);
+                assert!(
+                    run.task_states
+                        .iter()
+                        .any(|s| s.task_id == task.id && s.state == expected),
+                    "{path} {kind:?}"
+                );
+            }
+            assert_eq!(
+                inserts.contains(&edited.task(TaskKind::Frontend, path).id),
+                expected == TaskState::Completed,
+                "{path}: {inserts:?}"
+            );
+        }
+        assert_eq!(inserts.len(), 2);
+
+        let warm = CacheCase::submit(edited._fixture, edited.ids, true, false);
+        let run = warm.submission.scheduler_run.as_ref().unwrap();
+        for path in ["main", "leaf", "twig"] {
+            for kind in [TaskKind::SourceLoad, TaskKind::Frontend] {
+                let task = warm.task(kind, path);
+                assert!(
+                    run.task_states
+                        .iter()
+                        .any(|s| s.task_id == task.id && s.state == TaskState::CacheHit),
+                    "{path} {kind:?}"
+                );
+            }
+        }
+        assert!(FRONTEND_INSERTS.take().is_empty());
     }
 
     #[test]
@@ -832,9 +908,8 @@ mod imported_cache_lifecycle_tests {
                 assert_eq!(
                     legacy.digest,
                     Hash::from_bytes([
-                        166, 122, 248, 178, 202, 252, 236, 162, 31, 57, 235, 135, 180, 164, 229,
-                        61, 13, 247, 182, 78, 226, 149, 20, 144, 183, 118, 16, 115, 229, 84, 39,
-                        208,
+                        74, 58, 197, 151, 193, 255, 204, 135, 170, 233, 82, 68, 210, 227, 156, 0,
+                        123, 172, 30, 253, 121, 0, 68, 17, 12, 13, 88, 138, 184, 101, 119, 159,
                     ])
                 );
             }

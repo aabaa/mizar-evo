@@ -2833,8 +2833,10 @@ impl CompilerDriver {
                     .iter()
                     .filter(|task| task.phases == [PipelinePhase::Frontend])
                 {
-                    if !accepted(&frontend_task.id)
-                        || !frontend_task.dependencies.iter().all(&accepted)
+                    if !scheduler_run.task_states.iter().any(|record| {
+                        record.task_id == frontend_task.id
+                            && record.state == mizar_build::scheduler::TaskState::Completed
+                    }) || !frontend_task.dependencies.iter().all(&accepted)
                     {
                         continue;
                     }
@@ -2983,6 +2985,9 @@ impl CompilerDriver {
                             return None;
                         };
                         native_frontend_cache_parents(frontend_task, &task_graph, &phase_results)?;
+                        #[cfg(test)]
+                        tests::FRONTEND_INSERTS
+                            .with_borrow_mut(|ids| ids.push(frontend_task.id.clone()));
                         let _ = store.insert(&record);
                         Some(())
                     })();

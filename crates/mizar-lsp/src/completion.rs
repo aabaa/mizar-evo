@@ -102,7 +102,7 @@ fn completion_context(text: &str, position: LspPosition) -> Option<(Context, Str
     if let Some(arrow) = text[start..offset].rfind("->") {
         start += arrow + 2;
     }
-    let prefix = text[start..offset].to_owned();
+    let mut prefix = text[start..offset].to_owned();
     // Lex only the prefix preceding the incomplete name, after comment preprocessing.
     let prefix_source = mizar_lexer::preprocess_source_for_lexing(&raw[..start]);
     let raw = mizar_lexer::RawTokenStream::new(
@@ -126,6 +126,22 @@ fn completion_context(text: &str, position: LspPosition) -> Option<(Context, Str
         .next()
         .unwrap_or_default();
     let context = if tokens.iter().any(|token| token == "by") {
+        // Layout around a citation dot can split the path across the cursor
+        // prefix and preceding tokens. Keep qualification within this entry.
+        let path = tokens
+            .rsplit(|token| token == "by" || token == ",")
+            .next()
+            .unwrap_or_default();
+        if prefix.starts_with('.') || path.last().is_some_and(|token| token == ".") {
+            for segment in path.chunks(2) {
+                if !mizar_lexer::is_identifier(&segment[0])
+                    || segment.get(1).is_some_and(|dot| dot != ".")
+                {
+                    return None;
+                }
+            }
+            prefix.insert_str(0, &path.concat());
+        }
         Context::Citations
     } else {
         match tokens.last().map(String::as_str) {

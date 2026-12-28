@@ -18149,7 +18149,10 @@ pub fn lower_source_algorithms(
                                         .ok_or_else(invalid)?],
                                 ),
                                 ghost,
-                                source: source.clone(),
+                                source: source.clone().with_provenance(vec![CoreProvenance::new(
+                                    CoreProvenancePhase::Checker,
+                                    format!("algorithm/source-node#{}", argument.index()),
+                                )]),
                                 provenance: provenance.clone(),
                             });
                         }
