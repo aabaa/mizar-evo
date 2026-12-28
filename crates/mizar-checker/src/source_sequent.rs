@@ -4221,6 +4221,375 @@ impl<'a> Definitions<'a, '_> {
     }
 }
 
+/// Source correspondence only. A binder is its identifier range and its exact
+/// plain Structure owner (`None` means builtin set). No body or guard is proved.
+///
+/// ```compile_fail,E0308
+/// use mizar_checker::source_sequent::{DeclarationComparison, DefinitionSequence};
+/// fn admit(row: DeclarationComparison<'_>) -> DefinitionSequence<'_> { row }
+/// ```
+/// ```compile_fail,E0599
+/// use mizar_checker::source_sequent::DeclarationComparison;
+/// fn cite(row: DeclarationComparison<'_>) { row.assertion_citations(); }
+/// ```
+#[derive(Debug)]
+pub struct DeclarationComparison<'a> {
+    pub predicate: &'a SymbolId,
+    pub visibility: mizar_resolve::env::Visibility,
+    pub range: SourceRange,
+    pub binders: Vec<(SourceRange, Option<&'a SymbolId>)>,
+    pub written_to_declared: Vec<usize>,
+    pub calls: Vec<ComparedCall<'a>>,
+}
+
+#[derive(Debug)]
+pub struct ComparedCall<'a> {
+    pub caller: &'a SymbolId,
+    pub range: SourceRange,
+    /// In binder order, with the exact domains recorded on the corresponding binders.
+    pub arguments: Vec<ComparedArgument<'a>>,
+}
+
+#[derive(Debug)]
+pub struct ComparedArgument<'a> {
+    pub range: SourceRange,
+    /// The actual variable's declaration, or the receiver's for a projection.
+    pub binding: SourceRange,
+    /// Original Structure, member ordinal and field declaration.
+    pub field: Option<(&'a SymbolId, usize, SourceRange)>,
+}
+
+impl Reader<'_> {
+    // The arena root also lists tokens. Follow only the structural path to
+    // the requested bytes, starting inside the formula for a call site.
+    fn covering(&self, start: Id, at: SourceRange) -> impl Iterator<Item = Id> + '_ {
+        std::iter::successors(Some(start), move |&node| {
+            self.nodes(node).ok()?.iter().copied().find(|&child| {
+                !matches!(self.kind(child), Ok(K::Token(_)))
+                    && self.range(child).is_ok_and(|s| {
+                        s.source_id == at.source_id && s.start <= at.start && at.end <= s.end
+                    })
+            })
+        })
+    }
+}
+
+// Validate even unused fields. A bare nested Structure is not a set field.
+fn comparison_domain<'a>(
+    graph: &'a mizar_resolve::imports::ModuleResolver,
+    r: &Reader<'_>,
+    ty: Id,
+    site: &mut ReplayLocation<'a>,
+) -> Result<Option<&'a SymbolId>, String> {
+    let head = r.only(r.only(ty, &K::TypeExpression)?, &K::TypeHead)?;
+    if r.tokens(&[(head, "set")]).is_ok() {
+        BuiltinId::language_core("set")?;
+        return Ok(None);
+    }
+    let owner = graph
+        .plain_structure(r.0.module(), ty)?
+        .ok_or_else(invalid)?;
+    let layout = Reader(graph.source(owner.module()).ok_or_else(invalid)?.0);
+    let id = graph.declaration(owner)?;
+    let [_, _, _, fields @ .., _, _] = layout.nodes(id)? else {
+        return Err(invalid());
+    };
+    if fields.is_empty() {
+        return Err(invalid());
+    }
+    let mut names = BTreeSet::new();
+    for &field in fields {
+        let [_, name, _, domain, _] = layout.parts(field, &K::StructureField)?;
+        let token = layout
+            .only(domain, &K::TypeExpression)
+            .and_then(|base| layout.only(base, &K::TypeHead));
+        if !names.insert(layout.identifier(name)?)
+            || token.and_then(|id| layout.tokens(&[(id, "set")])).is_err()
+        {
+            site.module = owner.module();
+            site.range = Some(layout.range(domain)?);
+            site.stage = "field";
+            return Err("checker.definition.unsupported_field".into());
+        }
+    }
+    Ok(Some(owner))
+}
+
+/// Inspect one original prefix predicate and exact application ranges in
+/// predicate definientia or theorem statements. Never collect a proof sequence.
+pub fn compare_predicate_declaration<'a>(
+    graph: &'a mizar_resolve::imports::ModuleResolver,
+    predicate: &'a SymbolId,
+    calls: &[(&'a SymbolId, SourceRange)],
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) -> Result<DeclarationComparison<'a>, String> {
+    let mut site = ReplayLocation {
+        module: predicate.module(),
+        stage: "declaration",
+        range: None,
+    };
+    let result = (|| {
+        let (source, env) = graph.source(predicate.module()).ok_or_else(invalid)?;
+        let r = Reader(source);
+        let id = graph.declaration(predicate)?;
+        let range = r.range(id)?;
+        site.range = Some(range);
+        let entry = declaration_at(env, range)?;
+        if entry.symbol() != predicate || entry.kind() != SymbolKind::Predicate {
+            return Err(invalid());
+        }
+        let [_, _, _, pattern, _, _, _] = r.parts(id, &K::PredicateDefinition)?;
+        let [name, open, loci @ .., close] = r.nodes(pattern)? else {
+            return Err(invalid());
+        };
+        r.tokens(&[(*open, "("), (*close, ")")])?;
+        let head = r.identifier(*name)?;
+        let mut row = DeclarationComparison {
+            predicate: entry.symbol(),
+            visibility: entry.visibility(),
+            range,
+            binders: vec![],
+            written_to_declared: vec![],
+            calls: vec![],
+        };
+        if head == "in" {
+            return Err(invalid());
+        }
+        let mut slots = BTreeMap::new();
+        let block = r
+            .covering(source.arena().root(), range)
+            .find(|&node| r.kind(node) == Ok(&K::DefinitionBlockItem))
+            .ok_or_else(invalid)?;
+        let [_, items @ .., _, _] = r.nodes(block)? else {
+            return Err(invalid());
+        };
+        let end = items
+            .iter()
+            .position(|&item| {
+                item == id
+                    || matches!(r.parts::<2>(item, &K::VisibleItem), Ok([_, inner]) if inner == id)
+            })
+            .ok_or_else(invalid)?;
+        for &parameter in &items[..end] {
+            site.range = Some(r.range(parameter)?);
+            let [_, segment, _] = r.parts(parameter, &K::DefinitionParameter)?;
+            let [names @ .., be, ty] = r.nodes(segment)? else {
+                return Err(invalid());
+            };
+            r.tokens(&[(*be, "be")])?;
+            site.range = Some(r.range(*ty)?);
+            let domain = comparison_domain(graph, &r, *ty, &mut site)?;
+            for token in r.separated(names)? {
+                if slots
+                    .insert(r.identifier(token)?, row.binders.len())
+                    .is_some()
+                {
+                    return Err("checker.definition.loci".into());
+                }
+                row.binders.push((r.range(token)?, domain));
+            }
+        }
+        site.stage = "locus";
+        for token in r.separated(loci)? {
+            site.range = Some(r.range(token)?);
+            row.written_to_declared.push(
+                slots
+                    .remove(r.identifier(token)?)
+                    .ok_or("checker.definition.loci")?,
+            );
+        }
+        if !slots.is_empty() {
+            site.range = Some(range);
+            return Err("checker.definition.loci".into());
+        }
+        for &(caller, at) in calls {
+            site = ReplayLocation {
+                module: caller.module(),
+                stage: "call",
+                range: Some(at),
+            };
+            row.calls.push(compare_declaration_call(
+                graph, &row, head, caller, at, &mut site,
+            )?);
+        }
+        Ok(row)
+    })();
+    result.inspect_err(|_| report_location(graph, site, report))
+}
+
+fn compare_declaration_call<'a>(
+    graph: &'a mizar_resolve::imports::ModuleResolver,
+    row: &DeclarationComparison<'a>,
+    head: &str,
+    caller: &'a SymbolId,
+    at: SourceRange,
+    site: &mut ReplayLocation<'a>,
+) -> Result<ComparedCall<'a>, String> {
+    let module = caller.module();
+    let (source, env) = graph.source(module).ok_or_else(invalid)?;
+    let r = Reader(source);
+    let id = graph.declaration(caller)?;
+    let owner = declaration_at(env, r.range(id)?)?;
+    if owner.symbol() != caller || at.source_id != source.source_id() {
+        return Err(invalid());
+    }
+    // Only descend along the selected statement path. A proof may contain
+    // another occurrence with exactly the same arguments.
+    let formula = match (r.kind(id)?, r.nodes(id)?) {
+        (K::TheoremItem, [_, _, _, formula, ..]) => *formula,
+        (K::PredicateDefinition, [_, _, _, _, _, rhs, _]) => *rhs,
+        _ => return Err(invalid()),
+    };
+    let node = r
+        .covering(formula, at)
+        .find(|&node| r.kind(node) == Ok(&K::PredicateApplication) && r.range(node) == Ok(at))
+        .ok_or_else(invalid)?;
+    let segment = r.only(node, &K::PredicateApplication)?;
+    let [name, args @ ..] = r.nodes(segment)? else {
+        return Err(invalid());
+    };
+    let (spelling, qualifier) = r.symbol_name(r.only(*name, &K::PredicateHead)?)?;
+    if spelling != head
+        || graph
+            .binding(module, node, qualifier.unwrap_or(head))?
+            .is_some()
+    {
+        return Err("checker.definition.unknown".into());
+    }
+    // Refuse competing roots rather than choosing an overload by the requested id.
+    let mut found = false;
+    if qualifier.is_none() {
+        for local in env
+            .symbols()
+            .iter()
+            .filter(|e| e.kind() == SymbolKind::Predicate)
+        {
+            let decl = graph.declaration(local.symbol())?;
+            if r.range(decl)?.end > at.start {
+                continue;
+            }
+            let [_, _, _, pattern, ..] = r.nodes(decl)? else {
+                return Err(invalid());
+            };
+            let name = match r.nodes(*pattern)? {
+                [_, op, _] => op,
+                [op, ..] => op,
+                _ => return Err(invalid()),
+            };
+            if r.text(*name)? == head {
+                if local.symbol() != row.predicate {
+                    return Err("checker.definition.ambiguous".into());
+                }
+                found = true;
+            }
+        }
+    }
+    let view = graph
+        .import_views()
+        .iter()
+        .find(|v| v.module() == module)
+        .ok_or_else(invalid)?;
+    for (binding, origin, export, path) in view.visible_symbols().ok_or_else(invalid)? {
+        if export.declaration_kind != "predicate"
+            || path.last().is_none_or(|s| s != head)
+            || qualifier.is_some_and(|q| binding.alias() != q)
+        {
+            continue;
+        }
+        let target = row.predicate.module();
+        if path.len() != 2
+            || origin.package_id != target.package().as_str()
+            || origin.module_path != target.path().as_str()
+            || export.origin_id != row.predicate.local().as_str()
+            || row.visibility != mizar_resolve::env::Visibility::Public
+        {
+            return Err("checker.definition.ambiguous".into());
+        }
+        found = true;
+    }
+    if !found {
+        return Err("checker.definition.unknown".into());
+    }
+    let args = r.predicate_list(args)?;
+    if args.len() != row.binders.len() {
+        return Err("checker.definition.arity".into());
+    }
+    let mut arguments = BTreeMap::new();
+    for (arg, &slot) in args.into_iter().zip(&row.written_to_declared) {
+        site.stage = "operand";
+        site.range = Some(r.range(arg)?);
+        let term = if r.kind(arg)? == &K::TermExpression {
+            r.only(arg, &K::TermExpression)?
+        } else {
+            arg
+        };
+        let (base, selector) = match (r.kind(term)?, r.nodes(term)?) {
+            (K::TermReference, _) => (term, None),
+            (K::SelectorAccess, [base, _, field]) => (*base, Some(r.identifier(*field)?)),
+            _ => return Err(invalid()),
+        };
+        let name = r.identifier(r.only(base, &K::TermReference)?)?;
+        let ty = graph
+            .binding_type(module, base, name)?
+            .ok_or_else(invalid)?;
+        let group = r
+            .covering(source.arena().root(), r.range(ty)?)
+            .find(|&id| {
+                matches!(
+                    r.kind(id),
+                    Ok(K::QualifiedVariableSegment | K::QuantifierVariableSegment)
+                )
+            })
+            .ok_or_else(invalid)?;
+        let [names @ .., _, declared] = r.nodes(group)? else {
+            return Err(invalid());
+        };
+        if *declared != ty {
+            return Err(invalid());
+        }
+        let binding = r
+            .separated(names)?
+            .into_iter()
+            .find(|&child| r.identifier(child) == Ok(name))
+            .ok_or_else(invalid)?;
+        let mut domain = comparison_domain(graph, &r, ty, site)?;
+        let mut field = None;
+        if let Some(key) = selector {
+            let structure = domain.take().ok_or("checker.definition.operand_type")?;
+            let layout = Reader(graph.source(structure.module()).ok_or_else(invalid)?.0);
+            let decl = graph.declaration(structure)?;
+            let (ordinal, &member) = layout
+                .nodes(decl)?
+                .iter()
+                .filter(|&&child| layout.kind(child) == Ok(&K::StructureField))
+                .enumerate()
+                .find(|&(_, &child)| {
+                    layout
+                        .nodes(child)
+                        .is_ok_and(|parts| layout.identifier(parts[1]) == Ok(key))
+                })
+                .ok_or("checker.definition.unknown")?;
+            field = Some((structure, ordinal, layout.range(member)?));
+        }
+        if domain != row.binders[slot].1 {
+            return Err("checker.definition.operand_type".into());
+        }
+        arguments.insert(
+            slot,
+            ComparedArgument {
+                range: r.range(arg)?,
+                binding: r.range(binding)?,
+                field,
+            },
+        );
+    }
+    Ok(ComparedCall {
+        caller: owner.symbol(),
+        range: at,
+        arguments: arguments.into_values().collect(),
+    })
+}
+
 /// Compare a closed builtin statement using the entry's locked type aliases.
 /// Neither the statement nor the ignored proof tail supplies an admitted fact.
 pub fn check_public_statement(
@@ -6657,6 +7026,266 @@ mod comparative_predicates {
         order.source = source.source_id();
         order.declared_to_written.swap(2, 3);
         assert_eq!(call(&d).unwrap_err(), "checker.definition.loci");
+    }
+}
+
+#[cfg(test)]
+mod declaration_only {
+    use super::quantified_groups::load_with_laws;
+    use super::*;
+    use mizar_resolve::imports::ModuleResolver;
+
+    const LAWS: &str = ":: 測量
+        definition struct Beacon where field east -> set; field west -> set; end; end;
+        definition struct Chart where field scale -> set; end; end;
+        definition struct Sail where field area -> set; end; end;
+        definition struct Mast where field height -> set; end; end;
+        definition struct Hull where field depth -> set; end; end;
+        theorem Unrelated: for z being set holds z = z by Absent;
+        definition let a,b be Beacon; let c be Chart; let d be Sail;
+        let e be Mast; let f be Hull; let g,h,i,j,k,l,m,n,o be set;
+        pred SurveyLaw: survey(a,c,d,b,e,f,g,h,i,j,k,l,m,n,o) means a.east = g; end;
+        definition let p,q be Beacon; let r be Chart; let s be Mast; let t be Hull; let u be Sail;
+        let v,w,x,y,z,h,i,j,k be set;
+        pred TraceLaw: trace_path(p,q,r,s,t,u,v,w,x,y,z,h,i,j,k) means
+        survey(p,r,u,q,s,t,v,w,x,y,z,h,i,j,k) &
+        survey(q,r,u,p,s,t,p.west,w,x,y,z,h,i,j,k); end;";
+    const CLIENT: &str = "import .laws as Coast;
+        theorem Offshore: for a,b being Beacon, c being Chart,
+        x being Sail, y being Mast, z being Hull, d being set st
+        Coast.survey(a,c,x,b,y,z,d,d,d,d,d,d,d,d,d) holds d = d by Unavailable;";
+
+    fn occurrence<'a>(
+        graph: &'a ModuleResolver,
+        module: &str,
+        text: &str,
+    ) -> (&'a SymbolId, SourceRange) {
+        let id = graph
+            .import_views()
+            .iter()
+            .find(|v| v.module().path().as_str() == module)
+            .unwrap()
+            .module();
+        let (src, env) = graph.source(id).unwrap();
+        let start = src
+            .source_context()
+            .unwrap()
+            .source_text
+            .find(text)
+            .unwrap();
+        let range = SourceRange {
+            source_id: src.source_id(),
+            start,
+            end: start + text.len(),
+        };
+        let symbol = env
+            .symbols()
+            .iter()
+            .find(|e| {
+                matches!(e.origin().anchor(), SourceAnchor::Range(span)
+                if span.start <= start && range.end <= span.end)
+            })
+            .unwrap();
+        (symbol.symbol(), range)
+    }
+
+    fn refusal(
+        graph: &ModuleResolver,
+        calls: &[(&SymbolId, SourceRange)],
+        reason: &str,
+        stage: &str,
+    ) -> SourceRange {
+        let (law, _) = occurrence(graph, "laws", "pred SurveyLaw");
+        let mut failure = None;
+        let result = compare_predicate_declaration(graph, law, calls, |module, _, step, range| {
+            let source = graph.source(module).unwrap().0;
+            assert_eq!(range.unwrap().source_id, source.source_id());
+            assert_eq!(step, stage);
+            failure = range;
+        });
+        assert_eq!(result.unwrap_err(), reason);
+        failure.unwrap()
+    }
+
+    #[test]
+    fn reject_wrong_radix_and_wrong_owner_at_actual() {
+        for (from, to, bad) in [
+            ("z,d,", "z,x,", "x"),
+            ("a,c,x", "a,x,x", "x"),
+            ("z,d,", "z,a.deep,", "a.deep"),
+        ] {
+            let call = REMOTE.replace(from, to);
+            let graph = load_with_laws(&CLIENT.replace(REMOTE, &call), LAWS).unwrap();
+            let site = occurrence(&graph, "client", &call);
+            let error = if bad == "a.deep" {
+                "checker.definition.unknown"
+            } else {
+                "checker.definition.operand_type"
+            };
+            let at = refusal(&graph, &[site], error, "operand");
+            let start = site.1.start + call.find(to).unwrap() + 2;
+            assert_eq!(
+                at,
+                SourceRange {
+                    start,
+                    end: start + bad.len(),
+                    ..site.1
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn reject_nested_field_at_original_type() {
+        let laws = format!("{LAWS} definition struct Pouch where field cargo -> Beacon; end; end;");
+        let call = REMOTE.replace("z,d,", "z,p.cargo,");
+        let client = CLIENT
+            .replace("d being set", "p being Pouch, d being set")
+            .replace(REMOTE, &call);
+        let graph = load_with_laws(&client, &laws).unwrap();
+        let at = refusal(
+            &graph,
+            &[occurrence(&graph, "client", &call)],
+            "checker.definition.unsupported_field",
+            "field",
+        );
+        let (pouch, _) = occurrence(&graph, "laws", "struct Pouch");
+        assert_eq!(
+            at.source_id,
+            graph.source(pouch.module()).unwrap().0.source_id()
+        );
+        assert_eq!(at.start, laws.rfind("Beacon").unwrap());
+        assert_eq!(&laws[at.start..at.end], "Beacon");
+    }
+
+    #[test]
+    fn reject_hidden_qualifier_and_different_local_owner() {
+        let shadow = CLIENT.replace("d being set", "Coast,d being set");
+        let graph = load_with_laws(&shadow, LAWS).unwrap();
+        let site = occurrence(&graph, "client", REMOTE);
+        assert_eq!(
+            refusal(&graph, &[site], "checker.definition.unknown", "call"),
+            site.1
+        );
+
+        let local = CLIENT
+            .replace(
+                "theorem Offshore",
+                "definition let k be set; pred Rival: survey(k) means k = k; end; theorem Offshore",
+            )
+            .replace("Coast.survey", "survey");
+        let graph = load_with_laws(&local, LAWS).unwrap();
+        let site = occurrence(&graph, "client", REMOTE.strip_prefix("Coast.").unwrap());
+        assert_eq!(
+            refusal(&graph, &[site], "checker.definition.ambiguous", "call"),
+            site.1
+        );
+    }
+
+    #[test]
+    fn reject_proof_partial_and_foreign_sites() {
+        let client = format!(
+            "import .laws as Coast; theorem Inland: for d being set holds d = d
+            proof let d be set; thus {REMOTE} by Missing; end;"
+        );
+        let graph = load_with_laws(&client, LAWS).unwrap();
+        let proof = occurrence(&graph, "client", REMOTE);
+        let (caller, call) = occurrence(&graph, "laws", "survey(p,r,u,q,s,t,v,w,x,y,z,h,i,j,k)");
+        for site in [
+            proof,
+            (
+                caller,
+                SourceRange {
+                    end: call.end - 1,
+                    ..call
+                },
+            ),
+            (caller, proof.1),
+            (occurrence(&graph, "laws", "pred SurveyLaw").0, call),
+        ] {
+            refusal(&graph, &[site], &invalid(), "call");
+        }
+    }
+
+    #[test]
+    fn reject_non_bijective_pattern_without_reading_body() {
+        for (to, expected) in [("m,n,a", "a"), ("m,n", "pred SurveyLaw:")] {
+            let laws = LAWS.replacen("m,n,o) means", &format!("{to}) means"), 1);
+            let graph = load_with_laws("import .laws;", &laws).unwrap();
+            let range = refusal(&graph, &[], "checker.definition.loci", "locus");
+            assert!(laws[range.start..range.end].starts_with(expected));
+            if expected == "a" {
+                assert_eq!(range.start, laws.find("a) means").unwrap());
+            }
+        }
+    }
+
+    const REMOTE: &str = "Coast.survey(a,c,x,b,y,z,d,d,d,d,d,d,d,d,d)";
+
+    #[test]
+    fn mixed_graph_three_selected_calls() {
+        let graph = load_with_laws(CLIENT, LAWS).unwrap();
+        let (law, _) = occurrence(&graph, "laws", "pred SurveyLaw");
+        let calls = [
+            occurrence(&graph, "laws", "survey(p,r,u,q,s,t,v,w,x,y,z,h,i,j,k)"),
+            occurrence(&graph, "laws", "survey(q,r,u,p,s,t,p.west,w,x,y,z,h,i,j,k)"),
+            occurrence(&graph, "client", REMOTE),
+        ];
+        let row = compare_predicate_declaration(&graph, law, &calls, |m, _, stage, range| {
+            panic!("{m:?} {stage} {range:?}")
+        })
+        .unwrap();
+        assert_eq!(row.predicate, law);
+        assert_eq!(row.visibility, mizar_resolve::env::Visibility::Public);
+        assert_eq!(
+            &LAWS[row.range.start..row.range.end],
+            "pred SurveyLaw: survey(a,c,d,b,e,f,g,h,i,j,k,l,m,n,o) means a.east = g;"
+        );
+        assert_eq!(
+            row.written_to_declared,
+            [0, 2, 3, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        );
+        let names = row
+            .binders
+            .iter()
+            .map(|(span, _)| &LAWS[span.start..span.end])
+            .collect::<String>();
+        assert_eq!(names, "abcdefghijklmno");
+        let beacon = occurrence(&graph, "laws", "struct Beacon").0;
+        for (slot, name) in ["Beacon", "Beacon", "Chart", "Sail", "Mast", "Hull"]
+            .iter()
+            .enumerate()
+        {
+            assert_eq!(
+                row.binders[slot].1,
+                Some(occurrence(&graph, "laws", &format!("struct {name}")).0)
+            );
+        }
+        assert!(row.binders[6..].iter().all(|(_, ty)| ty.is_none()));
+        assert_eq!(row.calls.len(), 3);
+        for (i, expected) in ["pqrustvwxyzhijk", "qprustpwxyzhijk", "abcxyzddddddddd"]
+            .iter()
+            .enumerate()
+        {
+            let call = &row.calls[i];
+            assert_eq!((call.caller, call.range), calls[i]);
+            let text = if i == 2 { CLIENT } else { LAWS };
+            let actual = call
+                .arguments
+                .iter()
+                .map(|arg| {
+                    assert_eq!(arg.binding.source_id, call.range.source_id);
+                    &text[arg.binding.start..arg.binding.end]
+                })
+                .collect::<String>();
+            assert_eq!(actual, *expected);
+        }
+        let projected = &row.calls[1].arguments[6];
+        assert_eq!(&LAWS[projected.range.start..projected.range.end], "p.west");
+        assert_eq!(projected.binding, row.calls[0].arguments[0].binding);
+        let (owner, ordinal, member) = projected.field.unwrap();
+        assert_eq!((owner, ordinal), (beacon, 1));
+        assert_eq!(&LAWS[member.start..member.end], "field west -> set;");
     }
 }
 

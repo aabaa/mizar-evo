@@ -115,6 +115,19 @@ each quantifier. The expanded domain determines operand types and remains in
 binder order alongside the closed builtin formula, even for unused variables.
 Ignore proof tails. This creates no sequence, assumption, citation or accepted claim.
 
+`compare_predicate_declaration` inspects one original prefix predicate in a
+locked graph. Select its symbol and zero or more exact application ranges
+with their enclosing predicate or theorem symbols. Follow only the selected
+definiens or statement path. Require a unique visible root and a bijection
+from written arguments to preceding `let` binders. For set and plain public
+Structures with set fields, `DeclarationComparison` retains original symbols,
+visibility, UTF-8 ranges and ordered domains. Each `ComparedCall` records
+each `ComparedArgument` in declaration order with its lexical binding and
+optional field owner, index and declaration. Refuse incompatible operands
+at the use and unsupported nested fields at the original field type.
+This checks correspondence only. It never stages proofs, checks bodies or
+guards, or supplies citation slots, evidence or verification cache entries.
+
 `check_definition_interfaces` replays the locked definition graph for comparison.
 Check each original once before its users, with its own import and export prelude.
 Only public roots in that module's visible surfaces enter imported lookup.
