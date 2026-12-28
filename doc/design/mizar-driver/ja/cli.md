@@ -34,7 +34,7 @@ identity、artifact output authority、LSP protocol conversion を CLI に移さ
 
 ## Source documentation
 
-Mizar 2026 パッケージを持つ Cargo ルートを対象に `mizar doc [--workspace PATH] [--locked] [--offline]` を実行する。他の Mizar パッケージはルート配下で Mizar 依存を持たない 2026 の直接依存に限る。同じスナップショットにファイルを取り込み、ルートの描画前にインポート元のソースハッシュを照合する。常にロック済み・オフラインで処理する。両実行ファイルが同じディレクトリにあれば `cargo mizar doc --locked --offline` で現在のルートを選べる。
+Mizar 2026 パッケージを持つ Cargo ルートを対象に `mizar doc [--workspace PATH] [--locked] [--offline]` を実行する。他の Mizar パッケージはルート配下にあり、ロック済みの Cargo 依存グラフでルートから到達できる 2026 のローカルパッケージに限る。同じスナップショットにファイルを取り込み、ルートの描画前にインポート元のソースハッシュを照合する。常にロック済み・オフラインで処理する。両実行ファイルが同じディレクトリにあれば `cargo mizar doc --locked --offline` で現在のルートを選べる。
 Driver はディスクのスナップショットを取得し、要求ごとのレジストリで[ソース索引](../../mizar-doc/ja/render.md#source-declaration-index)を生成する。一時出力後に Cargo の構成、入力ハッシュ、[出力先](../../mizar-build/ja/planner.md#cargo-パッケージの識別)、解決済みインターフェースを再確認する。ディレクトリの名前変更で `index.html` を設置し、パスを表示する。再生成前に既存の出力を退避する。引数エラーは 2、生成エラーは 1 で終了する。ビルド専用のバッチ API は Doc を提供しない。
 
 ## Cargo による段階的ビルドの試作

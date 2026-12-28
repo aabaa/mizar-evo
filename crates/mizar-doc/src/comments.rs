@@ -187,6 +187,53 @@ pub fn attach_comments<'a>(
     Some(result)
 }
 
+/// Select source trivia only at a public theorem or lemma supplied by Resolver.
+/// This never constructs an Artifact attachment or a verified target.
+pub(crate) fn source_lines<'a>(
+    graph: &'a mizar_resolve::imports::ModuleResolver,
+    module: &mizar_resolve::resolved_ast::ModuleId,
+    range: TextRange,
+) -> Option<&'a [mizar_lexer::CommentTrivia]> {
+    let witness = graph.source_comments(module)?;
+    let loaded = witness.loaded_text();
+    let boundaries = witness.boundaries();
+    let mut matches = boundaries.iter().filter(|b| b.range() == range);
+    let item = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    // An explicit visibility marker wraps the theorem's own source range.
+    let mut start = range.start;
+    if let Some(parent) = item.parent() {
+        let wrapper = &boundaries[parent];
+        let marker = boundaries.iter().find(|b| b.parent() == Some(parent))?;
+        if wrapper.parent().is_some()
+            || wrapper.range().end != range.end
+            || marker.range().start != wrapper.range().start
+            || !annotation_gap(loaded, marker.range().end, start)
+        {
+            return None;
+        }
+        start = wrapper.range().start;
+    }
+    let comments = witness.comments();
+    let end = comments.partition_point(|line| line.span.end <= start);
+    let mut first = end;
+    while first > 0 {
+        let line = &comments[first - 1];
+        if line.kind != mizar_lexer::CommentKind::Documentation
+            || !adjacent(loaded, line.span.end, start)
+        {
+            break;
+        }
+        start = line.span.start;
+        first -= 1;
+    }
+    // The entire trivia prefix is module-only, even across ordinary comments.
+    (first < end && boundaries.iter().any(|b| b.range().end <= start))
+        .then_some(&comments[first..end])
+}
+
 fn prefix_trivia(loaded: &str, comments: &[CanonicalJson], end: usize) -> bool {
     let mut cursor = 0;
     for comment in comments.iter().filter(|row| range_of(row).end <= end) {

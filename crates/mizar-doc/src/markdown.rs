@@ -73,6 +73,41 @@ pub struct MarkdownBlock {
 }
 
 impl MarkdownBlock {
+    pub(crate) fn from_source_lines(lines: &[mizar_lexer::CommentTrivia]) -> Self {
+        let mut block = Self::default();
+        for line in lines {
+            block.push_line(&line.lexeme, line.span.start, line.span.end);
+        }
+        if !block.fallback {
+            derive(&mut block, &mut Vec::new());
+        }
+        block
+    }
+
+    fn push_line(&mut self, text: &str, start: usize, end: usize) {
+        let Some(body) = text.strip_prefix(":::") else {
+            self.fallback = true;
+            return;
+        };
+        let body = body.strip_prefix(' ').unwrap_or(body);
+        let removed = text.len() - body.len();
+        let offset = self.text.len();
+        self.text.push_str(body);
+        if end.checked_sub(start) != Some(text.len()) {
+            self.fallback = true;
+            return;
+        }
+        if !body.is_empty() {
+            self.source_map.push((
+                offset..self.text.len(),
+                TextRange {
+                    start: start + removed,
+                    end,
+                },
+            ));
+        }
+    }
+
     pub(crate) fn summary_view_complete(
         &self,
         raw: &CommentBlock<'_>,
@@ -401,26 +436,9 @@ fn extract(raw: &CommentBlock<'_>) -> MarkdownBlock {
             block.fallback = true;
             break;
         };
-        let Some(body) = text.strip_prefix(":::") else {
-            block.fallback = true;
+        block.push_line(text, start, end);
+        if block.fallback {
             break;
-        };
-        let body = body.strip_prefix(' ').unwrap_or(body);
-        let removed = text.len() - body.len();
-        let offset = block.text.len();
-        block.text.push_str(body);
-        if end.checked_sub(start) != Some(text.len()) {
-            block.fallback = true;
-            break;
-        }
-        if !body.is_empty() {
-            block.source_map.push((
-                offset..block.text.len(),
-                TextRange {
-                    start: start + removed,
-                    end,
-                },
-            ));
         }
     }
     block

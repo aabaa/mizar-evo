@@ -37,7 +37,7 @@ use crate::{
     markdown::{MarkdownBlock, ParsedComments, occurrence, parse_comments, same_target},
 };
 
-/// Render only Resolver's public, unpublished declaration headers. No artifact
+/// Render public, unpublished source headers and adjacent comments. No artifact
 /// attachment, proof status, citation graph or verified search index is implied.
 pub fn source_documentation(
     package: &str,
@@ -82,6 +82,9 @@ pub fn source_documentation(
         let exports = graph
             .public_inventory()
             .ok_or("incomplete public source inventory")?;
+        let mut rows = Vec::new();
+        let mut links = std::collections::HashMap::new();
+        let imports;
         for item in exports {
             if item.visibility != "public" || item.proof_status.is_some() {
                 return Err("unsupported source export".into());
@@ -93,24 +96,25 @@ pub fn source_documentation(
                     && label.visibility == item.visibility
             });
             let heading = match (labels.next(), labels.next()) {
-                (Some(label), None) => format!("{} {}", item.declaration_kind, label.label),
+                (Some(label), None) => {
+                    let href =
+                        encode_doc_href(&format!("../{}", source.normalized_path.as_str()), None);
+                    links
+                        .entry((graph.entry().clone(), label.label.clone()))
+                        .and_modify(|target| *target = None)
+                        .or_insert(Some(href));
+                    format!("{} {}", item.declaration_kind, label.label)
+                }
                 _ => item.declaration_kind.clone(),
             };
-            let start = usize::try_from(item.source_range.start_byte)
-                .map_err(|_| "invalid source start")?;
-            let end =
-                usize::try_from(item.source_range.end_byte).map_err(|_| "invalid source end")?;
-            validate_coordinate_range(&source.source_text, TextRange { start, end })
-                .map_err(|_| "invalid declaration range")?;
-            let line = source
-                .line_map
-                .line_column_for_source(source.source_id, start)
-                .map_err(|_| "invalid declaration line")?
-                .line;
-            let path = source.normalized_path.as_str();
-            let link = encode_doc_href(&format!("../{path}"), None);
-            writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{}</h3><pre><code>{}</code></pre><a href=\"{link}\">Source: {}:{line}</a></article>",
-                escape(&heading, true), escape(&item.rendered_signature, true), escape(path, true)).unwrap();
+            rows.push((
+                graph.entry().clone(),
+                source,
+                item,
+                source.normalized_path.as_str(),
+                heading,
+                None,
+            ));
         }
         if graph
             .imports()
@@ -131,7 +135,7 @@ pub fn source_documentation(
                 &WorkspaceRoot::new(root.to_str().ok_or("invalid source root")?),
                 None,
             )?;
-            let imports = graph
+            imports = graph
                 .source_leaf_imports()
                 .ok_or("unsupported source imports")?;
             for (_, target, item, access) in imports
@@ -146,11 +150,12 @@ pub fn source_documentation(
                     .iter()
                     .find(|(_, p)| p.package_id.as_str() == target.package_id)
                     .ok_or("missing dependency package")?;
+                let id = mizar_resolve::resolved_ast::ModuleId::new(
+                    leaf.package_id.clone(),
+                    mizar_session::ModulePath::new(&target.module_path),
+                );
                 let unit = graph
-                    .source(&mizar_resolve::resolved_ast::ModuleId::new(
-                        leaf.package_id.clone(),
-                        mizar_session::ModulePath::new(&target.module_path),
-                    ))
+                    .source(&id)
                     .and_then(|(arena, _)| arena.source_context())
                     .ok_or("missing dependency source")?;
                 if target.package_id != unit.package_id.as_str()
@@ -170,17 +175,54 @@ pub fn source_documentation(
                     .ok()
                     .and_then(Path::to_str)
                     .ok_or("dependency outside documentation root")?;
-                let start = usize::try_from(item.source_range.start_byte)
-                    .map_err(|_| "invalid dependency start")?;
-                let line = unit
-                    .line_map
-                    .line_column_for_source(unit.source_id, start)
-                    .map_err(|_| "invalid dependency line")?
-                    .line;
                 let link = encode_doc_href(&format!("../{path}"), None);
-                writeln!(body, "<p>Imported <a href=\"{link}\">{}</a> from {} {} · {}<br><code>{}</code> · Source: {}:{line}</p>",
-                    escape(&access.join("."), true), escape(&key.name, true), key.version,
-                    escape(&target.module_path, true), escape(&item.rendered_signature, true), escape(path, true)).unwrap();
+                // Resolver pairs each source theorem with its actual declared label.
+                // The consumer alias is not in scope inside the original owner's comment.
+                let label = access.last().ok_or("missing source access path")?;
+                links.insert((id.clone(), label.clone()), Some(link.clone()));
+                let access = access.join(".");
+                links.insert((graph.entry().clone(), access.clone()), Some(link));
+                let from = format!(
+                    "{} {} · {}",
+                    escape(&key.name, true),
+                    key.version,
+                    escape(&target.module_path, true)
+                );
+                rows.push((id, unit, item, path, access, Some(from)));
+            }
+        }
+        for (id, source, item, path, heading, from) in rows {
+            let start = usize::try_from(item.source_range.start_byte)
+                .map_err(|_| "invalid source start")?;
+            let end =
+                usize::try_from(item.source_range.end_byte).map_err(|_| "invalid source end")?;
+            validate_coordinate_range(&source.source_text, TextRange { start, end })
+                .map_err(|_| "invalid declaration range")?;
+            let line = source
+                .line_map
+                .line_column_for_source(source.source_id, start)
+                .map_err(|_| "invalid declaration line")?
+                .line;
+            let link = encode_doc_href(&format!("../{path}"), None);
+            let heading = escape(&heading, true);
+            let signature = escape(&item.rendered_signature, true);
+            let path = escape(path, true);
+            if let Some(from) = from {
+                writeln!(body, "<p>Imported <a href=\"{link}\">{heading}</a> from {from}<br><code>{signature}</code> · Source: {path}:{line}</p>").unwrap();
+            } else {
+                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre><a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
+            }
+            if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
+                && let Some(lines) =
+                    crate::comments::source_lines(graph, &id, TextRange { start, end })
+            {
+                let block = MarkdownBlock::from_source_lines(lines);
+                let html = block
+                    .source_preview(|name| {
+                        links.get(&(id.clone(), name.to_owned())).cloned().flatten()
+                    })
+                    .map_err(|_| "invalid source comment")?;
+                writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
             }
         }
         body.push_str("</section>\n");
@@ -1466,45 +1508,59 @@ pub fn used_by_template_fragments(
     ))
 }
 
-/// Composes one exact target from authenticated original events, without reparsing bodies.
-/// Classifications have one vector per original block, including empty fallback blocks.
-/// Within a block, genuine code events, explicit link/image start events and present
-/// See slots occur in source encounter order (the owning event, not a reference
-/// definition's destination position). Code within link labels, opaque tag slots or
-/// math creates no additional occurrence; missing See slots consume no classification.
-pub fn comment_fragments(
-    parsed: &ParsedComments<'_, '_>,
-    target: CommentTarget<'_>,
-    inputs: &AuthenticatedDocImports,
-    direct_by: &AuthenticatedDocDirectBy,
-    allocations: &ValidatedDocAllocations,
-    specification_version: &str,
-    classifications: &[Vec<DocReferenceClassification>],
-) -> Result<(DocCommentFragments, ResolvedDocLinks), DocBuildError> {
-    let refuse = || DocBuildError::Binding("documentation comment binding mismatch");
-    let attached = summary_text(parsed, target)?.is_some();
-    if classifications.len() != parsed.blocks.len() {
-        return Err(refuse());
-    }
-    let mut occurrences = Vec::new();
-    let mut bindings = Vec::new();
-    for (ordinal, (block, classes)) in parsed.blocks.iter().zip(classifications).enumerate() {
-        let mut slots = Vec::new();
-        if block.fallback {
-            // Recovery views must still be the exact parser product, not caller HTML.
-            let expected = parse_comments(parsed.attachments, &[]);
-            let original = &expected.blocks[ordinal];
-            if !original.fallback
-                || block.text != original.text
-                || block.source_map != original.source_map
-                || block.events != original.events
-                || !block.fields.is_empty()
-                || !block.math.is_empty()
-                || !block.destinations.is_empty()
-            {
-                return Err(refuse());
+impl MarkdownBlock {
+    // Source links go only to the witnessed public inventory. No publication,
+    // target allocation, external URL or citation evidence is synthesized.
+    fn source_preview(
+        &self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<String, DocBuildError> {
+        if self.fallback {
+            return Ok(format!("<pre>{}</pre>", escape(&self.text, true)));
+        }
+        let slots = self.reference_slots(0)?;
+        let mut references = Vec::new();
+        for (occurrence, event) in slots {
+            if event.is_some_and(|i| matches!(self.events[i].0, Event::Start(Tag::Image { .. }))) {
+                continue;
             }
-        } else {
+            let Some(href) = occurrence.interpreted.as_deref().and_then(&lookup) else {
+                continue;
+            };
+            references.push((
+                DocReferenceResolution {
+                    encounter_ordinal: None,
+                    occurrence,
+                    outcome: DocLinkOutcome::Linked { href },
+                    candidates: Vec::new(),
+                    routes: Vec::new(),
+                },
+                event,
+            ));
+        }
+        let references = references.iter().map(|(r, i)| (r, i)).collect::<Vec<_>>();
+        let math = self
+            .math
+            .iter()
+            .map(|m| escape(&self.text[m.range.clone()], true))
+            .collect::<Vec<_>>();
+        comment_view(
+            self,
+            std::slice::from_ref(&(0..self.text.len())),
+            &references,
+            &math,
+            false,
+        )
+    }
+
+    fn reference_slots(
+        &self,
+        ordinal: usize,
+    ) -> Result<Vec<(ClassifiedDocOccurrence, Option<usize>)>, DocBuildError> {
+        let refuse = || DocBuildError::Binding("documentation comment binding mismatch");
+        let mut slots = Vec::new();
+        let block = self;
+        if !block.fallback {
             for (index, (event, range)) in block.events.iter().enumerate() {
                 if matches!(
                     event,
@@ -1562,21 +1618,73 @@ pub fn comment_fragments(
             }
         }
         slots.sort_by_key(|(position, _, _, _, _)| *position);
+        Ok(slots
+            .into_iter()
+            .map(|(_, event, form, range, interpreted)| {
+                (
+                    ClassifiedDocOccurrence {
+                        block: ordinal,
+                        destination_ranges: vec![range.clone()],
+                        range,
+                        form,
+                        interpreted: Some(interpreted),
+                        classification: DocReferenceClassification::Unavailable,
+                    },
+                    event,
+                )
+            })
+            .collect())
+    }
+}
+
+/// Composes one exact target from authenticated original events, without reparsing bodies.
+/// Classifications have one vector per original block, including empty fallback blocks.
+/// Within a block, genuine code events, explicit link/image start events and present
+/// See slots occur in source encounter order (the owning event, not a reference
+/// definition's destination position). Code within link labels, opaque tag slots or
+/// math creates no additional occurrence; missing See slots consume no classification.
+pub fn comment_fragments(
+    parsed: &ParsedComments<'_, '_>,
+    target: CommentTarget<'_>,
+    inputs: &AuthenticatedDocImports,
+    direct_by: &AuthenticatedDocDirectBy,
+    allocations: &ValidatedDocAllocations,
+    specification_version: &str,
+    classifications: &[Vec<DocReferenceClassification>],
+) -> Result<(DocCommentFragments, ResolvedDocLinks), DocBuildError> {
+    let refuse = || DocBuildError::Binding("documentation comment binding mismatch");
+    let attached = summary_text(parsed, target)?.is_some();
+    if classifications.len() != parsed.blocks.len() {
+        return Err(refuse());
+    }
+    let mut occurrences = Vec::new();
+    let mut bindings = Vec::new();
+    for (ordinal, (block, classes)) in parsed.blocks.iter().zip(classifications).enumerate() {
+        if block.fallback {
+            // Recovery views must still be the exact parser product, not caller HTML.
+            let expected = parse_comments(parsed.attachments, &[]);
+            let original = &expected.blocks[ordinal];
+            if !original.fallback
+                || block.text != original.text
+                || block.source_map != original.source_map
+                || block.events != original.events
+                || !block.fields.is_empty()
+                || !block.math.is_empty()
+                || !block.destinations.is_empty()
+            {
+                return Err(refuse());
+            }
+        }
+        let slots = block.reference_slots(ordinal)?;
         if slots.len() != classes.len() {
             return Err(refuse());
         }
-        for (encounter, ((_, event, form, range, interpreted), classification)) in
+        for (encounter, ((mut occurrence, event), classification)) in
             slots.into_iter().zip(classes).enumerate()
         {
             bindings.push((event, encounter));
-            occurrences.push(ClassifiedDocOccurrence {
-                block: ordinal,
-                destination_ranges: vec![range.clone()],
-                range,
-                form,
-                interpreted: Some(interpreted),
-                classification: *classification,
-            });
+            occurrence.classification = *classification;
+            occurrences.push(occurrence);
         }
     }
     let mut resolved = resolve_doc_links(

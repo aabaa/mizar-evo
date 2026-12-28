@@ -18,6 +18,7 @@ use mizar_syntax::SurfaceNodeKind as K;
 #[derive(Debug)]
 struct ModuleSource {
     arena: SurfaceResolvedArena,
+    comments: Option<mizar_frontend::orchestration::CommentMetadata>,
     manifest: Option<Hash>,
     symbols: SymbolEnv,
     declarations: BTreeMap<SymbolId, Id>,
@@ -169,6 +170,15 @@ impl ModuleResolver {
         self.sources
             .get(module)
             .map(|input| (&input.arena, &input.symbols))
+    }
+
+    /// Original frontend witness for a source containing documentation trivia.
+    /// Neither an attachment nor evidence of verification.
+    pub fn source_comments(
+        &self,
+        module: &ModuleId,
+    ) -> Option<&mizar_frontend::orchestration::CommentMetadata> {
+        self.sources.get(module)?.comments.as_ref()
     }
 
     pub fn imports(&self) -> &PublishedImportView {
@@ -683,13 +693,13 @@ impl ModuleResolver {
             if !output.diagnostics.is_empty() {
                 return Err(format!("frontend.{:?}", output.diagnostics));
             }
-            let witness = witness.as_ref().ok_or("missing source witness")?;
+            let witness = witness.ok_or("missing source witness")?;
             let arena = SurfaceResolvedArena::lower_edition_bound_frontend(
                 &output,
                 Some(&source),
-                Some(witness),
+                Some(&witness),
             )?;
-            observe(module, &output, witness)?;
+            observe(module, &output, &witness)?;
             let view = resolver(module)?
                 .publish(&output, &source, |id, _, _| {
                     summaries.get(&index.resolver_module_id(id)).cloned()
@@ -941,6 +951,7 @@ impl ModuleResolver {
                 module.clone(),
                 ModuleSource {
                     arena,
+                    comments: (!output.preprocessed.doc_comments.is_empty()).then_some(witness),
                     manifest: mizar_build::planner::default_runtime_hash(
                         &contexts[module.package().as_str()].0.root,
                         None,

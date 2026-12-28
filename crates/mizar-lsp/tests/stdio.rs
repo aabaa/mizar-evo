@@ -1231,3 +1231,204 @@ fn offline_doc_follows_forwarded_owner() {
     assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
     assert!(!root.join("artifacts").exists() && !root.join("target").exists());
 }
+
+// EN §§12, 23, 24.1–2. Cargo edges, local bindings and original owners differ.
+fn comment_workspace() -> (PathBuf, &'static str, &'static str) {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-doc-harbor-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    for (folder, name, version, extra) in [
+        (
+            "",
+            "harbor",
+            "0.1.0",
+            "[workspace]\n[dependencies]\nshelf={package='relay',path='bridge'}",
+        ),
+        (
+            "bridge",
+            "relay",
+            "1.4.0",
+            "[dependencies]\ncharts={package='atlas',path='../leaf #1'}",
+        ),
+        ("leaf #1", "atlas", "3.2.1", ""),
+    ] {
+        let dir = root.join(folder);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            dir.join("build.rs"),
+            "compile_error!(\"unexpected build\");",
+        )
+        .unwrap();
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4
+[[package]]
+name='atlas'
+version='3.2.1'
+[[package]]
+name='harbor'
+version='0.1.0'
+dependencies=['relay']
+[[package]]
+name='relay'
+version='1.4.0'
+dependencies=['atlas']
+";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let client = "import shelf.front as Map;
+::: Use `Map.North` and [south](Map.South) & <em>星</em>.
+::: `Map.Secret` `Map.Absent` `F.North` `Map.North + 1`
+:::
+::: @see Map.North
+public theorem Route: 0 = 0 by Map.North;";
+    fs::write(root.join("src/main.miz"), client).unwrap();
+    fs::write(
+        root.join("bridge/src/front.miz"),
+        "import charts.bay as F; export F;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("leaf #1/src/bay.miz"),
+        "::: module-only
+private theorem Anchor: 0 = 0 proof thus 0 = 0; end;
+::: hidden prose
+private theorem Secret: 0 = 0 proof thus 0 = 0; end;
+::: Original **north** and `South`. Outside: `Map.South`.
+public theorem North: 0 = 0 proof thus 0 = 0 by Secret; end;
+::: detached prose
+
+lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
+    )
+    .unwrap();
+    (root, lock, client)
+}
+
+#[test]
+fn offline_doc_links_comments_across_local_packages() {
+    let (root, lock, _) = comment_workspace();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let docs = root.join("docs");
+    let page = fs::read_to_string(docs.join("index.html")).unwrap();
+    assert_eq!(page.matches("Imported ").count(), 2, "{page}");
+    let href = "../leaf%20%231/src/bay.miz";
+    for label in [
+        "<code>Map.North</code>",
+        "south",
+        "Map.North",
+        "<code>South</code>",
+    ] {
+        assert!(
+            page.contains(&format!("<a href=\"{href}\">{label}</a>")),
+            "{page}"
+        );
+    }
+    assert_eq!(page.matches(href).count(), 6, "{page}");
+    assert!(page.contains("Map.North</a> from atlas 3.2.1 · bay"));
+    assert!(page.contains("Source: leaf #1/src/bay.miz:6"));
+    assert!(page.contains("Original <strong>north</strong>"));
+    assert!(page.contains("&amp; &lt;em&gt;星&lt;/em&gt;"));
+    assert!(page.contains("Verification: unknown") && page.contains("Used by: unavailable"));
+    for omitted in [
+        "hidden prose",
+        "detached prose",
+        "module-only",
+        "Anchor",
+        "front.miz",
+        "accepted",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(omitted), "{page}");
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+}
+
+#[test]
+fn offline_doc_refuses_comment_names_used_as_invalid_references() {
+    let (root, _, client) = comment_workspace();
+    for (path, reason) in [
+        ("Map.Secret", "name.private: Secret"),
+        ("Map.Absent", "name.unresolved: Map.Absent"),
+        ("F.North", "name.unresolved: F.North"),
+    ] {
+        fs::write(
+            root.join("src/main.miz"),
+            client.replace("by Map.North", &format!("by {path}")),
+        )
+        .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+            .current_dir(&root)
+            .args(["doc", "--locked", "--offline"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(reason),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty() && !root.join("docs").exists());
+    }
+}
+
+#[test]
+fn offline_doc_refuses_comment_drift_after_render() {
+    use mizar_driver::cli::{CliInvocation, run_source_doc};
+    let (root, _, _) = comment_workspace();
+    let invocation = CliInvocation::parse([
+        "doc",
+        "--locked",
+        "--offline",
+        "--workspace",
+        root.to_str().unwrap(),
+    ])
+    .unwrap();
+    let error = run_source_doc(&invocation, |package, graphs| {
+        let page = mizar_doc::render::source_documentation(package, graphs)?;
+        assert!(page.contains("Original <strong>north</strong>"));
+        let graph = &graphs[0];
+        let source = graph
+            .source(graph.entry())
+            .unwrap()
+            .0
+            .source_context()
+            .unwrap();
+        let owner = source
+            .file_path
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("leaf #1/src/bay.miz");
+        let original = fs::read_to_string(&owner).unwrap();
+        fs::write(
+            owner,
+            original.replace("Original **north**", "Revised **north**"),
+        )
+        .unwrap();
+        Ok(page)
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "stale documentation inputs");
+    assert!(!root.join("docs").exists());
+    assert!(!fs::read_dir(&root).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".mizar-doc-")
+    }));
+}

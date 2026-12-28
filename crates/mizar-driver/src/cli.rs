@@ -596,15 +596,22 @@ pub fn run_source_doc(
         .members()
         .find(|(_, member, _)| member.root == root)
         .ok_or("missing root documentation package")?;
-    if locked.packages().iter().any(|(id, member)| {
-        member.files.is_empty()
-            || member.edition.as_str() != "2026"
-            || (id != key
-                && (!package.dependencies.values().any(|dep| dep == id)
-                    || !member.root.starts_with(&root)
-                    || !member.dependencies.is_empty()))
-    }) {
-        return Err("doc requires local 2026 sources and direct leaf dependencies".into());
+    let mut pending = vec![key];
+    let mut reachable = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if reachable.insert(id) {
+            let member = &locked.packages()[id];
+            if member.files.is_empty()
+                || member.edition.as_str() != "2026"
+                || !member.root.starts_with(&root)
+            {
+                return Err("doc requires local 2026 sources under the root".into());
+            }
+            pending.extend(member.dependencies.values());
+        }
+    }
+    if reachable.len() != locked.packages().len() {
+        return Err("unrelated documentation package".into());
     }
     let destination = root.join(package.documentation_directory()?);
     let mut sources = Vec::new();
