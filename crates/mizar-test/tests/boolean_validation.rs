@@ -2413,6 +2413,173 @@ fn lower_boolean_module(
 }
 
 #[test]
+fn published_branch_claim_manifest() {
+    use mizar_artifact::{
+        claim::{CLAIM_CLOSURE_SCHEMA_FAMILY, read_manifest_claim_closure},
+        manifest::{
+            ArtifactManifest, DevelopmentArtifactEntry, ManifestProvenance, ManifestTransaction,
+            PackageIdentity, current_schema_version,
+        },
+        module_summary::ModuleSummaryIdentity,
+        registration_summary::{ArtifactHashClass, ArtifactHashRef},
+        store::SchemaVersion,
+    };
+    use mizar_build::cancel::CancellationSignal;
+    use mizar_driver::runtime::BooleanRuntime;
+    use mizar_proof::{
+        claim::{boolean_policy, evaluate_boolean_claims, source_claim_identity},
+        policy::VerifierPolicy,
+    };
+    use mizar_session::hash_text;
+
+    let (client, src, snapshot, foundation) = boolean_workspace();
+    let text = concat!(
+        include_str!("../../../tests/fixtures/a-bool/branch.miz"),
+        "\ntheorem UpperBranch: true = true by computation(boolean_branch(true), evidence: true);\n",
+        "theorem ViaBranch: true = true by UpperBranch;\n",
+    );
+    let resolver = load_boolean_module(&src, snapshot, &client, text).unwrap();
+    let (typed, core, flow) = lower_boolean_module(&foundation, &resolver).unwrap();
+    let checked = verify(&resolver, &typed, &foundation, &core, &flow, snapshot, &[]).unwrap();
+    assert!(!checked.vcs().vcs().is_empty());
+    let [direct, cited] = checked.boolean_theorems() else {
+        panic!("expected exactly the two exported branch theorems");
+    };
+    let targets = [direct, cited].map(|t| source_claim_identity(&t.symbol));
+    let policy = VerifierPolicy::release().with_profile_id("publish");
+    let fingerprint = boolean_policy(&checked, &policy)
+        .unwrap()
+        .policy_fingerprint()
+        .hash();
+    let (package, _) = checked.runtime_context().unwrap();
+    let root = package.root.join("build");
+    std::fs::create_dir(&root).unwrap();
+    let cancel = CancellationSignal::default();
+    let runtime = BooleanRuntime::stage(&checked, &policy, &root, &cancel).unwrap();
+    let written = runtime
+        .publish_computations(&checked, &policy, &cancel)
+        .unwrap();
+
+    // Only the claim sidecar travels through this manifest. Proof authenticates it below.
+    let lock = hash_text(&std::fs::read_to_string(package.root.join("Cargo.lock")).unwrap());
+    let module = ModuleSummaryIdentity {
+        package_id: client.package().as_str().into(),
+        package_version: Some("0.1.0".into()),
+        lockfile_identity: Some(lock.to_lower_hex()),
+        module_path: client.path().as_str().into(),
+        language_edition: package.edition.as_str().into(),
+    };
+    let version = SchemaVersion::new(1, 0);
+    let manifest = ArtifactManifest {
+        schema_version: current_schema_version(),
+        package: PackageIdentity {
+            package_id: module.package_id.clone(),
+            package_version: module.package_version.clone(),
+            lockfile_identity: module.lockfile_identity.clone(),
+        },
+        artifact_root: "build".into(),
+        lockfile_hash: ArtifactHashRef::new(
+            ArtifactHashClass::Artifact,
+            "Cargo.lock",
+            version,
+            lock,
+        ),
+        toolchain: concat!("mizar-test/", env!("CARGO_PKG_VERSION")).into(),
+        language_edition: module.language_edition.clone(),
+        verifier_config_hash: ArtifactHashRef::new(
+            ArtifactHashClass::Interface,
+            "mizar-proof/policy",
+            version,
+            fingerprint,
+        ),
+        modules: vec![],
+        development_artifacts: vec![DevelopmentArtifactEntry {
+            kind: CLAIM_CLOSURE_SCHEMA_FAMILY.into(),
+            path: written.path.as_str().into(),
+            artifact_hash: Some(ArtifactHashRef::new(
+                ArtifactHashClass::Artifact,
+                CLAIM_CLOSURE_SCHEMA_FAMILY,
+                version,
+                written.artifact_hash,
+            )),
+            diagnostic_hash: None,
+            related_module: Some(module.clone()),
+        }],
+        provenance: ManifestProvenance {
+            generated_by: "mizar-test".into(),
+            manifest_policy: "claim-closure-audit".into(),
+            transaction_format: "mizar-artifact/manifest-transaction-v1".into(),
+        },
+    };
+    ManifestTransaction::begin(&root, manifest, None)
+        .unwrap()
+        .commit(Default::default())
+        .unwrap();
+    let read = |source, ids: &[String]| {
+        read_manifest_claim_closure(&root, &module, source, fingerprint, ids)
+    };
+    let stored = read(hash_text(text), &targets).unwrap();
+    let fresh = evaluate_boolean_claims(&checked, &policy, |call| {
+        let result = runtime
+            .run(
+                &checked,
+                &policy,
+                call.input,
+                call.timeout_ms,
+                call.nest,
+                &cancel,
+            )
+            .unwrap();
+        checked.derivation(call, result)
+    })
+    .unwrap();
+    fresh.validate_stored(&stored).unwrap();
+    assert_eq!(stored.profile, "publish");
+    assert!(stored.proof_evidence);
+    assert_eq!(stored.decisions.len(), 2);
+    for (decision, target) in stored.decisions.iter().zip(&targets) {
+        assert_eq!(&decision.target, target);
+        assert_eq!(decision.disposition, "independent");
+        assert!(decision.assumptions.is_empty() && decision.unfinished.is_empty());
+    }
+    let owner = source_claim_identity(&core.algorithms().iter().next().unwrap().1.symbol);
+    let site = direct.calls[0].site;
+    let site = format!("{owner}:{}..{}", site.start, site.end);
+    let dependencies = |id: &str| {
+        &stored
+            .records
+            .iter()
+            .find(|r| r.identity == id)
+            .unwrap()
+            .dependencies
+    };
+    assert_eq!(dependencies(&targets[1]), &targets[..1]);
+    assert_eq!(dependencies(&targets[0]), &[format!("clause:{site}")]);
+    assert_eq!(
+        dependencies(&format!("clause:{site}")),
+        &[format!("e2:{owner}"), format!("e5:{site}")]
+    );
+
+    // Same goal, proof and package. Isolate the changed theorem identity and
+    // source hash separately so neither check can mask the other.
+    let edited = text.replace("ViaBranch", "ViaResult");
+    let next = load_boolean_module(&src, snapshot, &client, &edited).unwrap();
+    let (typed, core, flow) = lower_boolean_module(&foundation, &next).unwrap();
+    let current = verify(&next, &typed, &foundation, &core, &flow, snapshot, &[]).unwrap();
+    let renamed = current
+        .boolean_theorems()
+        .iter()
+        .map(|t| source_claim_identity(&t.symbol))
+        .collect::<Vec<_>>();
+    assert_eq!(renamed[0], targets[0]);
+    assert_ne!(renamed[1], targets[1]);
+    assert!(checked.runtime_context().is_none());
+    let mismatch = "claim-closure sidecar does not match the requested current binding";
+    assert_eq!(read(hash_text(text), &renamed).unwrap_err(), mismatch);
+    assert_eq!(read(hash_text(&edited), &targets).unwrap_err(), mismatch);
+}
+
+#[test]
 fn imported_boolean_calls() {
     use mizar_build::cancel::{CancellationReason, CancellationSignal};
     use mizar_core::control_flow::build_control_flow_ir;
