@@ -32,6 +32,11 @@ identity、artifact output authority、LSP protocol conversion を CLI に移さ
 
 引用編集の実装では、computed step と検証済み executable/dependency、input/result、trust/replay provenance を保持する。算法名だけの citation へ置換せず、kernel witness/used_axioms を捏造しない (§23.5.2)。
 
+## Source documentation
+
+Mizar 2026 の単一パッケージで Mizar 依存のない Cargo ルートを対象に `mizar doc [--workspace PATH] [--locked] [--offline]` を実行する。常にロック済み・オフラインで処理する。両実行ファイルが同じディレクトリにあれば `cargo mizar doc --locked --offline` で現在のルートを選べる。
+Driver はディスクのスナップショットを取得し、要求ごとのレジストリで[ソース索引](../../mizar-doc/ja/render.md#source-declaration-index)を生成する。一時出力後に Cargo の構成、入力ハッシュ、[出力先](../../mizar-build/ja/planner.md#cargo-パッケージの識別)、解決済みインターフェースを再確認する。ディレクトリの名前変更で `index.html` を設置し、パスを表示する。再生成前に既存の出力を退避する。引数エラーは 2、生成エラーは 1 で終了する。ビルド専用のバッチ API は Doc を提供しない。
+
 ## Cargo による段階的ビルドの試作
 
 Cargo ワークスペースのルートで `cargo mizar check`（`verify`）、`diagnostics`、

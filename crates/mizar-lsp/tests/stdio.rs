@@ -942,3 +942,114 @@ fn actual_output_failure_and_unwritable_stderr_exit_without_panicking() {
     let (status, _, _) = process.finish();
     assert_eq!(status.code(), Some(1));
 }
+
+#[test]
+fn offline_doc_renders_public_source_without_proof_or_execution() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-azimuth-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    let manifest = "[workspace]\n[package]\nname='azimuth_notes'\nversion='2.4.7'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("build.rs"),
+        "compile_error!(\"doc built the client\");",
+    )
+    .unwrap();
+    let lock = "version = 4\n[[package]]\nname='azimuth_notes'\nversion='2.4.7'\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let source = "::: 星図\nprivate theorem Compass: for s being set holds s = s;\npublic theorem Bearing: for s being set holds s = s by Compass;\n";
+    fs::write(root.join("src/heading.miz"), source).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mizar"))
+            .current_dir(&root)
+            .args(["doc", "--locked", "--offline"])
+            .output()
+            .unwrap()
+    };
+    let result = run();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert!(page.contains("azimuth_notes") && page.contains("2.4.7"));
+    assert!(page.contains("theorem Bearing : for s being set holds s = s"));
+    assert!(page.contains("Verification: unknown") && !page.contains("Compass"));
+    let (_, target) = page.rsplit_once("href=\"").unwrap();
+    let (link, _) = target.split_once('"').unwrap();
+    assert_eq!(link, "../src/heading.miz");
+    assert_eq!(
+        fs::read_to_string(root.join("docs").join(link)).unwrap(),
+        source
+    );
+    assert!(page.contains("Source: src/heading.miz:3</a>"));
+    let start = source.find("theorem Bearing").unwrap();
+    let end = source.trim_end().len();
+    assert!(page.contains(&format!("data-start=\"{start}\" data-end=\"{end}\"")));
+    assert!(page.contains("<h3>theorem Bearing</h3>"));
+    assert!(!page.contains(root.to_str().unwrap()) && !page.contains("accepted"));
+    assert!(!root.join("target").exists() && !root.join("artifacts").exists());
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert_eq!(
+        fs::read_to_string(root.join("src/heading.miz")).unwrap(),
+        source
+    );
+
+    fs::rename(root.join("docs"), root.join("original")).unwrap();
+    assert!(run().status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("docs/index.html")).unwrap(),
+        page
+    );
+    fs::write(root.join("docs/index.html"), "unrelated").unwrap();
+    assert!(!run().status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("docs/index.html")).unwrap(),
+        "unrelated"
+    );
+
+    let configure = |dir: &str| {
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("{manifest}doc_dir='{dir}'\n"),
+        )
+        .unwrap()
+    };
+    configure("manual/");
+    fs::write(root.join("src/second.miz"), "public theorem Damaged: ;").unwrap();
+    let failed = run();
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(!root.join("manual").exists() && failed.stdout.is_empty());
+    fs::write(
+        root.join("src/second.miz"),
+        "public theorem Meridian: for a, b being set st a = b & b = a holds a = a;",
+    )
+    .unwrap();
+    let result = run();
+    assert!(result.status.success(), "{result:?}");
+    let changed = fs::read_to_string(root.join("manual/index.html")).unwrap();
+    assert!(
+        changed.contains("Meridian") && changed.contains("&amp;") && changed.contains("Bearing")
+    );
+    assert!(changed.contains("Source: src/second.miz:1</a>"));
+    configure("../outside");
+    assert!(!run().status.success());
+    configure("redirect");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("docs"), root.join("redirect")).unwrap();
+        assert!(!run().status.success());
+        assert_eq!(
+            fs::read_to_string(root.join("docs/index.html")).unwrap(),
+            "unrelated"
+        );
+    }
+    fs::rename(root.join("Cargo.lock"), root.join("saved")).unwrap();
+    configure("missing_lock");
+    assert!(!run().status.success() && !root.join("missing_lock").exists());
+    let invalid = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--extract"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    fs::remove_dir_all(root).unwrap();
+}

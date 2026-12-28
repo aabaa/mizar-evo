@@ -37,6 +37,86 @@ use crate::{
     markdown::{MarkdownBlock, ParsedComments, occurrence, parse_comments, same_target},
 };
 
+/// Render only Resolver's public, unpublished declaration headers. No artifact
+/// attachment, proof status, citation graph or verified search index is implied.
+pub fn source_documentation(
+    package: &str,
+    modules: &[mizar_resolve::imports::ModuleResolver],
+) -> Result<String, String> {
+    let first = &modules
+        .first()
+        .ok_or("missing documentation module")?
+        .summary()
+        .module;
+    let version = first
+        .package_version
+        .as_deref()
+        .ok_or("missing package version")?;
+    let title = format!("{} {}", escape(package, true), escape(version, true));
+    let mut page = format!(
+        "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
+    );
+    let mut body = String::new();
+    for graph in modules {
+        let summary = graph.summary();
+        let owner = &summary.module;
+        let source = graph
+            .source(graph.entry())
+            .and_then(|(arena, _)| arena.source_context())
+            .ok_or("missing documentation source")?;
+        if owner.package_id != first.package_id
+            || owner.package_version != first.package_version
+            || owner.package_id != source.package_id.as_str()
+            || owner.module_path != source.module_path.as_str()
+            || owner.language_edition != source.edition.as_str()
+            || summary.source_hash != source.source_hash
+            || source.loading_map.is_some()
+            || !summary.reexports.is_empty()
+        {
+            return Err("unsupported source documentation binding".into());
+        }
+        let module = escape(&owner.module_path, true);
+        let href = encode_doc_href("", Some(&owner.module_path));
+        writeln!(page, "<li><a href=\"{href}\">{module}</a></li>").unwrap();
+        writeln!(body, "<section id=\"{module}\"><h2>{module}</h2>").unwrap();
+        let exports = graph
+            .public_inventory()
+            .ok_or("incomplete public source inventory")?;
+        for item in exports {
+            if item.visibility != "public" || item.proof_status.is_some() {
+                return Err("unsupported source export".into());
+            }
+            let mut labels = summary.exported_labels.iter().filter(|label| {
+                label.origin_id == item.origin_id
+                    && label.owner_fully_qualified_name == item.fully_qualified_name
+                    && label.source_range == item.source_range
+                    && label.visibility == item.visibility
+            });
+            let heading = match (labels.next(), labels.next()) {
+                (Some(label), None) => format!("{} {}", item.declaration_kind, label.label),
+                _ => item.declaration_kind.clone(),
+            };
+            let start = usize::try_from(item.source_range.start_byte)
+                .map_err(|_| "invalid source start")?;
+            let end =
+                usize::try_from(item.source_range.end_byte).map_err(|_| "invalid source end")?;
+            validate_coordinate_range(&source.source_text, TextRange { start, end })
+                .map_err(|_| "invalid declaration range")?;
+            let line = source
+                .line_map
+                .line_column_for_source(source.source_id, start)
+                .map_err(|_| "invalid declaration line")?
+                .line;
+            let path = source.normalized_path.as_str();
+            let link = encode_doc_href(&format!("../{path}"), None);
+            writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{}</h3><pre><code>{}</code></pre><a href=\"{link}\">Source: {}:{line}</a></article>",
+                escape(&heading, true), escape(&item.rendered_signature, true), escape(path, true)).unwrap();
+        }
+        body.push_str("</section>\n");
+    }
+    Ok(format!("{page}</ul></nav>\n{body}</html>\n"))
+}
+
 /// Composes complete selected-publication search data with canonical version-1 bytes.
 /// Reauthenticates the original G1 producers before returning; emits no files.
 pub fn canonical_search_json<A: SessionIdAllocator>(

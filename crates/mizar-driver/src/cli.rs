@@ -90,6 +90,7 @@ pub struct CliUsageError {
 #[non_exhaustive]
 pub enum CliCommand {
     Build,
+    Doc,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,7 +142,23 @@ impl CliInvocation {
         };
 
         let mut index = command_index + 1;
+        if args[command_index] == "doc" {
+            invocation.command = CliCommand::Doc;
+        }
+        let mut seen = BTreeSet::new();
         while index < args.len() {
+            if invocation.command == CliCommand::Doc {
+                let flag = args[index].as_str();
+                if !matches!(flag, "--offline" | "--locked" | "--workspace") || !seen.insert(flag) {
+                    return Err(CliUsageError::new(
+                        "expected doc [--workspace PATH] [--locked] [--offline]",
+                    ));
+                }
+                if flag == "--offline" {
+                    index += 1;
+                    continue;
+                }
+            }
             match args[index].as_str() {
                 "--workspace" => {
                     let value = required_value(&args, index, "--workspace")?;
@@ -364,6 +381,14 @@ pub fn run_invocation_with_driver<A>(
 where
     A: SessionIdAllocator,
 {
+    if invocation.command == CliCommand::Doc {
+        return gap_output(
+            &invocation,
+            CliExitCode::UnavailableOwner,
+            "DocExtractionService",
+            "external_dependency_gap",
+        );
+    }
     let prepared = match prepare_driver_submission(&invocation, input) {
         Ok(prepared) => prepared,
         Err(output) => return output,
@@ -492,14 +517,214 @@ fn prepare_driver_submission(
     })
 }
 
+/// Compose the Doc owner at the executable boundary (Doc also consumes Driver
+/// publications). This registry is local to source browsing. It cannot satisfy
+/// a build's post-commit documentation or extraction request.
+pub fn run_source_doc(
+    invocation: &CliInvocation,
+    render: fn(&str, &[mizar_resolve::imports::ModuleResolver]) -> Result<String, String>,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    use crate::registry::{
+        PhaseCacheContext, PhaseCacheIntent, PhaseDescriptor, PhaseExecutionContext, PhaseInput,
+        PhaseOwner, PhaseRegistryBuilder, PhaseResult, PhaseService, PhaseStatus,
+    };
+    use mizar_build::task_graph::{PipelinePhase::DocumentationExtract, WorkUnit};
+    use mizar_ir::dispatch_input::PhaseDispatchInputBundle;
+    use mizar_resolve::{
+        imports::{LockedWorkspace, ModuleResolver},
+        resolved_ast::ModuleId,
+    };
+    use mizar_session::{
+        DiskSourceLoader, SourceInput, SourceOriginInput, ToolchainInfo, hash_text,
+        normalize_source_path,
+    };
+    use std::{
+        fs,
+        sync::{Arc, OnceLock},
+    };
+
+    struct DocExtractionService {
+        input: PhaseInput,
+        package: String,
+        modules: Vec<ModuleResolver>,
+        render: fn(&str, &[ModuleResolver]) -> Result<String, String>,
+        page: OnceLock<Result<String, String>>,
+    }
+
+    impl PhaseService for DocExtractionService {
+        fn phase(&self) -> PhaseDescriptor {
+            PhaseDescriptor::new(
+                "DocExtractionService",
+                PhaseOwner::MizarDoc,
+                vec![DocumentationExtract],
+                env!("CARGO_PKG_VERSION"),
+                "SourceDocumentation",
+            )
+            .expect("single Doc phase")
+        }
+
+        fn cache_key(&self, _: &PhaseInput, _: &PhaseCacheContext) -> PhaseCacheIntent {
+            PhaseCacheIntent::Uncacheable {
+                reason: "source documentation is request-local".into(),
+            }
+        }
+
+        fn execute(&self, input: PhaseInput, _: PhaseExecutionContext<'_>) -> PhaseResult {
+            let mut result = PhaseResult::complete();
+            if input != self.input
+                || self
+                    .page
+                    .get_or_init(|| (self.render)(&self.package, &self.modules))
+                    .is_err()
+            {
+                result.status = PhaseStatus::Blocking;
+            }
+            result
+        }
+    }
+
+    if invocation.command != CliCommand::Doc
+        || std::env::var_os("OUT_DIR").is_some()
+        || std::env::var_os("MIZAR_GENERATED_RS").is_some()
+    {
+        return Err("expected a doc command outside a build script".into());
+    }
+    let root = fs::canonicalize(&invocation.workspace)?;
+    let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
+    let locked = LockedWorkspace::read(&workspace, None)?;
+    let mut members = locked.members();
+    let (key, package, manifest) = members.next().ok_or("missing documentation package")?;
+    if members.next().is_some()
+        || package.root != root
+        || !package.dependencies.is_empty()
+        || package.files.is_empty()
+        || package.edition.as_str() != "2026"
+    {
+        return Err("doc requires one local 2026 package with source and no dependencies".into());
+    }
+    let destination = root.join(package.documentation_directory()?);
+    let mut sources = Vec::new();
+    for file in &package.files {
+        let path = root.join(&file.normalized_path);
+        sources.push((
+            DiskSourceLoader::new(&root),
+            SourceInput {
+                package_id: package.package_id.clone(),
+                module_path: ModulePath::new(
+                    module_path_from_source_relative(file).ok_or("invalid source path")?,
+                ),
+                normalized_path: normalize_source_path(&root, &path)?,
+                edition: package.edition.clone(),
+                origin: SourceOriginInput::Disk { path },
+            },
+        ));
+    }
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (snapshot, _lease, loaded) = snapshots.load_snapshot(
+        ids.next_request_id()?,
+        (
+            workspace.clone(),
+            vec![],
+            hash_text(&fs::read_to_string(root.join("Cargo.lock"))?),
+            ToolchainInfo::new(env!("CARGO_PKG_VERSION")),
+            manifest,
+        ),
+        sources,
+    )?;
+    let mut modules = Vec::new();
+    for (source, _) in loaded {
+        let entry = ModuleId::new(source.package_id, source.module_path);
+        let graph = ModuleResolver::load(
+            &workspace,
+            &entry,
+            source.source_hash,
+            snapshot.id,
+            &ids,
+            &BTreeMap::new(),
+        )?;
+        graph.references()?;
+        if graph.summary().module.package_version.as_deref() != Some(&key.version.to_string()) {
+            return Err("documentation version mismatch".into());
+        }
+        modules.push(graph);
+    }
+    let input = PhaseInput::new(
+        WorkUnit::Package {
+            package_id: package.package_id.clone(),
+        },
+        PhaseDispatchInputBundle::without_parent_outputs(
+            snapshot.id,
+            snapshot.id.fingerprint(),
+            modules.iter().map(|g| g.summary().interface_hash).collect(),
+        ),
+    );
+    let service = Arc::new(DocExtractionService {
+        input: input.clone(),
+        package: key.name.clone(),
+        modules,
+        render,
+        page: OnceLock::new(),
+    });
+    let mut builder = PhaseRegistryBuilder::new();
+    builder.register_arc(service.clone());
+    let registry = builder.build()?;
+    let result = registry
+        .execute_phase(DocumentationExtract, input, None)?
+        .result;
+    let page = service
+        .page
+        .get()
+        .ok_or("missing source documentation")?
+        .as_ref()
+        .map_err(String::as_str)?;
+    if result.status != PhaseStatus::Complete {
+        return Err("documentation failed".into());
+    }
+
+    // Stage a complete site next to the destination. Never merge with existing output.
+    let stage = root.join(format!(".mizar-doc-{}", std::process::id()));
+    fs::create_dir(&stage)?;
+    let staged = stage.join("index.html");
+    let publish = || -> Result<(), Box<dyn std::error::Error>> {
+        fs::write(&staged, page)?;
+        let current = LockedWorkspace::read(&workspace, None)?;
+        if current.packages() != locked.packages()
+            || !current.members().eq(locked.members())
+            || destination != root.join(package.documentation_directory()?)
+            || service
+                .modules
+                .iter()
+                .any(|g| g.current_interface(snapshot.id).is_none())
+        {
+            return Err("stale documentation inputs".into());
+        }
+        if destination.symlink_metadata().is_ok() {
+            return Err("documentation destination already exists".into());
+        }
+        fs::rename(&stage, &destination)?;
+        Ok(())
+    };
+    if let Err(error) = publish() {
+        let _ = fs::remove_file(staged);
+        let _ = fs::remove_dir(stage);
+        return Err(error);
+    }
+    Ok(destination.join("index.html"))
+}
+
 fn command_index(args: &[String]) -> Result<usize, CliUsageError> {
     match args {
         [] => Err(CliUsageError::new("missing command")),
-        [command, ..] if command == "build" => Ok(0),
-        [program, command, ..] if is_mizar_program(program) && command == "build" => Ok(1),
+        [command, ..] if matches!(command.as_str(), "build" | "doc") => Ok(0),
+        [program, command, ..]
+            if is_mizar_program(program) && matches!(command.as_str(), "build" | "doc") =>
+        {
+            Ok(1)
+        }
         [program, ..] if is_mizar_program(program) => Err(CliUsageError::new("missing command")),
         [command, ..] => Err(CliUsageError::new(format!(
-            "unsupported command {command}; expected build"
+            "unsupported command {command}; expected build or doc"
         ))),
     }
 }

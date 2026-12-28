@@ -81,11 +81,32 @@ fn main() -> ExitCode {
     if env::var_os("OUT_DIR").is_some() || env::var_os(GENERATED).is_some() {
         return usage();
     }
+    if command == "doc" {
+        use std::os::unix::process::CommandExt;
+        if !args
+            .clone()
+            .all(|arg| matches!(arg, Some("--offline" | "--locked")))
+        {
+            return usage();
+        }
+        // Only the installed sibling composes Driver with Doc. Never search the
+        // client workspace or PATH for a renderer.
+        let error = match env::current_exe() {
+            Ok(path) => Command::new(path.with_file_name("mizar"))
+                .arg("doc")
+                .args(args.flatten())
+                .exec(),
+            Err(error) => error,
+        };
+        eprintln!("cargo mizar doc: {error}");
+        return ExitCode::from(CliExitCode::UnavailableOwner.process_code() as u8);
+    }
     let tool = TOOLS.iter().find(|(name, _)| *name == command);
     let list = command == "--help" && args.len() == 0;
     if list || tool.is_some() && args.clone().eq([Some("--help")]) {
         if list {
             println!("{USAGE}");
+            println!("  cargo mizar doc [--locked] [--offline]");
         }
         println!("Analysis and refinement (editing services unavailable):");
         for (name, flags) in TOOLS {

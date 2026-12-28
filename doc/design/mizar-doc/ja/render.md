@@ -3,6 +3,10 @@
 状態: 下記の限定 supplied-search reader/local asset と、限定 Q5 出力/URL 診断前提・opaque Q6/Q11 transport、および [spec24.2](../../../spec/ja/24.documentation_generation.md#242-相互参照とハイパーリンク) 採用済み Q3 href interface ①を除き提案。[限定前提 interface](../en/render_prerequisites.md#identity-and-allocation-handoffs) は既存 M/I/D と search/補助 wire 定義を採用するが、完全 producer と Doc13 全体の整合採用は別途 gate される。Q3 は相対 href の percent-UTF8 encoding と厳密な FQN DOM id を採用し、[限定 Q3 source-view/行定義](#q3-source-view-and-line-routing-definition) は限定 source-view 前提としてのみ採用し、限定[共同 Q4/MT summary 定義](#joint-q4mt-summary-definition)は consumer text 投影だけを定め、限定 [comment/tag safe-flow handoff](#adopted-comment-and-tag-safe-flow-handoff) と [UsedBy handoff](#adopted-usedby-safe-flow-handoff) を採用し、残る Doc13 render/wire 選択は gate 内。本状態は以下の矛盾する候補・表表記に優先し、完全 page producer や schema 登録は許可しない。
 別途 [限定的な G1 identity 引渡し](./render_prerequisites.md#採用済み-g1-identity-binding) を採用するが、render/wire interface の採用を意味しない。
 
+## Source declaration index
+
+[ソース文書コマンド](../../mizar-driver/ja/cli.md#source-documentation)は Resolver のロック済み公開宣言一覧をローカル HTML 索引として表示する。パッケージ名と版、モジュール、公開ヘッダー、種別を示し、元のラベルが一意に対応した場合のみ使う。パッケージ内のソースファイルへ相対パスでリンクする。1 始まりの行番号を表示し、UTF-8 バイトの半開区間を保持する。不完全な一覧、再公開、読み込みマップが必要な正規化、所有者の不一致は拒否する。検証状態は不明で逆引用は利用できない。公開物を読まず、公開物の拒否時にも代替経路にしない。検証済みコメントの対応付け、項目アンカー、検索には従来の生成元が必要。
+
 ## Adopted Opaque Math Transport
 Doc11 Q6/Q7/Q12 と Doc13 Q6/Q11 の opaque-client 部分だけを採用する。[英語の所有定義](../en/render.md#adopted-opaque-math-transport)が正本。[runtime](./math.md) と連携する `render::opaque_math_fragments` は ParsedComments を借用し、Doc8 block/occurrence 順に fragment を出す。MathRange interior segment のみを順に連結し、target/publication、outer range、独立 map は同じ ordinal の元入力に保持する。unavailable/不正範囲は拒否し、available-empty は空のままとする。page renderer/provenance schema は作らない。
 inline span/display div の属性順は class、data-mizar-block、data-mizar-occurrence、data-mizar-display、data-mizar-tex。ordinal は unpadded decimal、payload は lowercase hex UTF-8 とし、entity/newline/NUL を正確に運ぶ。role=status と code 子要素を持つ pending fallback は HTML metacharacter を escape し、HTML が保存できない control を可視の `\u{hex}` とする。client fallback は元 payload の textContent を使い、payload から実行 source/innerHTML/URL を作らない。

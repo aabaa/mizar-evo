@@ -34,6 +34,11 @@ protocol conversion into the CLI.
 
 When implementing citation edits, preserve computed steps with validated executable/dependency, input/result and trust/replay provenance. Never replace them with algorithm-name citations or fabricate kernel witnesses/used_axioms (§23.5.2).
 
+## Source documentation
+
+Run `mizar doc [--workspace PATH] [--locked] [--offline]` at a Cargo root with one Mizar 2026 package, local modules and no Mizar dependencies. Both lock and offline constraints always apply. With both binaries installed together, `cargo mizar doc --locked --offline` selects the current root.
+Driver captures a disk snapshot and dispatches the [source index](../../mizar-doc/en/render.md#source-declaration-index) through a request-local registry. After staging it rechecks Cargo membership, input hashes, [destination](../../mizar-build/en/planner.md#cargo-package-identity) and every resolved interface. A successful directory rename installs `index.html` and prints its path. Move existing output aside before regenerating. Invalid options exit 2 and generation errors exit 1. The build-only batch API has no Doc owner.
+
 ## Cargo staging prototype
 
 Run `cargo mizar check` (`verify`), `diagnostics` or `build` at a Cargo

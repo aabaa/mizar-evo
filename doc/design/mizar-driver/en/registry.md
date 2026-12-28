@@ -137,7 +137,7 @@ their real owning crate exposes an adapter seam.
 | `AtpService` | 13 | `mizar-atp` | Explicit bounded [AtpSolve](frontend_adapter.md#scheduled-source-theorem-atp-solve) and opt-in [guarded Vampire BackendRun](frontend_adapter.md#scheduled-guarded-vampire-backend) are available; general ATP/policy/evidence integration remains `external_dependency_gap`. |
 | `KernelService` | 14 | `mizar-kernel`/`mizar-proof` | Explicit [local candidate checking](frontend_adapter.md#scheduled-source-theorem-candidate-check), [actual Vampire candidate checking](frontend_adapter.md#scheduled-guarded-vampire-backend) and [genuine reflexivity status](frontend_adapter.md#genuine-reflexivity-kernel-status-service) have separate bounded profiles; general acceptance integration remains owner work. |
 | `ArtifactService` | 15 | `mizar-artifact` plus producer seams | Explicit bounded source theorem and genuine reflexivity FILE/Artifact commits are available; full emission remains `external_dependency_gap`, with no registry-minted publication token. |
-| `DocExtractionService` | 16 | `mizar-doc` | `deferred`: a registered phase-16 extraction service remains unavailable. |
+| `DocExtractionService` | 16 | `mizar-doc` | The [source command](cli.md#source-documentation) registers a request-local `SourceDocumentation` output for the exact package and snapshot. General post-commit service remains `deferred`. |
 
 The Rust registry uses `mizar-build::task_graph::PipelinePhase` as its concrete
 phase key. Some `PipelinePhase` variants intentionally group architecture
