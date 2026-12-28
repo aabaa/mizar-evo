@@ -94,7 +94,9 @@ Current behavior:
 - task-9 primary-term parsing diagnoses malformed term-list and primary-term
   syntax with `MalformedTermExpression`. Pure missing term arguments insert
   `MissingTerm`; malformed non-empty tails may use `SkippedToken` recovery
-  owned by the nearest term node. Parenthesized, application, set-enumeration,
+  owned by the nearest term node. Both the term list and its malformed tail
+  stop before reserved `end` so the enclosing block keeps its closing token.
+  Parenthesized, application, set-enumeration,
   and reserved bracket-functor delimiters that reach synchronization before the
   expected closer get `MalformedTermExpression`, a secondary opener anchor, and
   `UnmatchedOpeningDelimiter` recovery under the nearest term node. A
