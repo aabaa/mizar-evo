@@ -1758,3 +1758,80 @@ fn authenticated_public_lemma_doc_and_definition() {
     assert_eq!(imported_location(&mut editor, caller, 30), Value::Null);
     editor.shutdown();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn open_forwarder_disk_switch_invalidates_imported_definitions() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("ridge");
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "ridge",
+            "0.1.0",
+            "[workspace]\nexclude=['low','high']\n[dependencies]\ntrail={path='trail'}",
+        ),
+        (
+            "trail",
+            "trail",
+            "0.2.0",
+            "[dependencies]\na={package='slope',path='../low'}\nb={package='slope',path='../high'}",
+        ),
+        ("low", "slope", "1.0.0", ""),
+        ("high", "slope", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='ridge'\nversion='0.1.0'\ndependencies=['trail']\n[[package]]\nname='trail'\nversion='0.2.0'\ndependencies=['slope 1.0.0','slope 2.0.0']\n[[package]]\nname='slope'\nversion='1.0.0'\n[[package]]\nname='slope'\nversion='2.0.0'\n").unwrap();
+    fs::write(
+        root.join("trail/src/pass.miz"),
+        "import .fork as Fork; export Fork;",
+    )
+    .unwrap();
+    let caller = "import trail.pass as Way;\ntheorem Path: 2 = 2 by Way.Peak, Way.Base;";
+    let fork = "import a.rock as A, b.rock as B; export A;";
+    let rock = "public theorem Base: 2 = 2 proof thus 2 = 2; end;\npublic lemma Peak: 2 = 2 proof thus 2 = 2 by Base; end;";
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let documents = [
+        ("src/path.miz", caller),
+        ("trail/src/fork.miz", fork),
+        ("low/src/rock.miz", rock),
+        ("high/src/rock.miz", rock),
+    ];
+    for (file, text) in documents {
+        fs::write(root.join(file), text).unwrap();
+    }
+    editor.initialize(json!(format!("file://{}", root.display())));
+    for (file, text) in documents {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri(file),"languageId":"mizar","version":1,"text":text}
+            }}),
+        ));
+    }
+    editor.assert_silent();
+    let client = uri("src/path.miz");
+    for (column, line) in [(27, 1), (37, 0)] {
+        assert_eq!(
+            imported_location(&mut editor, &client, column),
+            json!({"uri":uri("low/src/rock.miz"),"range":{
+                "start":{"line":line,"character":7},
+                "end":{"line":line,"character":rock.lines().nth(line).unwrap().len()}
+            }})
+        );
+    }
+    // The open buffer still selects A, but the saved closure now forwards B.
+    fs::write(
+        root.join("trail/src/fork.miz"),
+        fork.replace("export A", "export B"),
+    )
+    .unwrap();
+    assert_eq!(imported_location(&mut editor, &client, 27), Value::Null);
+    assert_eq!(imported_location(&mut editor, &client, 37), Value::Null);
+    editor.shutdown();
+}

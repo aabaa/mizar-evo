@@ -158,7 +158,9 @@ impl ImportedDefinitions {
                         return None;
                     }
                     captured.insert(unit.source_id, loaded.source_id);
-                } else if dependencies
+                }
+                // Open buffers also depend on the saved bytes witnessed by Resolver.
+                if dependencies
                     .insert(unit.file_path.clone(), unit.source_text.clone())
                     .is_some_and(|previous| previous != unit.source_text)
                 {
@@ -187,7 +189,7 @@ impl ImportedDefinitions {
         publication.current().then_some(publication)
     }
 
-    /// Revalidate non-editor inputs. Open document changes invalidate the whole
+    /// Revalidate all disk inputs. Open document changes invalidate the whole
     /// publication in the host, including changes to an intermediate re-export.
     fn current(&self) -> bool {
         self.manifests.iter().all(|(root, digest)| {
