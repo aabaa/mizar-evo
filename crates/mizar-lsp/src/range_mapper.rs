@@ -86,6 +86,10 @@ pub fn lsp_range_from_open_buffer(
         }
         None => loaded,
     };
+    raw_lsp_range(text, original)
+}
+
+pub(crate) fn raw_lsp_range(text: &str, original: TextRange) -> Result<LspRange, RangeMapError> {
     let [start, end] = [original.start, original.end].map(|offset| {
         let (mut line, mut line_start, mut content_end) = (0, 0, text.len());
         let mut scalars = text.char_indices().peekable();

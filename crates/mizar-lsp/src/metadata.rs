@@ -23,21 +23,48 @@ impl Server {
                 return None;
             }
             let byte = super::completion::byte_offset(self.document(uri)?.1, position)?;
-            let (loaded, origin, target) =
+            let (map, origin, target) =
                 publication.definition(uri, byte, |uri, version, text| {
                     self.document(uri)
                         .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
                 })?;
-            let SourceOriginInput::OpenBuffer { uri, .. } = origin else {
-                return None;
+            let (uri, range) = match &origin {
+                SourceOriginInput::OpenBuffer { uri, .. } => (
+                    uri.clone(),
+                    lsp_range_from_open_buffer(map, None, &origin, target).ok()?,
+                ),
+                SourceOriginInput::Disk { path } => {
+                    use std::fmt::Write;
+
+                    if self.closed_sources.contains(path) {
+                        return None;
+                    }
+                    let mut uri = String::from("file://");
+                    for byte in path.to_str()?.bytes() {
+                        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+                            uri.push(char::from(byte));
+                        } else {
+                            write!(uri, "%{byte:02X}").ok()?;
+                        }
+                    }
+                    if mizar_session::source::file_path_from_document_uri(&uri).as_ref()
+                        != Some(path)
+                    {
+                        return None;
+                    }
+                    map.validate_range(target).ok()?;
+                    let range = crate::range_mapper::raw_lsp_range(
+                        map.source(),
+                        mizar_session::TextRange {
+                            start: target.start,
+                            end: target.end,
+                        },
+                    )
+                    .ok()?;
+                    (uri, range)
+                }
+                _ => return None,
             };
-            let range = lsp_range_from_open_buffer(
-                &loaded.line_map,
-                loaded.loading_map.as_ref(),
-                origin,
-                target,
-            )
-            .ok()?;
             return Some(json!({"uri":uri,"range":{
                 "start":{"line":range.start.line,"character":range.start.character},
                 "end":{"line":range.end.line,"character":range.end.character}

@@ -37,7 +37,7 @@ task15 の syntax-only token 増分 は、現在の open-buffer の正確な tex
 
 navigation は公開済み入力と既存の snapshot association を使い、未決の OpenBuffer artifact provenance/storage と Session SourceId encoding を前提としない。ここではそれらを決定しない。
 
-定義移動の増分は、選択した公開結果の compiler-bound theorem `by` occurrence から `textDocument/definition` を提供する。完全な endpoint/module/publication/export identity を ModuleSummary と照合し、他モジュールの対象では PublishedImportView の正確な可視 summary も要求する。対象には捕捉済み OpenBuffer と元 export range の変換が必要。欠落・曖昧・未対応・stale 入力は null とし、標準 Location では保持した stale provenance を表示できないため現在の位置として返さない。ローカルの producer は公開 theorem の参照を供給する。ロック済み Cargo ソースでは、Driver は import した theorem と lemma の `by` 参照先もソース情報として公開できる。Resolver が一意に解決した参照、認証済みの import と再エクスポートの閉包を通じた可視性、解決済みパッケージのバージョンを含む元の公開宣言の識別情報とバイト範囲を要求する。両端は同一捕捉内の保存内容と一致する OpenBuffer に結び付ける。転送元を含む文書の変更を受理したら無効化し、根拠が欠落または古い場合は返さない。この公開は証明や artifact の権限を与えない。一般の式の解決は保留する。
+定義移動の増分は、選択した公開結果の compiler-bound theorem `by` occurrence から `textDocument/definition` を提供する。完全な endpoint/module/publication/export identity を ModuleSummary と照合し、他モジュールの対象では PublishedImportView の正確な可視 summary も要求する。artifact の対象には捕捉済み OpenBuffer と元 export range の変換が必要。欠落・曖昧・未対応・stale 入力は null とし、標準 Location では保持した stale provenance を表示できないため現在の位置として返さない。ローカルの producer は公開 theorem の参照を供給する。ロック済み Cargo ソースでは、Driver は import した theorem と lemma の `by` 参照先もソース情報として公開できる。Resolver が一意に解決した参照、認証済みの import と再エクスポートの閉包を通じた可視性、解決済みパッケージのバージョンを含む元の公開宣言の識別情報とバイト範囲を要求する。参照元と開いている各ソースは、同一捕捉内の保存内容と一致する OpenBuffer に結び付ける。未開封の参照先では、Resolver が読み込んだディスク上のパス、正規化を要しない元バイト列、ソースマップを同じ捕捉に保持する。応答前にマニフェストと保存済み入力をすべて再確認する。検証済みの宣言範囲を UTF-16 に変換し、ファイル URI をパスに戻すと捕捉したパスに一致することを要求する。参照先を閉じた場合、他の文書が開いている間はそのファイルへのディスク経由の移動を抑止する。転送元を含む文書の変更を受理したら無効化し、根拠が欠落または古い場合は返さない。この公開は証明や artifact の権限を与えない。一般の式の解決は保留する。
 
 ## Test design
 

@@ -1835,3 +1835,64 @@ fn open_forwarder_disk_switch_invalidates_imported_definitions() {
     assert_eq!(imported_location(&mut editor, &client, 37), Value::Null);
     editor.shutdown();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unopened_prism_definitions_use_saved_owner_bytes() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("palette");
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let caller = "import cool.lens as Blue, warm.lens as Gold;\ntheorem Palette: 9 = 9 by Blue.Tint, Gold.Tint;\n";
+    let leaf = "::= 雪🌒 =:: public lemma Tint: 9 = 9 proof thus 9 = 9; end;\n";
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "palette",
+            "0.1.0",
+            "[workspace]\nexclude=['cobalt','ochre']\n[dependencies]\ncool={package='prism',path='cobalt'}\nwarm={package='prism',path='ochre'}",
+        ),
+        ("cobalt", "prism", "5.0.0", ""),
+        ("ochre", "prism", "6.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if dir.is_empty() {
+            fs::write(package.join("src/swatch.miz"), caller).unwrap();
+        } else {
+            fs::write(
+                package.join("src/lens.miz"),
+                "import .glass as Pane; export Pane;",
+            )
+            .unwrap();
+            let prefix = if dir == "ochre" { ":: amber\n" } else { "" };
+            fs::write(package.join("src/glass.miz"), format!("{prefix}{leaf}")).unwrap();
+        }
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='palette'\nversion='0.1.0'\ndependencies=['prism 5.0.0','prism 6.0.0']\n[[package]]\nname='prism'\nversion='5.0.0'\n[[package]]\nname='prism'\nversion='6.0.0'\n").unwrap();
+    let client = uri("src/swatch.miz");
+    editor.initialize(json!(format!("file://{}", root.display())));
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":client,"languageId":"mizar","version":1,"text":caller}
+        }}),
+    ));
+    editor.assert_silent();
+    // The lemma starts at byte 23, UTF-16 column 19, after the visibility marker.
+    for (column, dir, line) in [(32, "cobalt", 0), (43, "ochre", 1)] {
+        assert_eq!(
+            imported_location(&mut editor, &client, column),
+            json!({"uri":uri(&format!("{dir}/src/glass.miz")),"range":{
+                "start":{"line":line,"character":19},"end":{"line":line,"character":59}
+            }})
+        );
+    }
+    // Same length, declaration and location. Only the captured comment bytes differ.
+    fs::write(root.join("cobalt/src/glass.miz"), leaf.replace('雪', "冬")).unwrap();
+    assert_eq!(imported_location(&mut editor, &client, 32), Value::Null);
+    assert_eq!(imported_location(&mut editor, &client, 43), Value::Null);
+    editor.shutdown();
+}

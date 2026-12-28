@@ -30,7 +30,7 @@ pub struct ImportedDefinitions {
         SourceRange,
     )>,
     manifests: Vec<(std::path::PathBuf, Hash)>,
-    dependencies: HashMap<std::path::PathBuf, Arc<str>>,
+    dependencies: HashMap<std::path::PathBuf, mizar_frontend::source::SourceUnit>,
 }
 
 impl ImportedDefinitions {
@@ -120,7 +120,7 @@ impl ImportedDefinitions {
                 continue;
             }
             // Rebind ranges only across identical raw inputs, including every
-            // forwarding module. A disk-only source can never be a jump endpoint.
+            // forwarding module. Separate entry graphs can load the same file.
             let mut captured = HashMap::new();
             for view in graph.import_views() {
                 let module = view.module();
@@ -139,13 +139,27 @@ impl ImportedDefinitions {
                 };
                 if summary.module.package_version.as_deref() != Some(&key.version.to_string())
                     || summary.source_hash != unit.source_hash
+                    || unit.origin != mizar_session::SourceOrigin::Disk
+                    || &unit.package_id != module.package()
+                    || &unit.module_path != module.path()
                     || unit.edition != package.edition
                     || package.root.join(unit.normalized_path.as_str()) != unit.file_path
                     || unit.loading_map.is_some()
+                    || unit.line_map.source() != unit.source_text.as_ref()
                 {
                     return None;
                 }
-                if let Some((loaded, input)) = buffers.iter().find(|(loaded, _)| {
+                // Keep the Resolver's original path, bytes and source map together.
+                let saved = dependencies
+                    .entry(unit.file_path.clone())
+                    .or_insert_with(|| unit.clone());
+                if saved.source_text != unit.source_text
+                    || saved.package_id != unit.package_id
+                    || saved.module_path != unit.module_path
+                {
+                    return None;
+                }
+                let id = if let Some((loaded, input)) = buffers.iter().find(|(loaded, _)| {
                     loaded.package_id == unit.package_id && loaded.module_path == unit.module_path
                 }) {
                     let SourceOriginInput::OpenBuffer { text, .. } = &input.origin else {
@@ -154,25 +168,27 @@ impl ImportedDefinitions {
                     if text != &unit.source_text
                         || loaded.source_hash != unit.source_hash
                         || loaded.normalized_path != unit.normalized_path
+                        || loaded.loading_map.is_some()
                     {
                         return None;
                     }
-                    captured.insert(unit.source_id, loaded.source_id);
-                }
-                // Open buffers also depend on the saved bytes witnessed by Resolver.
-                if dependencies
-                    .insert(unit.file_path.clone(), unit.source_text.clone())
-                    .is_some_and(|previous| previous != unit.source_text)
-                {
-                    return None;
-                }
+                    loaded.source_id
+                } else {
+                    let (package, file) = inventory.get(&unit.file_path)?;
+                    if package.package_id != unit.package_id
+                        || crate::cli::module_path_from_source_relative(file)?
+                            != unit.module_path.as_str()
+                    {
+                        return None;
+                    }
+                    saved.source_id
+                };
+                captured.insert(unit.source_id, id);
             }
             for (mut site, owner, mut target) in rows {
                 site.source_id = *captured.get(&site.source_id)?;
-                if let Some(id) = captured.get(&target.source_id) {
-                    target.source_id = *id;
-                    definitions.push((site, owner, target));
-                }
+                target.source_id = *captured.get(&target.source_id)?;
+                definitions.push((site, owner, target));
             }
         }
         if definitions.is_empty()
@@ -194,21 +210,21 @@ impl ImportedDefinitions {
     fn current(&self) -> bool {
         self.manifests.iter().all(|(root, digest)| {
             mizar_build::planner::default_runtime_hash(root, None) == Some(*digest)
-        }) && self.dependencies.iter().all(|(path, text)| {
+        }) && self.dependencies.iter().all(|(path, unit)| {
             path.symlink_metadata().is_ok_and(|meta| meta.is_file())
                 && path.canonicalize().ok().as_ref() == Some(path)
-                && std::fs::read(path).ok().as_deref() == Some(text.as_bytes())
+                && std::fs::read(path).ok().as_deref() == Some(unit.source_text.as_bytes())
         })
     }
 
     /// Select one half-open citation in the original saved text. Return only
-    /// the associated OpenBuffer and its range, never a compiler symbol table.
+    /// the captured map, origin and range, never a compiler symbol table.
     pub fn definition(
         &self,
         uri: &str,
         byte: usize,
         is_current: impl Fn(&str, i64, &str) -> bool,
-    ) -> Option<(&LoadedSource, &SourceOriginInput, SourceRange)> {
+    ) -> Option<(&mizar_session::LineMap, SourceOriginInput, SourceRange)> {
         let mut source_id = None;
         for (loaded, input) in &self.buffers {
             let SourceOriginInput::OpenBuffer {
@@ -235,12 +251,22 @@ impl ImportedDefinitions {
         if hits.next().is_some() || !self.current() {
             return None;
         }
-        let (source, input) = self.buffers.iter().find(|(source, _)| {
+        if let Some((source, input)) = self.buffers.iter().find(|(source, _)| {
+            source.source_id == target.source_id
+                && &source.package_id == owner.module().package()
+                && &source.module_path == owner.module().path()
+        }) {
+            return Some((&source.line_map, input.origin.clone(), *target));
+        }
+        let source = self.dependencies.values().find(|source| {
             source.source_id == target.source_id
                 && &source.package_id == owner.module().package()
                 && &source.module_path == owner.module().path()
         })?;
-        Some((source, &input.origin, *target))
+        let origin = SourceOriginInput::Disk {
+            path: source.file_path.clone(),
+        };
+        Some((&source.line_map, origin, *target))
     }
 }
 

@@ -228,7 +228,7 @@ impl Server {
             // Locked Cargo sources have their own source-only publication. Keep the
             // native workspace diagnostic and artifact pipeline independent.
             if bridge.nonterminal
-                && self.documents.len() >= 2
+                && !self.documents.is_empty()
                 && let Ok(Some(root)) = self.native_workspace_root()
                 && std::path::Path::new(root.as_str())
                     .join("Cargo.lock")
