@@ -1,13 +1,16 @@
-"""Compare the saved #300 typed tree with #601's set antecedent only.
+"""Compare the saved #300 typed tree without admitting its definitions.
 
 Run with the #300 export directory and #601 tuple package directory.
-No unfolding, witness choice, theorem checking or admission (§§9.9, 14.4).
+Or use --branch EXPORT FORMAL_REPO for the fixed #362 guarded comparison.
+The emitted conditional is a separate checker input, never proof of the open
+statement or authority to use either definition (§§9.9, 14.4, 15.3).
 """
 
 import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -63,6 +66,115 @@ def project(rows, sources, statement):
     candidate_args, type_args = retained.values()
     assert candidate_args[9:] == [outer[9], outer[10], witnesses[0], outer[14]]
     assert type_args[8:] == witnesses[1:4]
+
+    if statement is None:
+        # A second simultaneous substitution, scoped to this support call.
+        definition = rows["2"]
+        params = definition[5].split(",")
+        assert json.loads(definition[6]) == [0, 1, 2]
+        assert rows[support][-1].split(",") == [f"{i}@{b}" for i, b in enumerate(params)]
+        arguments = [outer[7], outer[12], witnesses[4]]
+        for i, expected in enumerate(arguments):
+            _, tag, binding = rows[f"{support}.{i}"]
+            assert tag == "bound" and actuals.get(binding, binding) == expected
+        substitutions = dict(zip(params, arguments, strict=True))
+
+        def spelling(site):
+            file, a, b = site.split("@")[0].split(":")
+            return sources[file][int(a):int(b)]
+
+        # Keep both local L's in support distinct from the declaration site.
+        # Check the source binding before applying either simultaneous map.
+        uses = {}
+        for node, (location, tag, *args) in rows.items():
+            if tag != "bound":
+                continue
+            (binding,) = args
+            assert spelling(binding) == spelling(location)
+            parent = node.rsplit(".", 1)[0]
+            while "." in parent:
+                if (rows[parent][1] in ("Universal", "Existential")
+                        and binding in rows[parent][2].split(",")):
+                    break
+                parent = parent.rsplit(".", 1)[0]
+            else:
+                mapping = {"0": {}, "1": actuals, "2": substitutions}[parent]
+                if binding not in mapping:
+                    raise ValueError(f"out-of-scope binding at {location}")
+                binding = mapping[binding]
+            assert binding.split("@")[-1] == args[0].split("@")[-1]
+            uses[node] = binding
+
+        def instance(path, stop=None):
+            file, start, end = rows[path][0].split(":")
+            start = int(start)
+            end = int(rows[stop][0].split(":")[1] if stop else end)
+            text = sources[file][start:end]
+            edits = []
+            for node, binding in uses.items():
+                if node.startswith(path + "."):
+                    _, a, b = rows[node][0].split(":")
+                    if int(b) <= end:
+                        edits.append((int(a) - start, int(b) - start, spelling(binding)))
+            for a, b, name in sorted(edits, reverse=True):
+                text = text[:a] + name + text[b:]
+            return text.decode()
+
+        # Keep the entire outer binder list, the declaration context and
+        # seven whole clauses under one existential. Cite finiteness without
+        # unfolding fol_set_members or converting any object to a set.
+        selected = [support, before, contexts, direct, finite, union, extension]
+        header = instance(scope, scope + ".1")
+        projected = header + " &\n      ".join(map(instance, selected))
+        _, _, row, _ = conjuncts("2.0")
+        _, bound = conjuncts("0.0.1")
+        conditional = f"""theorem JointIntroductionRows:
+  {instance("0.0", "0.0.0")}{instance(prefix[1])} &
+    ({projected})
+  holds fol_set_members(static_keys) & fol_set_members(K) &
+    {instance(contexts)} &
+    {instance(row)} &
+    {instance(bound)}
+  by TrSupportDef, FolFiniteDef;
+"""
+        # Whole original declarations for the separate bounded check.
+        prelude = ""
+        for module, spans in {
+            "fol/syntax": [(8, 10), (24, 27), (172, 204), (213, 244), (252, 259)],
+            "source/types": [(36, 44)],
+            "source/definitions": [(11, 22)],
+            "source/proof_obligations": [(13, 17), (65, 74)],
+            "source/staged_origins": [(10, 18), (40, 52)],
+        }.items():
+            lines = sources[f"formal/{module}.miz"].decode().splitlines(True)
+            for first, last in spans:
+                prelude += "".join(lines[first - 1:last])
+        return {
+            "original": instance("0"),
+            "outer": outer,
+            "guard_actuals": actuals,
+            "hypothetical_body": instance("1.0"),
+            "prefix": prefix,
+            "tuple": {
+                "scope": scope, "bindings": witnesses, "clauses": clauses,
+                "support": {
+                    "call": support, "actuals": substitutions,
+                    "hypothetical_body": instance("2.0"),
+                    "row_scopes": {p: r[2].split(",") for p, r in rows.items()
+                                   if p.startswith("2.") and r[1] == "Existential"},
+                },
+            },
+            "effective_bindings": uses,
+            "residual": {
+                "definition_forward": [(guard[0], intro[0]), (rows[support][0], definition[0])],
+                "stamp_and_stage": [prefix[0], prefix[2]],
+                "typed_calls": retained,
+                "goals": list(map(instance, conjuncts("0.0.1"))),
+                "TrLedgerDef": "no checked root in this export",
+            },
+            "projected_clauses": selected,
+            "checker_input": prelude + conditional,
+        }
 
     # Read #601's thirteen parameter positions and stop at the implication.
     header, separator, _ = statement.partition(b"being set st")
@@ -142,17 +254,43 @@ def project(rows, sources, statement):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("comparison requires assertions")
-    export, package = map(Path, sys.argv[1:])
+    branch = sys.argv[1:2] == ["--branch"]
+    export, package = map(Path, sys.argv[2:] if branch else sys.argv[1:])
     inventory = pinned(
         export / "inventory.sha256",
         "25bc3b5fd79317ec5745961f55ebfe215adf38812fc11ce34d642b9261f75f9d",
     )
-    sources = {p: pinned(export / p, h) for h, p in map(str.split, inventory.decode().splitlines())}
     data = pinned(
         export / "comparison.out",
         "61e4ed9d996c2d626c9cee181d4b7d118e2d79c5319a96f969567beb072499a0",
     )
     rows = {key: row for key, *row in (line.split("\t") for line in data.decode().splitlines())}
+    files = list(map(str.split, inventory.decode().splitlines()))
+    if branch:
+        revision = "673ea5d60fc8c5e04afbcdacbc7f9e67088fe797"
+        sources = {}
+        for h, p in files:
+            source = subprocess.check_output(["git", "-C", package, "show", f"{revision}:{p}"])
+            if hashlib.sha256(source).hexdigest() != h:
+                raise ValueError(f"changed original {p}")
+            sources[p] = source
+        result = project(rows, sources, None)
+        # The final k in L cannot use the direct row's identically named
+        # dependency set. Both are set binders from the same definition.
+        direct, indirect = result["tuple"]["support"]["row_scopes"].values()
+        assert (len(direct), len(indirect)) == (5, 6)
+        use = "formal/source/proof_obligations.miz:3050:3051"
+        (node,) = (p for p, r in rows.items() if r == [use, "bound", indirect[4]])
+        try:
+            project(rows | {node: [use, "bound", direct[3]]}, sources, None)
+        except ValueError as error:
+            assert str(error) == f"out-of-scope binding at {use}"
+            print("Sibling row rejected:", error, file=sys.stderr)
+        else:
+            raise AssertionError("mixed support rows")
+        print(json.dumps(result, indent=2))
+        sys.exit()
+    sources = {p: pinned(export / p, h) for h, p in files}
     pinned(
         package / "src/fol/syntax.miz",
         "57b2958f4ad209bca807fe1a98508fca7adb136460ad7aa90fc767afe12a7ed9",
