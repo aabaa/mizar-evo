@@ -105,6 +105,27 @@ import した構造体の一意な識別子に解決する。非公開宣言は�
 選択、構造体から set への変換を拒否する。証明、事実、引用、成果物、キャッシュ、
 実行の根拠を与えず、ロック済みグラフの検査も変更しない。
 
+#299 の `compare_original_formulas` は原本パス、ラベル、宣言範囲で公開の
+`open theorem` の命題と述語の定義式を選ぶ（§§9.9, 14.3–5, 14.7, 16.7.1）。
+括弧、全称量化の条件、存在量化のスコープ、型付き束縛位置、原始所属、
+フィールド選択と各適用の記述順から仮引数への対応を含む式全体を保持する。
+先行する自モジュールの宣言と直接 import した公開宣言から適用先を解決し、
+非公開の適用先、型の欠落、未対応の部分式、所属の右辺が set でない場合を
+拒否する。他の定義本体や証明部は根拠を与えない。
+
+Formal `fd43b57` の `TrDefinitionDeclarationBoundary` の条件は
+`TrDefinitionIntroductionDef` のスロット 0,2,3,1,4 から 14 の順に対応する
+（`goals` は `M`）。存在量化内の `TrSupportDef` の `O,D,K` には
+`O,static_keys,stat` が対応する。第一の目標には末尾の同値式の右から左への
+含意で各静的キーが `stat` に属することを示し、導入条件から
+`L.declaration_event` への所属を導く必要がある。第二の目標は導入定義自身の
+`K` と `L.extension_event` に関する末尾の条件に対応する。いずれも未解決である。
+checker のロック済み定義のリプレイは通常の定理ヘッダーを要求し、
+`tr_declaration_stamp` のような構造体引数を持つ関手を受け付けない。
+さらに同関手の本体は set 引数の `fol_pair` に構造体を渡す
+（staged_origins.miz 85–86）。照合結果をリプレイ、受理、引用、成果物、
+キャッシュ、資格判定には使わない。
+
 ## 入力
 
 - `SurfaceAst` の import / export directive node。source range、source order、
