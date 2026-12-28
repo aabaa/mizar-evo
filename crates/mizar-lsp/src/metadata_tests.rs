@@ -839,6 +839,50 @@ fn two_buffer_recapture_separates_citation_navigation_from_edited_diagnostics() 
 }
 
 #[test]
+fn spaced_citation_qualifier_does_not_expose_a_retained_local_label() {
+    let source = concat!(
+        "theorem Cobalt: for U being set holds U = U proof let U be set; thus U = U; end;\n",
+        "theorem Quartz: for V being set holds V = V proof let V be set; thus V = V by          Cobalt; end;\n",
+    );
+    let mut fixture = definition_fixture(source, true, VerifierPolicy::development());
+    let uri = fixture.sources[0].2.clone();
+    let cursor = definition_position(source, source.rfind("Cobalt").unwrap() + "Co".len());
+    for (version, prefix) in [(3, "Co"), (4, "Absent.Co"), (5, "Absent . Co")] {
+        // Keep the cursor at the same valid coordinate in the retained publication.
+        let slot = "         Co";
+        let edited = source.replace(slot, &format!("{prefix:>width$}", width = slot.len()));
+        fixture.did_change_text(&uri, version, edited);
+        let response = fixture
+            .server
+            .handle_message_with_metadata(
+                json!({"jsonrpc":"2.0", "id":"quartz", "method":"textDocument/completion",
+                "params":{"textDocument":{"uri":uri},
+                    "position":{"line":cursor.line,"character":cursor.character}}}),
+                &fixture.driver,
+                &fixture.snapshots,
+            )
+            .unwrap();
+        assert_eq!(response["id"], "quartz");
+        let items = response["result"].as_array().unwrap();
+        if prefix == "Co" {
+            assert_eq!(items.len(), 1);
+            let local = &items[0];
+            assert_eq!(local["label"], "Cobalt");
+            assert_eq!(local["data"]["accessPath"], "Cobalt");
+            assert!(
+                local["detail"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(&format!("stale_artifact: Source: {uri} (version 2)\n"))
+            );
+            assert!(local.get("textEdit").is_none() && local.get("range").is_none());
+        } else {
+            assert!(items.is_empty(), "{prefix} leaked {items:?}");
+        }
+    }
+}
+
+#[test]
 fn genuine_definition_publication_has_a_compiler_bound_citation() {
     let mut fixture = definition_fixture(DEFINITION_SOURCE, true, VerifierPolicy::development());
     let uri = fixture.sources[0].2.clone();

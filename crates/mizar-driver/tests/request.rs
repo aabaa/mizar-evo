@@ -883,6 +883,109 @@ mod q1_comments {
     }
 
     #[test]
+    fn doc_link_warnings_point_inside_code_delimiters() {
+        use mizar_diagnostics::failure_record::DiagnosticPrimaryLocation;
+        use mizar_doc::{
+            allocations::{DocAllocationTable, validate_doc_allocations},
+            comments::{CommentTarget, attach_comments},
+            doc_build::*,
+            links::DocReferenceClassification::Label,
+            markdown::parse_comments,
+            render::comment_fragments,
+        };
+
+        let text = "::: café `Missing` and ``Absent`` and [other](Unknown)\n";
+        let mut f = Fixture::new(text, None);
+        let frontend = f.frontend(0);
+        f.capture(0, &frontend);
+        let root = f.emission_root();
+        let commit = f.emit(&root, "links.mizir.json").unwrap().unwrap();
+        let snapshot = f.session.captured().snapshot();
+        let output_dir = f.files.root().join("doc-output");
+        let plans = build_doc_plans(
+            &f.snapshots,
+            f.session.request().id,
+            snapshot.id,
+            &snapshot.workspace_root,
+            &DocBuildRequest {
+                profile: Phase16Profile {
+                    render_docs: true,
+                    extract_code: false,
+                    fail_on_doc_warnings: false,
+                    fail_on_extraction_warnings: false,
+                    include_private_docs: false,
+                },
+                publications: vec![DocPublicationRequest {
+                    package: commit.manifest().package.clone(),
+                    expected_manifest_hash: validated_manifest(&root).artifact_hash,
+                    artifact_root: root,
+                    output_dir: output_dir.clone(),
+                    source_bundle: None,
+                    dependency_indexes: None,
+                    import_order: Default::default(),
+                }],
+            },
+        )
+        .unwrap();
+        let inputs =
+            authenticate_doc_imports(&f.snapshots, &snapshot.workspace_root, &plans[0], &[], &[])
+                .unwrap();
+        let allocations = validate_doc_allocations(
+            &inputs,
+            &output_dir,
+            "link-spec",
+            DocAllocationTable {
+                output_root: output_dir.clone(),
+                coverage: DocImportCoverage::Unavailable,
+                pages: vec![],
+                sections: None,
+            },
+        )
+        .unwrap();
+        let source = &f.session.captured().native_sources().unwrap()[0].1;
+        let attached = attach_comments(
+            &plans[0],
+            &f.retained(0).artifact.artifact.module,
+            Some(source),
+        )
+        .unwrap();
+        let parsed = parse_comments(&attached, &[]);
+        let (_, links) = comment_fragments(
+            &parsed,
+            CommentTarget::Module,
+            &inputs,
+            &authenticate_doc_direct_by(&inputs, &[]).unwrap(),
+            &allocations,
+            "link-spec",
+            &[vec![Label; 3]],
+        )
+        .unwrap();
+        let spans = links
+            .warnings
+            .iter()
+            .filter_map(|warning| match warning.primary_location() {
+                DiagnosticPrimaryLocation::Span(span) => {
+                    assert_eq!(warning.code().to_string(), "W0414");
+                    assert!(warning.secondary_spans().is_empty());
+                    Some(span.range())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            spans,
+            ["Missing", "Absent", "Unknown"].map(|label| {
+                let start = text.find(label).unwrap();
+                mizar_session::SourceRange {
+                    source_id: source.source_id,
+                    start,
+                    end: start + label.len(),
+                }
+            })
+        );
+    }
+
+    #[test]
     fn doc13_coordinates_genuine_commented_publication_preserves_native_bytes() {
         use mizar_artifact::direct_by::{DirectByTarget, project_frontend_direct_by};
         use mizar_doc::doc_build::*;
