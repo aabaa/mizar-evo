@@ -5648,6 +5648,25 @@ fn transparent_alias_binds_lexically_and_rejects_escaping_dependencies() {
 }
 
 #[test]
+fn transparent_alias_keeps_the_local_domain_binder_through_two_aliases() {
+    let w = Workspace::new();
+    let producer = "definition
+        let L be type; let R be type;
+        type Frozen = R; type Layer = Frozen;
+        let v be Layer;
+        public type Carry[L,R,v] = Layer;
+    end;";
+    let client = "import old.types as lib;
+        theorem UseCarry: for z being set for q being lib.Carry[object,set,z] holds z in q;";
+    assert_eq!(check_alias(&w, producer, client), Ok(1));
+    let wrong = client.replace("z being set", "z being object");
+    assert_eq!(
+        check_alias(&w, producer, &wrong).unwrap_err(),
+        "checker.alias.domain"
+    );
+}
+
+#[test]
 fn transparent_alias_cycles_visibility_and_source_order() {
     let w = Workspace::new();
     let client = ALIAS_CLIENT.replace("lib.Tagged[set,x]", "lib.Exposed");
