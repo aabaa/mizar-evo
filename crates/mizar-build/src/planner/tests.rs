@@ -3134,6 +3134,127 @@ mod cargo_workspace {
     }
 
     #[test]
+    fn target_aliases_use_exact_activation_and_normal_kind() {
+        let f = Fixture::new();
+        f.package("other", "evo_foundation", 6, "[lib]\nname='orbit_index'");
+        f.package("tools", "tools", 2, "");
+        f.write("tools/src/report.miz", MATH);
+        for (features, error) in [
+            ("'dep:orbit_index','orbit-index?/native'", None),
+            (
+                "'dep:orbit-index','orbit_index?/native'",
+                Some("invalid or ambiguous Mizar dependency root: orbit-index"),
+            ),
+            (
+                "'dep:orbit_index','dep:orbit-index'",
+                Some("ambiguous Cargo dependency root"),
+            ),
+        ] {
+            f.manifest(&format!(
+                "[features]\ndefault=[{features}]\n\
+                 [target.'cfg(target_pointer_width = \"32\")'.dependencies]\n\
+                 evo_foundation={{path='other'}}\n\
+                 orbit_index={{package='evo_foundation',path='foundation',optional=true}}\n\
+                 orbit-index={{package='evo_foundation',path='foundation',optional=true}}\n\
+                 [build-dependencies]\nbuild-only={{package='tools',path='tools'}}"
+            ));
+            f.lock();
+            if let Some(error) = error {
+                let reason = f.read().unwrap_err();
+                assert!(reason.starts_with(error), "{reason}");
+                continue;
+            }
+            let packages = f.read().unwrap();
+            let roots = &importer(&packages).dependencies;
+            assert_eq!(roots.len(), 1);
+            let key = &roots["orbit_index"];
+            assert_eq!(packages[key].root, f.0.join("foundation"));
+            assert_eq!(key.source, packages[key].package_id.as_str());
+        }
+    }
+
+    #[test]
+    fn coincident_library_names_bind_before_native_filtering() {
+        use serde_json::json;
+
+        let f = Fixture::new();
+        f.package("other", "evo_foundation", 1, "[lib]\nname='native_base'");
+        // Model two checkouts without fetching a repository. Only the
+        // declared sources distinguish these otherwise identical candidates.
+        let source_a = "git+file:///synthetic/first?branch=stable";
+        let source_b = "git+file:///synthetic/second?branch=stable";
+        let checkout = |dir: &str, id: &str, source: &str| {
+            json!({
+                "id": id, "name": "evo_foundation", "version": "1.0.0",
+                "source": format!("{source}#{}", "a".repeat(40)),
+                "manifest_path": f.0.join(dir).join("Cargo.toml"),
+                "targets": [{"kind": ["lib"], "name": "native_base"}],
+                "dependencies": [], "features": {}
+            })
+        };
+        let declaration = |source: &str, rename: Option<&str>| {
+            json!({"name": "evo_foundation", "source": source, "req": "^1",
+                "rename": rename, "optional": false})
+        };
+        let mut graph = json!({
+            "workspace_root": f.0, "workspace_members": ["owner"],
+            "packages": [
+                checkout("other", "native", source_a),
+                checkout("foundation", "math", source_b),
+                {"id": "owner", "name": "evo_stdlib", "version": "1.0.0",
+                 "manifest_path": f.0.join("Cargo.toml"), "features": {}, "targets": [],
+                 "dependencies": [declaration(source_a, None),
+                                  declaration(source_b, Some("native_base"))]}
+            ],
+            "resolve": {"nodes": [
+                {"id": "owner", "features": [], "deps": [
+                    {"name": "native_base", "pkg": "math", "dep_kinds": [{"kind": null}]},
+                    {"name": "native_base", "pkg": "native", "dep_kinds": [{"kind": null}]}
+                ]},
+                {"id": "math", "features": [], "deps": []},
+                {"id": "native", "features": [], "deps": []}
+            ]}
+        });
+        let read = |graph: &serde_json::Value| {
+            crate::planner::cargo_workspace_from_metadata(
+                &f.0,
+                &Version::new(1, 2, 3),
+                serde_json::to_vec(graph).unwrap(),
+            )
+        };
+        let packages = read(&graph).unwrap();
+        assert_eq!(packages.len(), 2);
+        let roots = &importer(&packages).dependencies;
+        assert_eq!(roots.len(), 1);
+        let key = &roots["native_base"];
+        assert_eq!(key.source, format!("{source_b}#{}", "a".repeat(40)));
+        assert_eq!(packages[key].package_id.as_str(), "math");
+
+        let mut patched = graph.clone();
+        patched["packages"][2]["dependencies"][0]["source"] = json!("registry+file:///local");
+        assert_eq!(read(&patched).unwrap(), packages);
+        patched["packages"][2]["dependencies"][1]["source"] = json!("git+file:///third");
+        assert_eq!(
+            read(&patched).unwrap_err(),
+            "unresolved Cargo dependency roots"
+        );
+
+        graph["packages"][2]["dependencies"][0]["rename"] = json!("native-base");
+        assert_eq!(read(&graph).unwrap(), packages);
+        graph["packages"][2]["dependencies"][0]["rename"] = json!("native_base");
+        graph["packages"][2]["dependencies"][1]["rename"] = json!("native-base");
+        assert_eq!(
+            read(&graph).unwrap_err(),
+            "invalid or ambiguous Mizar dependency root: native-base"
+        );
+        graph["packages"][2]["dependencies"] = json!([declaration(source_b, Some("native_base"))]);
+        assert_eq!(
+            read(&graph).unwrap_err(),
+            "missing Cargo dependency spelling"
+        );
+    }
+
+    #[test]
     fn aliases_and_features_do_not_rekey_or_admit_native_roots() {
         let f = Fixture::new();
         f.package("native", "rust-only", 1, "");

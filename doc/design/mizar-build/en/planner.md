@@ -15,9 +15,13 @@ Cargo package ID, scoped to that checkout. Join by that ID throughout the
 graph and preserve it for Session. Matching keys alone cannot establish
 unchanged content or context across snapshots.
 
-Each importer maps exact dependency spellings to keys. A path dependency
-can supply a spelling only for the resolved package whose manifest directory
-matches that path, even when Rust library names coincide. Renames, Rust
+For each Mizar importer, associate active normal declarations with Cargo
+edges by target condition, package, version requirement and source before
+excluding Rust-only libraries. A path must match the manifest directory.
+Account for direct sources before accepting a uniquely determined Cargo
+redirect. Rust library names and normalized aliases only narrow candidates.
+Require an unambiguous match in both directions, then validate the original
+Mizar dependency spellings and map them to resolved keys. Renames, Rust
 library names, features and API comparison pairs never enter a key.
 Defer module visibility to Resolve. Reject invalid or ambiguous source
 roots including collisions with the implicit `core` binding.

@@ -877,58 +877,7 @@ pub fn read_cargo_workspace(
     root: &WorkspaceRoot,
     toolchain: &Version,
 ) -> Result<BTreeMap<CargoPackageKey, CargoPackage>, String> {
-    use crate::module_index::{is_language_identifier, native_source_files};
     use std::{fs, path::PathBuf, process::Command};
-
-    // Decode only the identity, edge and Mizar fields of metadata format 1.
-    #[derive(Deserialize)]
-    struct Metadata {
-        workspace_root: PathBuf,
-        packages: Vec<Package>,
-        resolve: Resolve,
-        workspace_members: Vec<String>,
-        metadata: Option<Extensions>,
-    }
-    #[derive(Deserialize)]
-    struct Package {
-        id: String,
-        name: String,
-        version: String,
-        source: Option<String>,
-        manifest_path: PathBuf,
-        metadata: Option<Extensions>,
-        dependencies: Vec<Dependency>,
-    }
-    #[derive(Deserialize)]
-    struct Extensions {
-        mizar: Option<serde_json::Value>,
-    }
-    #[derive(Deserialize)]
-    struct Dependency {
-        name: String,
-        rename: Option<String>,
-        path: Option<PathBuf>,
-        kind: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct Resolve {
-        nodes: Vec<Node>,
-    }
-    #[derive(Deserialize)]
-    struct Node {
-        id: String,
-        deps: Vec<Edge>,
-    }
-    #[derive(Deserialize)]
-    struct Edge {
-        pkg: String,
-        name: String,
-        dep_kinds: Vec<Kind>,
-    }
-    #[derive(Deserialize)]
-    struct Kind {
-        kind: Option<String>,
-    }
 
     let root: PathBuf = std::path::Path::new(root.as_str()).components().collect();
     if !fs::symlink_metadata(&root)
@@ -959,8 +908,82 @@ pub fn read_cargo_workspace(
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    let metadata: Metadata = serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("invalid Cargo metadata: {e}"))?;
+    cargo_workspace_from_metadata(&root, toolchain, output.stdout)
+}
+
+fn cargo_workspace_from_metadata(
+    root: &std::path::Path,
+    toolchain: &Version,
+    output: Vec<u8>,
+) -> Result<BTreeMap<CargoPackageKey, CargoPackage>, String> {
+    use crate::module_index::{is_language_identifier, native_source_files};
+    use std::{fs, path::PathBuf};
+
+    // Decode only the identity, edge and Mizar fields of metadata format 1.
+    #[derive(Deserialize)]
+    struct Metadata {
+        workspace_root: PathBuf,
+        packages: Vec<Package>,
+        resolve: Resolve,
+        workspace_members: Vec<String>,
+        metadata: Option<Extensions>,
+    }
+    #[derive(Deserialize)]
+    struct Package {
+        id: String,
+        name: String,
+        version: String,
+        source: Option<String>,
+        manifest_path: PathBuf,
+        metadata: Option<Extensions>,
+        dependencies: Vec<Dependency>,
+        features: BTreeMap<String, Vec<String>>,
+        targets: Vec<Target>,
+    }
+    #[derive(Deserialize)]
+    struct Target {
+        name: String,
+        kind: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Extensions {
+        mizar: Option<serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct Dependency {
+        name: String,
+        rename: Option<String>,
+        path: Option<PathBuf>,
+        source: Option<String>,
+        req: String,
+        optional: bool,
+        kind: Option<String>,
+        target: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Resolve {
+        nodes: Vec<Node>,
+    }
+    #[derive(Deserialize)]
+    struct Node {
+        id: String,
+        deps: Vec<Edge>,
+        features: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct Edge {
+        pkg: String,
+        name: String,
+        dep_kinds: Vec<Kind>,
+    }
+    #[derive(Deserialize)]
+    struct Kind {
+        kind: Option<String>,
+        target: Option<String>,
+    }
+
+    let metadata: Metadata =
+        serde_json::from_slice(&output).map_err(|e| format!("invalid Cargo metadata: {e}"))?;
     drop(output);
     if metadata.workspace_root != root {
         return Err("Cargo resolved a different workspace".into());
@@ -968,9 +991,13 @@ pub fn read_cargo_workspace(
 
     let workspace_policy =
         cargo_verification_settings(metadata.metadata.as_ref().and_then(|m| m.mizar.as_ref()))?;
+    let mut by_id = BTreeMap::new();
     let mut keys = BTreeMap::new();
     let mut packages = BTreeMap::new();
     for package in &metadata.packages {
+        if by_id.insert(&package.id, package).is_some() {
+            return Err("duplicate Cargo package identity".into());
+        }
         let path = &package.manifest_path;
         if !fs::symlink_metadata(path)
             .map_err(|e| e.to_string())?
@@ -1050,62 +1077,144 @@ pub fn read_cargo_workspace(
         if packages.insert(key.clone(), input).is_some() {
             return Err("duplicate Cargo package identity".into());
         }
-        keys.insert(&package.id, (key, directory));
+        keys.insert(&package.id, key);
     }
 
-    let nodes: BTreeMap<_, _> = metadata
-        .resolve
-        .nodes
-        .iter()
-        .map(|n| (&n.id, &n.deps))
-        .collect();
-    for package in &metadata.packages {
-        let Some((key, _)) = keys.get(&package.id) else {
-            continue;
-        };
-        let deps = nodes
-            .get(&package.id)
-            .ok_or("missing Cargo resolution node")?;
-        let inputs = packages.get_mut(key).ok_or("missing Cargo package")?;
-        // Cargo reports Rust library names and normalizes hyphens on edges.
-        // A different path dependency can use that same name as its alias.
-        let mut names = BTreeMap::new();
-        for dep in &package.dependencies {
-            if dep.kind.is_none() {
-                let rename = dep.rename.as_deref().unwrap_or_default().replace('-', "_");
-                names.insert(
-                    (&dep.name, dep.path.as_deref(), rename),
-                    dep.rename.as_ref().unwrap_or(&dep.name),
-                );
+    let mut nodes = BTreeMap::new();
+    for node in &metadata.resolve.nodes {
+        if nodes.insert(&node.id, node).is_some() {
+            return Err("duplicate Cargo resolution node".into());
+        }
+    }
+    for (id, key) in &keys {
+        let package = by_id[id];
+        let node = nodes.get(id).ok_or("missing Cargo resolution node")?;
+        // Cargo can repeat a kind/target for aliases sharing one Rust name.
+        // Keep every resolved package here, including native-only libraries.
+        let mut edges = Vec::new();
+        for edge in &node.deps {
+            let targets: BTreeSet<_> = edge
+                .dep_kinds
+                .iter()
+                .filter(|k| k.kind.is_none())
+                .map(|k| &k.target)
+                .collect();
+            for target in targets {
+                let resolved = by_id.get(&edge.pkg).ok_or("missing Cargo dependency")?;
+                edges.push((edge, *resolved, target));
             }
         }
-        for edge in *deps {
-            let Some((target, directory)) = keys.get(&edge.pkg) else {
-                continue;
-            };
-            if !edge.dep_kinds.iter().any(|k| k.kind.is_none()) {
+
+        // Activated features include implicit dep:name entries. A weak
+        // name?/feature reference does not activate an optional dependency.
+        let enabled: BTreeSet<_> = node
+            .features
+            .iter()
+            .filter_map(|feature| package.features.get(feature))
+            .flatten()
+            .filter_map(|item| {
+                item.strip_prefix("dep:")
+                    .or_else(|| item.split_once('/').map(|(name, _)| name))
+            })
+            .filter(|name| !name.ends_with('?'))
+            .collect();
+        let mut names = vec![None; edges.len()];
+        let mut redirects = Vec::new();
+        for dep in &package.dependencies {
+            let name = dep.rename.as_ref().unwrap_or(&dep.name);
+            if dep.kind.is_some() || (dep.optional && !enabled.contains(name.as_str())) {
                 continue;
             }
-            let &name = [Some(*directory), None]
-                .into_iter()
-                .find_map(|path| {
-                    names
-                        .get(&(&target.name, path, edge.name.clone()))
-                        .or_else(|| names.get(&(&target.name, path, String::new())))
-                })
-                .ok_or("missing Cargo dependency spelling")?;
+            let alias = dep.rename.as_ref().map(|s| s.replace('-', "_"));
+            let req = semver::VersionReq::parse(&dep.req).map_err(|e| e.to_string())?;
+            let mut direct = Vec::new();
+            let mut redirected = Vec::new();
+            for (i, (edge, resolved, target)) in edges.iter().enumerate() {
+                if dep.name != resolved.name || &dep.target != *target {
+                    continue;
+                }
+                let rust_name = match &alias {
+                    Some(alias) => alias == &edge.name,
+                    None => resolved.targets.iter().any(|t| {
+                        let libs = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
+                        t.name == edge.name && t.kind.iter().any(|k| libs.contains(&k.as_str()))
+                    }),
+                };
+                if !rust_name {
+                    continue;
+                }
+                let version = Version::parse(&resolved.version).map_err(|e| e.to_string())?;
+                if dep.req != "*" && !req.matches(&version) {
+                    continue;
+                }
+                if let Some(path) = &dep.path {
+                    if resolved.manifest_path.parent() == Some(path) {
+                        direct.push(i);
+                    }
+                } else if let Some(source) = &dep.source {
+                    if resolved.source.as_ref().is_some_and(|actual| {
+                        actual == source
+                            || actual
+                                .strip_prefix(source)
+                                .is_some_and(|s| s.starts_with('#'))
+                    }) {
+                        direct.push(i);
+                    } else {
+                        redirected.push(i);
+                    }
+                }
+            }
+            match direct.as_slice() {
+                [i] if names[*i].is_none() => names[*i] = Some(name),
+                [] if !redirected.is_empty() => redirects.push((name, redirected)),
+                [] => return Err(format!("missing Cargo dependency edge: {name}")),
+                _ => return Err(format!("ambiguous Cargo dependency root: {name}")),
+            }
+        }
+        // A Cargo patch can change the source. Only a unique remaining
+        // association is usable after accounting for direct source owners.
+        while !redirects.is_empty() {
+            let count = redirects.len();
+            for (_, candidates) in &mut redirects {
+                candidates.retain(|&i| names[i].is_none());
+            }
+            for (name, candidates) in redirects.extract_if(.., |(_, c)| c.len() == 1) {
+                let slot = &mut names[candidates[0]];
+                if slot.is_some() {
+                    return Err(format!("ambiguous Cargo dependency root: {name}"));
+                }
+                *slot = Some(name);
+            }
+            if redirects.len() == count {
+                return Err("unresolved Cargo dependency roots".into());
+            }
+        }
+        let names = names
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or("missing Cargo dependency spelling")?;
+
+        let inputs = packages.get_mut(key).ok_or("missing Cargo package")?;
+        for ((edge, _, _), name) in edges.into_iter().zip(names) {
+            let Some(target) = keys.get(&edge.pkg) else {
+                continue;
+            };
             if !is_language_identifier(name)
                 || name == "core"
                 || name == &key.name
                 || inputs
                     .dependencies
-                    .insert(name.clone(), target.clone())
-                    .is_some_and(|old| old != *target)
+                    .get(name)
+                    .is_some_and(|old| old != target)
             {
                 return Err(format!(
                     "invalid or ambiguous Mizar dependency root: {name}"
                 ));
             }
+            inputs
+                .dependencies
+                .entry(name.clone())
+                .or_insert_with(|| target.clone());
         }
         if let Some(value) = package
             .metadata
