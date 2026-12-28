@@ -2496,3 +2496,276 @@ version='1.2.3'
     assert!(access(&refs).is_none());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn authenticated_multihop_source_imports() {
+    use mizar_artifact::{
+        module_summary::{MODULE_SUMMARY_SCHEMA_FAMILY, module_summary_json},
+        store::{PublishedArtifactPath, artifact_hash_domain, write_published_artifact},
+    };
+    use mizar_session::{WorkspaceRoot, hash_text};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!(
+        "mizar-relay-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let mut lock = String::from("version = 4\n");
+    for (name, dep, alias) in [
+        ("reader", "bridge", "via"),
+        ("bridge", "origin", "upstream"),
+        ("origin", "", ""),
+    ] {
+        let dir = root.join(name);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        lock.push_str(&format!("[[package]]\nname='{name}'\nversion='1.0.0'\n"));
+        let mut manifest = format!(
+            "[package]\nname='{name}'\nversion='1.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n"
+        );
+        if !dep.is_empty() {
+            lock.push_str(&format!("dependencies=['{dep}']\n"));
+            manifest.push_str(&format!(
+                "[dependencies]\n{alias}={{package='{dep}',path='../{dep}'}}\n"
+            ));
+        }
+        fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+    }
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver='3'\nmembers=['reader','bridge','origin']\n",
+    )
+    .unwrap();
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let owner = "private theorem Secret: 0 = 0 proof thus 0 = 0; end;
+public theorem Signal: 0 = 0 proof thus 0 = 0 by Secret; end;";
+    let inner = "import upstream.record as Leaf, .record as Other; export Leaf;";
+    let outer = "import .inner as Next; export Next;";
+    let client = "import via.outer as Local, via.inner as Second;
+theorem Use: 0 = 0 by Local.Signal, Second.Signal;";
+    let entry_file = root.join("reader/src/page.miz");
+    let inner_file = root.join("bridge/src/inner.miz");
+    let owner_file = root.join("origin/src/record.miz");
+    fs::write(&owner_file, owner).unwrap();
+    fs::write(root.join("bridge/src/record.miz"), owner).unwrap();
+    fs::write(&inner_file, inner).unwrap();
+    fs::write(root.join("bridge/src/outer.miz"), outer).unwrap();
+    fs::write(&entry_file, client).unwrap();
+    let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+    let locked = LockedWorkspace::read(&workspace, Some("reader")).unwrap();
+    let entry = ModuleId::new(
+        locked.members().next().unwrap().1.package_id.clone(),
+        ModulePath::new("page"),
+    );
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{:064x}",
+        29
+    ))
+    .unwrap();
+    let load = |text: &str| {
+        fs::write(&entry_file, text).unwrap();
+        ModuleResolver::load(
+            &workspace,
+            &entry,
+            hash_text(text),
+            snapshot,
+            &InMemorySessionIdAllocator::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    let graph = load(client);
+    let ordinary = graph.imports().clone();
+    let replay = graph.source_leaf_imports().unwrap();
+    assert_eq!(replay.summaries().len(), 4);
+    let save = |summary: &ModuleSummary, file: String| {
+        let domain = artifact_hash_domain(MODULE_SUMMARY_SCHEMA_FAMILY, summary.schema_version);
+        let write = write_published_artifact(
+            &root,
+            &PublishedArtifactPath::new(&file).unwrap(),
+            &module_summary_json(summary).unwrap(),
+            &domain,
+            &[],
+        )
+        .unwrap();
+        DependencyModuleSummaryRef {
+            module: indexed_module_id(&summary_module(&summary.module)),
+            artifact: file,
+            content_hash: write.artifact_hash,
+        }
+    };
+    let refs = replay
+        .summaries()
+        .iter()
+        .enumerate()
+        .map(|(i, summary)| save(summary, format!("{i}.summary")))
+        .collect::<Vec<_>>();
+    let access = |refs: &[DependencyModuleSummaryRef]| graph.source_imports(snapshot, &root, refs);
+    let view = access(&refs).unwrap();
+    assert_eq!(view, replay);
+    assert_eq!(graph.imports(), &ordinary);
+    let labels = view.visible_labels().unwrap();
+    let symbols = view.visible_symbols().unwrap();
+    let references = graph.references().unwrap();
+    assert_eq!((labels.len(), symbols.len(), references.len()), (2, 2, 2));
+    let origin = locked
+        .packages()
+        .iter()
+        .find(|(key, _)| key.name == "origin")
+        .unwrap()
+        .1;
+    let original = ModuleId::new(origin.package_id.clone(), ModulePath::new("record"));
+    for (_, reference) in references.iter() {
+        let crate::resolved_ast::NameResolution::Resolved(target) = reference.resolution() else {
+            panic!("expected original label");
+        };
+        assert_eq!(target.symbol().module(), &original);
+        let at = reference.site().range();
+        let spelling = &client[at.start..at.end];
+        let fqn = target.symbol().fqn().as_str();
+        assert!(
+            labels
+                .iter()
+                .any(|(binding, module, label, path)| path.join(".") == spelling
+                    && binding.target() != &original
+                    && summary_module(module) == original
+                    && label.owner_fully_qualified_name == fqn)
+        );
+        assert!(
+            symbols
+                .iter()
+                .any(|(_, module, row, path)| path.join(".") == spelling
+                    && summary_module(module) == original
+                    && row.origin_id == fqn
+                    && row.proof_status.is_none())
+        );
+    }
+    for summary in view.summaries() {
+        assert_eq!(view.source_captures[&summary.module].2, summary.source_hash);
+        for dep in &summary.dependency_interfaces {
+            assert!(view.dependency_interfaces().contains(dep));
+            assert!(
+                view.summaries()
+                    .iter()
+                    .any(|s| s.module == dep.module && s.interface_hash == dep.interface_hash)
+            );
+        }
+        if !summary.reexports.is_empty() {
+            assert!(summary.exported_labels.is_empty() && summary.exported_symbols.is_empty());
+            assert_eq!(summary.reexports.len(), 1);
+        }
+    }
+    let mut wrong = refs.clone();
+    wrong.reverse();
+    assert_eq!(access(&wrong), Some(view.clone()));
+    assert!(access(&refs[1..]).is_none());
+    wrong.push(refs[0].clone());
+    assert!(access(&wrong).is_none());
+    let owner_index = view
+        .summaries()
+        .iter()
+        .position(|s| summary_module(&s.module) == original)
+        .unwrap();
+    let inner_index = view
+        .summaries()
+        .iter()
+        .position(|s| s.module.module_path == "inner")
+        .unwrap();
+    let mut wrong = refs.clone();
+    let peer = view
+        .summaries()
+        .iter()
+        .position(|s| s.module.module_path == "record" && summary_module(&s.module) != original)
+        .unwrap();
+    assert_eq!(view.summaries()[peer].source_hash, hash_text(owner));
+    wrong[owner_index] = refs[peer].clone();
+    assert!(access(&wrong).is_none());
+    wrong[owner_index].module = refs[owner_index].module.clone();
+    assert!(access(&wrong).is_none());
+
+    // A canonical artifact with a fresh store digest cannot redirect a forwarding edge.
+    let mut changed = view.summaries()[inner_index].clone();
+    assert_eq!(changed.dependency_interfaces.len(), 2);
+    let other = changed
+        .dependency_interfaces
+        .iter()
+        .find(|d| d.module != changed.reexports[0].target_module)
+        .unwrap();
+    changed.reexports[0].target_module = other.module.clone();
+    changed.refresh_interface_hash().unwrap();
+    let mut wrong = refs.clone();
+    wrong[inner_index] = save(&changed, "redirect.summary".into());
+    assert!(access(&wrong).is_none());
+    let mut changed = view.summaries()[inner_index].clone();
+    changed.dependency_interfaces[0].interface_hash = hash_text("stale dependency");
+    changed.refresh_interface_hash().unwrap();
+    wrong[inner_index] = save(&changed, "stale.summary".into());
+    assert!(access(&wrong).is_none());
+
+    let mut claimed = view.summaries()[owner_index].clone();
+    let row = &mut claimed.exported_symbols[0];
+    row.proof_status = Some(mizar_artifact::module_summary::ProofStatusSummary::Accepted);
+    row.interface_fingerprint = row
+        .compute_interface_fingerprint(claimed.schema_version, &claimed.module)
+        .unwrap();
+    claimed.refresh_interface_hash().unwrap();
+    let mut wrong = refs.clone();
+    wrong[owner_index] = save(&claimed, "claimed.summary".into());
+    assert!(access(&wrong).is_none());
+
+    for (path, error) in [
+        ("Local.Secret", "name.private: Secret"),
+        ("Local.Missing", "name.unresolved: Local.Missing"),
+        ("Leaf.Signal", "name.unresolved: Leaf.Signal"),
+    ] {
+        let invalid = load(&client.replace("Local.Signal", path));
+        assert_eq!(invalid.references().unwrap_err(), error);
+        assert!(
+            !invalid
+                .source_imports(snapshot, &root, &refs)
+                .unwrap()
+                .visible_labels()
+                .unwrap()
+                .iter()
+                .any(|(_, _, _, access)| access.join(".") == path)
+        );
+    }
+    fs::write(
+        &inner_file,
+        inner.replace("export Leaf;", "export Leaf, Other;"),
+    )
+    .unwrap();
+    let ambiguous = load(client);
+    assert_eq!(
+        ambiguous.references().unwrap_err(),
+        "name.ambiguous: Signal"
+    );
+    assert!(ambiguous.source_leaf_imports().is_none());
+    assert!(access(&refs).is_none());
+    fs::write(
+        &inner_file,
+        format!("{inner} private theorem Extra: 0 = 0 proof thus 0 = 0; end;"),
+    )
+    .unwrap();
+    assert!(load(client).source_leaf_imports().is_none());
+    fs::write(&inner_file, inner).unwrap();
+    assert!(access(&refs).is_some());
+    fs::write(&owner_file, format!("{owner}\n:: different source")).unwrap();
+    assert!(access(&refs).is_none());
+    let current = load(client);
+    let fresh = current.source_leaf_imports().unwrap();
+    assert_eq!(fresh.dependency_interfaces(), view.dependency_interfaces());
+    assert_ne!(fresh.summaries()[owner_index].source_hash, hash_text(owner));
+    assert!(current.source_imports(snapshot, &root, &refs).is_none());
+    let mut updated = refs.clone();
+    updated[owner_index] = save(&fresh.summaries()[owner_index], "updated.summary".into());
+    assert_eq!(
+        current.source_imports(snapshot, &root, &updated),
+        Some(fresh)
+    );
+}

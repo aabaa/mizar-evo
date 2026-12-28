@@ -134,7 +134,7 @@ pub fn source_documentation(
             let imports = graph
                 .source_leaf_imports()
                 .ok_or("unsupported source imports")?;
-            for (binding, target, item, access) in imports
+            for (_, target, item, access) in imports
                 .visible_symbols()
                 .ok_or("unavailable source imports")?
             {
@@ -144,10 +144,13 @@ pub fn source_documentation(
                 let (key, leaf) = locked
                     .packages()
                     .iter()
-                    .find(|(_, p)| &p.package_id == binding.target().package())
+                    .find(|(_, p)| p.package_id.as_str() == target.package_id)
                     .ok_or("missing dependency package")?;
                 let unit = graph
-                    .source(binding.target())
+                    .source(&mizar_resolve::resolved_ast::ModuleId::new(
+                        leaf.package_id.clone(),
+                        mizar_session::ModulePath::new(&target.module_path),
+                    ))
                     .and_then(|(arena, _)| arena.source_context())
                     .ok_or("missing dependency source")?;
                 if target.package_id != unit.package_id.as_str()

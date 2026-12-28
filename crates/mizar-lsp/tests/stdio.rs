@@ -1165,3 +1165,69 @@ exec "$REAL_CARGO" "$@"
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn offline_doc_follows_forwarded_owner() {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-doc-relay-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, extra) in [
+        (
+            &root,
+            "client",
+            "[workspace]\n[dependencies]\nlibref={package='library',path='dep'}",
+        ),
+        (&root.join("dep"), "library", ""),
+    ] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='2.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='client'\nversion='2.1.0'\ndependencies=['library']\n[[package]]\nname='library'\nversion='2.1.0'\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    fs::write(
+        root.join("src/main.miz"),
+        "import libref.front as Book; theorem Read: 0 = 0 by Book.PublicFact;",
+    )
+    .unwrap();
+    let dep = root.join("dep/src");
+    fs::write(dep.join("front.miz"), "import .middle as M; export M;").unwrap();
+    fs::write(
+        dep.join("middle.miz"),
+        "import .facts as F, .unused as U; export F;",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("facts.miz"),
+        "private theorem Hidden: 0 = 0 proof thus 0 = 0; end;\nlemma PublicFact: 0 = 0 proof thus 0 = 0 by Hidden; end;",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("unused.miz"),
+        "theorem Omitted: 0 = 0 proof thus 0 = 0; end;",
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert_eq!(page.matches("Imported ").count(), 1);
+    assert!(page.contains("href=\"../dep/src/facts.miz\">Book.PublicFact</a> from library 2.1.0 · facts<br><code>lemma PublicFact : 0 = 0</code> · Source: dep/src/facts.miz:2"), "{page}");
+    assert!(page.contains("Verification: unknown") && page.contains("Used by: unavailable"));
+    for hidden in ["Hidden", "Omitted", "middle.miz", "front.miz", "accepted"] {
+        assert!(!page.contains(hidden));
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+}

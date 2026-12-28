@@ -187,7 +187,11 @@ impl ModuleResolver {
     /// A pure forwarding module contributes no declarations to execute or
     /// prove. Its full import view and original inputs still require checking.
     pub fn is_reexport_only(&self) -> bool {
-        let arena = self.sources[self.entry()].arena.arena();
+        self.reexport_only(self.entry())
+    }
+
+    fn reexport_only(&self, module: &ModuleId) -> bool {
+        let arena = self.sources[module].arena.arena();
         let mut lists = arena.iter().filter(|(_, n)| n.kind() == &K::ItemList);
         let Some((_, list)) = lists.next() else {
             return false;
@@ -280,7 +284,7 @@ impl ModuleResolver {
         Some(self.summary.interface_hash)
     }
 
-    /// Authenticate an explicit set of source theorem summaries for direct leaf imports.
+    /// Authenticate the complete set of source theorem and forwarding summaries.
     /// This metadata view grants no proof status and never replaces the locked graph's
     /// ordinary interfaces. Recheck graph currentness before reuse across edits.
     pub fn source_imports(
@@ -337,7 +341,7 @@ impl ModuleResolver {
         Some(view)
     }
 
-    /// Reproduce unpublished direct-leaf theorem metadata from this locked graph alone.
+    /// Reproduce unpublished theorem metadata through explicit module reexports.
     /// Never substitute this view for authentication of supplied artifacts or proof inputs.
     pub fn source_leaf_imports(&self) -> Option<PublishedImportView> {
         use mizar_frontend::{
@@ -345,18 +349,35 @@ impl ModuleResolver {
         };
 
         let mut view = self.imports().clone();
-        for (summary, dependency) in view
+        // Keep the original visibility indexes. Dependency hashes also cover imports
+        // that are not forwarded, so rebuild the entire closure in dependency order.
+        let mut pending = view
             .summaries
             .iter_mut()
-            .zip(&mut view.dependency_interfaces)
-        {
-            let id = summary_module(&summary.module);
-            let leaf = self.imports.iter().find(|v| v.module == id)?;
-            if !leaf.resolution.resolved().is_empty() {
-                return None;
-            }
-            let (arena, symbols) = self.source(&id)?;
+            .map(|summary| (summary_module(&summary.module), summary))
+            .collect::<BTreeMap<_, _>>();
+        let mut hashes = BTreeMap::new();
+        let (_, inputs) = self.imports.split_last()?;
+        for input in inputs {
+            let id = input.module();
+            let summary = pending.remove(id)?;
+            let (arena, symbols) = self.source(id)?;
             let unit = arena.source_context()?;
+            view.source_captures.insert(
+                summary.module.clone(),
+                (unit.source_id, unit.origin.clone(), unit.source_hash),
+            );
+            if !input.resolution.resolved().is_empty() {
+                if !self.reexport_only(id) {
+                    return None;
+                }
+                for dependency in &mut summary.dependency_interfaces {
+                    dependency.interface_hash = *hashes.get(&dependency.module)?;
+                }
+                summary.refresh_interface_hash().ok()?;
+                hashes.insert(summary.module.clone(), summary.interface_hash);
+                continue;
+            }
             // Replay only the retained, witnessed input. No artifact supplies syntax,
             // a source id, or a lexical environment.
             let root = unit.file_path.ancestors().nth(
@@ -366,33 +387,41 @@ impl ModuleResolver {
             )?;
             let output = Frontend::new(
                 FrontendSourceLoader::new(mizar_session::DiskSourceLoader::new(root)),
-                ImportLexicon(&leaf.resolution, &BTreeMap::new()),
+                ImportLexicon(&input.resolution, &BTreeMap::new()),
                 MizarParserSeam,
             )
             .run_loaded(unit.clone())
             .ok()?;
             let ast = output.ast.as_ref()?;
-            let shells = crate::declarations::DeclarationShellCollector::new(ast, &id).collect();
+            let shells = crate::declarations::DeclarationShellCollector::new(ast, id).collect();
             let collection = crate::symbols::SignatureProjectionExtractor::new(
                 ast,
                 &shells,
                 NamespacePath::new(id.path().as_str()),
             )
-            .collect(&id);
+            .collect(id);
             let actual = collection
                 .source_theorem_module_summary_candidate(&output, &summary.module)
                 .ok()??;
             if collection.env() != symbols {
                 return None;
             }
-            view.source_captures.insert(
-                actual.module.clone(),
-                (unit.source_id, unit.origin.clone(), unit.source_hash),
-            );
-            dependency.interface_hash = actual.interface_hash;
+            hashes.insert(actual.module.clone(), actual.interface_hash);
             *summary = actual;
         }
-        view.visible_symbols()?;
+        for dependency in &mut view.dependency_interfaces {
+            dependency.interface_hash = *hashes.get(&dependency.module)?;
+        }
+        let mut owners = BTreeMap::new();
+        for (_, module, row, path) in view.visible_symbols()? {
+            let owner = (module, &row.origin_id);
+            if owners
+                .insert(path, owner)
+                .is_some_and(|prior| prior != owner)
+            {
+                return None;
+            }
+        }
         view.visible_labels()?;
         self.current_interface(self.snapshot)?;
         Some(view)
