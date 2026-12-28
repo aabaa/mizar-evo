@@ -1111,6 +1111,8 @@ pub struct PublishedImportView {
     source_hash: Hash,
     resolution: ImportPathResolution,
     summaries: Vec<ModuleSummary>,
+    // Only populated by locked source replay. Artifact bytes alone cannot supply this.
+    source_captures: BTreeMap<ModuleSummaryIdentity, (SourceId, mizar_session::SourceOrigin, Hash)>,
     exports: Vec<(SourceRange, ModuleSummaryIdentity)>,
     reexports: Vec<ModuleReexportSummary>,
     dependency_interfaces: Vec<DependencyInterfaceRef>,
@@ -1119,6 +1121,28 @@ pub struct PublishedImportView {
 }
 
 impl PublishedImportView {
+    fn symbol_path(
+        &self,
+        binding: &ResolvedImportCandidate,
+        summary: &ModuleSummary,
+        row: &ExportedSymbolSummary,
+    ) -> Option<Vec<String>> {
+        let Some((_, _, hash)) = self.source_captures.get(&summary.module) else {
+            return qualified_symbol_path(binding, summary, row);
+        };
+        // The leaf producer pairs each exported theorem/lemma with its declared label.
+        // Its owner FQN is opaque and never supplies a component of the access path.
+        let mut labels = summary.exported_labels.iter().filter(|label| {
+            label.origin_id == row.origin_id
+                && label.owner_fully_qualified_name == row.fully_qualified_name
+        });
+        let label = labels.next()?;
+        (*hash == summary.source_hash
+            && labels.next().is_none()
+            && mizar_lexer::is_identifier(&label.label))
+        .then(|| vec![binding.alias.clone(), label.label.clone()])
+    }
+
     /// Adds authenticated forwarding/dependency inputs to the caller's genuine source summary.
     /// The caller owns declaration/lexical provenance; this only authenticates composition.
     pub fn compose_summary(&self, mut summary: ModuleSummary) -> Option<ModuleSummary> {
@@ -1213,7 +1237,7 @@ impl PublishedImportView {
                         binding,
                         &summary.module,
                         row,
-                        qualified_symbol_path(binding, summary, row)?,
+                        self.symbol_path(binding, summary, row)?,
                     ))
                 })
             })
@@ -1243,7 +1267,7 @@ impl PublishedImportView {
                     if owners.next().is_some() || !mizar_lexer::is_identifier(&row.label) {
                         return None;
                     }
-                    let mut access = qualified_symbol_path(binding, summary, owner)?;
+                    let mut access = self.symbol_path(binding, summary, owner)?;
                     *access.last_mut()? = row.label.clone();
                     Some((binding, &summary.module, row, access))
                 })
@@ -1307,6 +1331,7 @@ impl<'a> ImportPathResolver<'a> {
             source_hash: source.source_hash,
             resolution,
             summaries: Vec::new(),
+            source_captures: BTreeMap::new(),
             exports: Vec::new(),
             reexports: Vec::new(),
             dependency_interfaces: Vec::new(),
