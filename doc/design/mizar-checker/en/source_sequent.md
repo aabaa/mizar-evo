@@ -363,6 +363,37 @@ with deterministic first support independent of import order. Missing required
 evidence, incomplete closure or a mismatched step yields no successful view.
 Never copy producer facts into the client or use a later item to repair a use.
 
+### Comparison-only typed instantiation proposal
+
+For [the original calls](../../mizar-resolve/en/imports.md#original-module-comparison) at Formal `fd43b57`,
+the proposed simultaneous substitution in declaration order is
+`(S,N,V,D,F,L,U,O,failed,goals,ids,J,static_keys,K,a)`. Inside the existential
+use `(O,static_keys,stat)` for support. Its local `L` and each bound `k` stay fresh.
+Keep the whole body, including all other conjuncts, guards and quantifier scopes.
+Neither goal follows from comparison. The open header and raw stamp remain blocked.
+
+Recheck original declarations and calls in one locked graph (§§4.5, 9.9, 14.4, 14.7).
+Key each immutable binding by original source, declaration and binder site.
+Match every external slot and type after locus permutation. Extend the map only
+inside each binder, including its restriction. Reject capture, escape or changed operands.
+Compare every selector by receiver, nominal owner, member identity, position and result type.
+
+Require a checked set-pair expression `P`. Propose `E_T(x) = P(tag_T,P(x₁,…P(xₙ,∅)…))`
+with von Neumann tags 0–3 respectively for the four original declarations and schemas below.
+Each component must be a set projection or an explicit nested code for an earlier owner.
+Require exactly `P(E_S(S),P(E_V(V),P(E_D(D),E_L(L))))` with these set fields in order.
+
+- S · FolSignature — functions, predicates, function_arities, predicate_arities
+- V · TypVocabulary — object_symbol, set_symbol, attribute_symbols, attribute_bases, identities
+- D · DefDeclaration — identity, kind, symbol, parameter_type, assumption, result_type, body, coherence_request
+- L · TrDeclarationSite — declaration_event, extension_event, visible_inputs, declaration_positions, source_origin
+
+The `typed_instance` tests compare one fixed predicate schema with two flat codes.
+Locked replay returns `subset.source.unsupported_or_inconsistent` at `definition` for
+Structure functor parameters and at `structure` for plain nested fields. Never promote a
+comparison row to a fact, citation, cache entry or proof. Totality, round trips and equality
+remain open. Field agreement gives neither exact image nor conversion to set (§5.8).
+
 ## Public Enum Policy
 
 | Public enum | Compatibility policy |

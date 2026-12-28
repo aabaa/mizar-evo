@@ -7451,6 +7451,232 @@ mod quantified_groups {
             .index()
     }
 
+    const CODE_LAWS: &str = "definition let a,b be set;
+        func WrapDef: wrap_pair(a,b) -> set equals {{a},{a,b}}; end;
+        definition struct Gauge where field low -> set; field high -> set; end; end;
+        definition struct Ticket where field low -> set; field high -> set; end; end;
+        definition let x,y be set; let r be Gauge; let s be Ticket;
+        pred ArchiveDef: archive(s,y,r,x) means
+          for k being set st k in x holds ex z being set st k in z &
+            wrap_pair(wrap_pair({},wrap_pair(r.low,wrap_pair(r.high,{}))),
+                      wrap_pair({{}},wrap_pair(s.low,wrap_pair(s.high,{})))) in y;
+        end;";
+    const CODE_CLIENT: &str = "import .laws;
+        definition let t be Ticket; let g be Gauge; let h be set;
+        pred InspectDef: inspect_code(t,g,h) means
+          ex k being set st archive(t,k,g,h) &
+            (for u being set st u in h holds ex v being set st u in v &
+              wrap_pair(wrap_pair({},wrap_pair(g.low,wrap_pair(g.high,{}))),
+                        wrap_pair({{}},wrap_pair(t.low,wrap_pair(t.high,{})))) in k);
+        end;";
+
+    // Compare two independently checked bodies. The second conjunct is syntax
+    // under inspection, never an assumption or a consequence of the first.
+    fn typed_instance(laws: &str, client: &str) -> Result<bool, (String, &'static str, String)> {
+        eprintln!("laws={laws:?} client={client:?}");
+        let graph = load_with_laws(client, laws).unwrap();
+        let mut site = None;
+        let seq = check_comparative_structure_predicates_with_location(
+            &graph,
+            |module, _, stage, range| {
+                let text = if module == graph.entry() {
+                    client
+                } else {
+                    laws
+                };
+                let range = range.unwrap();
+                site = Some((stage, text[range.start..range.end].to_owned()));
+            },
+        )
+        .map_err(|error| {
+            let (stage, span) = site.unwrap();
+            (error, stage, span)
+        })?;
+        let [pair, gauge, ticket, archive, inspect] = seq.items() else {
+            return Ok(false);
+        };
+        let owner = archive.symbol.module();
+        // Both builtin domains can lower to True. Exclude object at source
+        // and take each single binder from its declaration, even on shadowing.
+        let binders = |module| {
+            let source = graph.source(module).unwrap().0;
+            let reader = Reader(source);
+            let mut sites = Vec::new();
+            for (id, node) in source.arena().iter() {
+                if reader.text(id) == Ok("object") {
+                    return None;
+                }
+                if node.kind() == &K::QuantifierVariableSegment {
+                    let [name, _, ty] = reader.parts(id, node.kind()).ok()?;
+                    let head = reader.only(ty, &K::TypeExpression).ok()?;
+                    let set = reader.only(head, &K::TypeHead).ok()?;
+                    reader.tokens(&[(set, "set")]).ok()?;
+                    sites.push((
+                        reader.range(name).ok()?.start,
+                        source.arena().len() + name.index(),
+                    ));
+                }
+            }
+            sites.sort_unstable();
+            Some(sites)
+        };
+        let (Some(formals), Some(locals)) = (binders(owner), binders(graph.entry())) else {
+            return Ok(false);
+        };
+        let (&[(_, i), (_, j)], &[(_, k), (_, u), (_, v)]) =
+            (formals.as_slice(), locals.as_slice())
+        else {
+            return Ok(false);
+        };
+
+        // Slots are local to this locked sequence. A Select identifies the
+        // member by its original Structure and position on this receiver.
+        for (item, name) in [(gauge, "Gauge"), (ticket, "Ticket")] {
+            let layout = seq
+                .structure(&item.symbol)
+                .unwrap()
+                .structures()
+                .last()
+                .unwrap();
+            if layout.symbol() != &item.symbol
+                || layout.spelling() != name
+                || layout
+                    .members()
+                    .iter()
+                    .any(|m| m.ty() != &crate::source_structure_semantics::SourceStructureType::Set)
+                || !layout
+                    .members()
+                    .iter()
+                    .map(|m| m.spelling())
+                    .eq(["low", "high"])
+            {
+                return Ok(false);
+            }
+        }
+        let wrap = |a, b| App(0, vec![a, b]);
+        let body = |[x, y, r, s]: [E; 4], a, b| {
+            let code = |slot, tag, receiver: E| {
+                let field = |n| Select(slot, vec![], n, receiver.clone().into());
+                wrap(tag, wrap(field(0), wrap(field(1), EmptySet)))
+            };
+            let stamp = wrap(
+                code(1, EmptySet, r),
+                code(2, Enumeration([EmptySet].into()), s),
+            );
+            let member = |p: E, q: E| Member(p.into(), q.into());
+            let inner = And(member(Var(a), Var(b)).into(), member(stamp, y).into());
+            All(
+                a,
+                Implies(member(Var(a), x).into(), Exists(b, inner.into()).into()).into(),
+            )
+        };
+        let singleton = Enumeration([Var(0)].into());
+        let both = Enumeration([Var(0), Var(1)].into());
+        let actuals = [Var(2), Var(k), Var(1), Var(0)];
+        let call = App(3, actuals.to_vec());
+        let instance = Exists(k, And(call.into(), body(actuals, u, v).into()).into());
+        Ok(owner != graph.entry()
+            && inspect.symbol.module() == graph.entry()
+            && [pair, gauge, ticket]
+                .iter()
+                .all(|item| item.symbol.module() == owner)
+            && pair.kind == S::Functor
+            && pair.equals
+            && pair.parameters == [True, True]
+            && pair.cases == [(True, Enumeration([singleton, both].into()))]
+            && archive.kind == S::Predicate
+            && inspect.kind == S::Predicate
+            && [pair, archive, inspect]
+                .iter()
+                .all(|item| item.assumption == True)
+            && archive.parameters == [True, True, App(1, vec![Var(2)]), App(2, vec![Var(3)])]
+            && inspect.parameters == [App(2, vec![Var(0)]), App(1, vec![Var(1)]), True]
+            && archive.cases == [(True, body([Var(0), Var(1), Var(2), Var(3)], i, j))]
+            && inspect.cases == [(True, instance)])
+    }
+
+    #[test]
+    fn typed_instance_explicit_pair() {
+        assert_eq!(typed_instance(CODE_LAWS, CODE_CLIENT), Ok(true));
+    }
+
+    #[test]
+    fn typed_instance_delta_shadow() {
+        // h denotes the external slot in the restriction and a fresh local below it.
+        let shadow = CODE_CLIENT.replace("ex v being set st u in v", "ex h being set st u in h");
+        assert_eq!(typed_instance(CODE_LAWS, &shadow), Ok(true));
+    }
+
+    #[test]
+    fn typed_instance_delta_mismatch() {
+        for (from, to) in [
+            ("archive(t,k,g,h)", "archive(t,h,g,k)"),
+            ("in k);", "in u);"),
+            ("u in h", "u in k"),
+            ("ex v being set st", "for v being set holds"),
+            ("u being set", "u being object"),
+            ("{{}},wrap_pair(t.low", "{},wrap_pair(t.low"),
+            ("g.low,wrap_pair(g.high", "g.high,wrap_pair(g.low"),
+            ("wrap_pair(t.high,{})", "{}"),
+            ("t.low", "g.low"),
+            ("g.low,wrap_pair(g.high,{})", "wrap_pair(g.low,g.high),{}"),
+            ("t.high,{}", "t.high,{{}}"),
+        ] {
+            let client = CODE_CLIENT.replace(from, to);
+            assert_eq!(typed_instance(CODE_LAWS, &client), Ok(false), "{from}");
+        }
+        let altered = CODE_LAWS.replace("k in z", "k in x");
+        assert_eq!(typed_instance(&altered, CODE_CLIENT), Ok(false));
+    }
+
+    #[test]
+    fn typed_instance_delta_wrong_owner() {
+        let bad = "archive(t,k,t,h)";
+        let client = CODE_CLIENT.replace("archive(t,k,g,h)", bad);
+        assert_eq!(
+            typed_instance(CODE_LAWS, &client),
+            Err((
+                "checker.definition.operand_type".into(),
+                "formula",
+                bad.into()
+            ))
+        );
+    }
+
+    #[test]
+    fn typed_instance_delta_implicit_code() {
+        let client = "import .laws; definition let g be Gauge; let h be set;
+            pred RawDef: raw_code(g,h) means wrap_pair(g,{}) in h; end;";
+        assert_eq!(
+            typed_instance(CODE_LAWS, client),
+            Err((
+                "checker.definition.operand_type".into(),
+                "term",
+                "wrap_pair(g,{})".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn typed_instance_delta_structure_functor() {
+        let decl = "func SnapshotDef: snapshot_value(g) -> set equals wrap_pair({},wrap_pair(g.low,wrap_pair(g.high,{})));";
+        let client = format!("import .laws; definition let g be Gauge; {decl} end;");
+        assert_eq!(
+            typed_instance(CODE_LAWS, &client),
+            Err((invalid(), "definition", decl.into()))
+        );
+    }
+
+    #[test]
+    fn typed_instance_delta_nested_field() {
+        let decl = "struct Wallet where field stub -> Ticket; end;";
+        let client = format!("import .laws; definition {decl} end;");
+        assert_eq!(
+            typed_instance(CODE_LAWS, &client),
+            Err((invalid(), "structure", decl.into()))
+        );
+    }
+
     const ROUTE: &str = "definition struct Parcel where field payload -> set; end; end;
             definition let t be set; pred Route: route(t) means
             for p being Parcel, z being object, x,y being set st p.payload = x & z in t holds
