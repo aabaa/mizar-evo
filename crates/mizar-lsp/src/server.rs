@@ -8651,11 +8651,14 @@ mod native_payload_producer_tests {
         let [opener] = record.secondary_spans() else {
             panic!("one opener")
         };
+        let mut openers = text.match_indices('(');
+        let (start, delimiter) = openers.next().unwrap();
+        assert!(openers.next().is_none());
         assert_eq!(
             opener.range(),
             SourceRange {
-                start: 43,
-                end: 44,
+                start,
+                end: start + delimiter.len(),
                 ..range
             }
         );
@@ -10331,14 +10334,17 @@ mod genuine_source_load_diagnostic_host_tests {
         let (_, loaded, input) = sources.iter().find(|(_, _, input)| {
             matches!(&input.origin, SourceOriginInput::OpenBuffer { uri, .. } if uri == &main)
         }).unwrap();
+        let expected_text = "a\n😀e\u{301}";
+        assert_eq!(loaded.text.as_ref(), expected_text);
+        let (start, _) = expected_text.char_indices().next().unwrap();
         let range = crate::lsp_range_from_open_buffer(
             &loaded.line_map,
             loaded.loading_map.as_ref(),
             &input.origin,
             mizar_session::SourceRange {
                 source_id: loaded.source_id,
-                start: 0,
-                end: 9,
+                start,
+                end: expected_text.len(),
             },
         )
         .unwrap();
