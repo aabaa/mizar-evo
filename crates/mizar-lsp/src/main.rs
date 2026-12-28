@@ -4,7 +4,7 @@ use std::{
     time::Instant,
 };
 
-use mizar_driver::cli::{CliExitCode, CliInvocation};
+use mizar_driver::cli::{CliCommand, CliExitCode, CliInvocation, run_source_doc};
 use mizar_lsp::Server;
 
 fn main() -> ExitCode {
@@ -29,6 +29,19 @@ fn main() -> ExitCode {
         Err(_) => (CliExitCode::Usage, "non-Unicode argument".to_owned()),
         Ok(args) => match CliInvocation::parse(args) {
             Err(error) => (CliExitCode::Usage, error.reason),
+            Ok(invocation) if invocation.command == CliCommand::Doc => {
+                match run_source_doc(&invocation, mizar_doc::render::source_documentation) {
+                    Ok(path) => {
+                        let _ = writeln!(
+                            io::stdout().lock(),
+                            "Source documentation (verification unknown): {}",
+                            path.display()
+                        );
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(error) => (CliExitCode::BuildFailed, error.to_string()),
+                }
+            }
             Ok(_) => (
                 CliExitCode::UnavailableOwner,
                 "filesystem build bootstrap is unavailable".to_owned(),

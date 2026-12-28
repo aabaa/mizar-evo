@@ -18,6 +18,7 @@ use mizar_syntax::SurfaceNodeKind as K;
 #[derive(Debug)]
 struct ModuleSource {
     arena: SurfaceResolvedArena,
+    comments: Option<mizar_frontend::orchestration::CommentMetadata>,
     manifest: Option<Hash>,
     symbols: SymbolEnv,
     declarations: BTreeMap<SymbolId, Id>,
@@ -171,6 +172,15 @@ impl ModuleResolver {
             .map(|input| (&input.arena, &input.symbols))
     }
 
+    /// Original frontend witness for a source containing documentation trivia.
+    /// Neither an attachment nor evidence of verification.
+    pub fn source_comments(
+        &self,
+        module: &ModuleId,
+    ) -> Option<&mizar_frontend::orchestration::CommentMetadata> {
+        self.sources.get(module)?.comments.as_ref()
+    }
+
     pub fn imports(&self) -> &PublishedImportView {
         self.import_views().last().expect("load requires the entry")
     }
@@ -187,7 +197,11 @@ impl ModuleResolver {
     /// A pure forwarding module contributes no declarations to execute or
     /// prove. Its full import view and original inputs still require checking.
     pub fn is_reexport_only(&self) -> bool {
-        let arena = self.sources[self.entry()].arena.arena();
+        self.reexport_only(self.entry())
+    }
+
+    fn reexport_only(&self, module: &ModuleId) -> bool {
+        let arena = self.sources[module].arena.arena();
         let mut lists = arena.iter().filter(|(_, n)| n.kind() == &K::ItemList);
         let Some((_, list)) = lists.next() else {
             return false;
@@ -278,6 +292,149 @@ impl ModuleResolver {
             }
         }
         Some(self.summary.interface_hash)
+    }
+
+    /// Authenticate the complete set of source theorem and forwarding summaries.
+    /// This metadata view grants no proof status and never replaces the locked graph's
+    /// ordinary interfaces. Recheck graph currentness before reuse across edits.
+    pub fn source_imports(
+        &self,
+        snapshot: mizar_session::BuildSnapshotId,
+        artifact_root: &std::path::Path,
+        references: &[crate::module_index::DependencyModuleSummaryRef],
+    ) -> Option<PublishedImportView> {
+        use mizar_artifact::{
+            module_summary::{
+                MODULE_SUMMARY_SCHEMA_FAMILY, ModuleSummaryReadOptions, read_module_summary,
+            },
+            store::{
+                PublishedArtifactPath, PublishedArtifactReadOptions, artifact_hash_domain,
+                read_published_artifact,
+            },
+        };
+        if self.snapshot != snapshot || references.len() != self.imports().summaries.len() {
+            return None;
+        }
+        let view = self.source_leaf_imports()?;
+        for summary in &view.summaries {
+            let id = summary_module(&summary.module);
+            let target = indexed_module_id(&id);
+            let reference = references.iter().find(|r| r.module == target)?;
+            let path = PublishedArtifactPath::new(&reference.artifact).ok()?;
+            let read = read_published_artifact(
+                artifact_root,
+                &path,
+                PublishedArtifactReadOptions {
+                    artifact_hash_domain: Some(&artifact_hash_domain(
+                        MODULE_SUMMARY_SCHEMA_FAMILY,
+                        summary.schema_version,
+                    )),
+                    hash_excluded_paths: &[],
+                    expected_artifact_hash: Some(reference.content_hash),
+                },
+            )
+            .ok()?;
+            let saved = read_module_summary(
+                &read.value,
+                ModuleSummaryReadOptions {
+                    artifact_path: Some(path.as_str()),
+                    expected_module: Some(&summary.module),
+                    expected_interface_hash: Some(summary.interface_hash),
+                },
+            )
+            .ok()?;
+            if &saved != summary {
+                return None;
+            }
+        }
+        self.current_interface(snapshot)?;
+        Some(view)
+    }
+
+    /// Reproduce unpublished theorem metadata through explicit module reexports.
+    /// Never substitute this view for authentication of supplied artifacts or proof inputs.
+    pub fn source_leaf_imports(&self) -> Option<PublishedImportView> {
+        use mizar_frontend::{
+            orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
+        };
+
+        let mut view = self.imports().clone();
+        // Keep the original visibility indexes. Dependency hashes also cover imports
+        // that are not forwarded, so rebuild the entire closure in dependency order.
+        let mut pending = view
+            .summaries
+            .iter_mut()
+            .map(|summary| (summary_module(&summary.module), summary))
+            .collect::<BTreeMap<_, _>>();
+        let mut hashes = BTreeMap::new();
+        let (_, inputs) = self.imports.split_last()?;
+        for input in inputs {
+            let id = input.module();
+            let summary = pending.remove(id)?;
+            let (arena, symbols) = self.source(id)?;
+            let unit = arena.source_context()?;
+            view.source_captures.insert(
+                summary.module.clone(),
+                (unit.source_id, unit.origin.clone(), unit.source_hash),
+            );
+            if !input.resolution.resolved().is_empty() {
+                if !self.reexport_only(id) {
+                    return None;
+                }
+                for dependency in &mut summary.dependency_interfaces {
+                    dependency.interface_hash = *hashes.get(&dependency.module)?;
+                }
+                summary.refresh_interface_hash().ok()?;
+                hashes.insert(summary.module.clone(), summary.interface_hash);
+                continue;
+            }
+            // Replay only the retained, witnessed input. No artifact supplies syntax,
+            // a source id, or a lexical environment.
+            let root = unit.file_path.ancestors().nth(
+                std::path::Path::new(unit.normalized_path.as_str())
+                    .components()
+                    .count(),
+            )?;
+            let output = Frontend::new(
+                FrontendSourceLoader::new(mizar_session::DiskSourceLoader::new(root)),
+                ImportLexicon(&input.resolution, &BTreeMap::new()),
+                MizarParserSeam,
+            )
+            .run_loaded(unit.clone())
+            .ok()?;
+            let ast = output.ast.as_ref()?;
+            let shells = crate::declarations::DeclarationShellCollector::new(ast, id).collect();
+            let collection = crate::symbols::SignatureProjectionExtractor::new(
+                ast,
+                &shells,
+                NamespacePath::new(id.path().as_str()),
+            )
+            .collect(id);
+            let actual = collection
+                .source_theorem_module_summary_candidate(&output, &summary.module)
+                .ok()??;
+            if collection.env() != symbols {
+                return None;
+            }
+            hashes.insert(actual.module.clone(), actual.interface_hash);
+            *summary = actual;
+        }
+        for dependency in &mut view.dependency_interfaces {
+            dependency.interface_hash = *hashes.get(&dependency.module)?;
+        }
+        let mut owners = BTreeMap::new();
+        for (_, module, row, path) in view.visible_symbols()? {
+            let owner = (module, &row.origin_id);
+            if owners
+                .insert(path, owner)
+                .is_some_and(|prior| prior != owner)
+            {
+                return None;
+            }
+        }
+        view.visible_labels()?;
+        self.current_interface(self.snapshot)?;
+        Some(view)
     }
 
     /// Reproduce all supplied summaries from the locked source graph before use.
@@ -536,13 +693,13 @@ impl ModuleResolver {
             if !output.diagnostics.is_empty() {
                 return Err(format!("frontend.{:?}", output.diagnostics));
             }
-            let witness = witness.as_ref().ok_or("missing source witness")?;
+            let witness = witness.ok_or("missing source witness")?;
             let arena = SurfaceResolvedArena::lower_edition_bound_frontend(
                 &output,
                 Some(&source),
-                Some(witness),
+                Some(&witness),
             )?;
-            observe(module, &output, witness)?;
+            observe(module, &output, &witness)?;
             let view = resolver(module)?
                 .publish(&output, &source, |id, _, _| {
                     summaries.get(&index.resolver_module_id(id)).cloned()
@@ -794,6 +951,7 @@ impl ModuleResolver {
                 module.clone(),
                 ModuleSource {
                     arena,
+                    comments: (!output.preprocessed.doc_comments.is_empty()).then_some(witness),
                     manifest: mizar_build::planner::default_runtime_hash(
                         &contexts[module.package().as_str()].0.root,
                         None,

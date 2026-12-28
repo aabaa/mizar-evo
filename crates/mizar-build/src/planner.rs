@@ -726,7 +726,9 @@ impl DependencyPolicy {
             let root = path.split('.').next().unwrap_or_default();
             path.split('.')
                 .all(crate::module_index::is_language_identifier)
-                && dependencies.get(root).is_none_or(|key| key.name == root)
+                // A rename can also spell another dependency's canonical root.
+                && (!dependencies.contains_key(root)
+                    || dependencies.values().any(|key| key.name == root))
         };
         if policy.deny.iter().any(|r| !valid(&r.from) || !valid(&r.to))
             || policy
@@ -820,6 +822,35 @@ pub struct CargoPackage {
     pub workspace_policy: CargoVerificationSettings,
     pub dependency_policy: Option<DependencyPolicy>,
     pub workspace_member: bool,
+}
+
+impl CargoPackage {
+    /// Source documentation supports a sibling of src so all source links stay package-relative.
+    pub fn documentation_directory(&self) -> Result<String, String> {
+        let manifest =
+            std::fs::read_to_string(self.root.join("Cargo.toml")).map_err(|e| e.to_string())?;
+        let table = manifest.parse::<Table>().map_err(|e| e.to_string())?;
+        let Some(dir) = table
+            .get("package")
+            .and_then(|p| p.get("metadata"))
+            .and_then(|m| m.get("mizar"))
+            .and_then(|m| m.get("doc_dir"))
+        else {
+            return Ok("docs".into());
+        };
+        let dir = dir.as_str().ok_or("invalid doc_dir")?;
+        let dir = dir.strip_suffix('/').unwrap_or(dir);
+        if dir.is_empty()
+            || dir.starts_with('.')
+            || matches!(dir, "src" | "target")
+            || !dir
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            return Err("unsupported doc_dir".into());
+        }
+        Ok(dir.into())
+    }
 }
 
 /// Snapshot the closed default-export inputs before Cargo selection and on use.

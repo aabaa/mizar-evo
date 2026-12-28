@@ -130,7 +130,7 @@ adapter seam を公開するまで absent でよい。
 | `AtpService` | 13 | `mizar-atp` | bounded [AtpSolve](frontend_adapter.md#scheduled-source-theorem-atp-solve) と opt-in [guarded Vampire BackendRun](frontend_adapter.md#scheduled-guarded-vampire-backend) を明示登録できる。general ATP/policy/evidence integration は `external_dependency_gap`。 |
 | `KernelService` | 14 | `mizar-kernel`/`mizar-proof` | [local candidate check](frontend_adapter.md#scheduled-source-theorem-candidate-check)、[実 Vampire candidate check](frontend_adapter.md#scheduled-guarded-vampire-backend)、[genuine reflexivity status](frontend_adapter.md#genuine-reflexivity-kernel-status-service) を別々の限定 profile で供給する。一般受理統合は owner 作業。 |
 | `ArtifactService` | 15 | `mizar-artifact` と producer seam | 明示限定 source theorem と genuine reflexivity FILE/Artifact commit は利用可能。full emission は `external_dependency_gap` のまま。registry は publication token を作らない。 |
-| `DocExtractionService` | 16 | `mizar-doc` | `deferred`: 登録された phase-16 extraction service は未対応。 |
+| `DocExtractionService` | 16 | `mizar-doc` | [ソース文書コマンド](cli.md#source-documentation)は対象パッケージとスナップショットに限定した `SourceDocumentation` 出力を要求ごとに登録する。公開後の汎用サービスは `deferred` のまま。 |
 
 Rust registry は concrete な phase key として
 `mizar-build::task_graph::PipelinePhase` を使う。一部の `PipelinePhase` variant は

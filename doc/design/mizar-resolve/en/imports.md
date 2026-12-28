@@ -419,6 +419,10 @@ only edition-bound primitive identity. An explicitly imported or forwarded core
 summary must exactly match the regenerated prelude. Inline predicate applications
 outside this profile fail at resolution with `name.unsupported-application`.
 
+`source_leaf_imports` replays retained theorem and lemma leaves and checks their symbol environments and currentness. For modules containing only imports and explicit reexports, it recomputes dependency hashes in graph order. Only explicit exports forward access. Distinct owners at the same qualified label withhold the unpublished view. The declared label supplies the access name under the consumer alias. The original owner stays opaque. `source_imports` additionally requires the caller's snapshot and exact authenticated summary files for the entire dependency closure. Neither operation replaces the graph's ordinary interfaces.
+
+`source_comments` borrows the original Frontend comment metadata for a loaded module with documentation trivia. The witness is bound to the same parser output as the retained arena. Doc owns adjacency and presentation.
+
 For one CLI dispatch, Resolver’s `LockedWorkspace` exposes Build’s locked offline selection read-only. Driver can load single-source, dependency-free local members against that selection with the captured manifest and lock hashes and expected source. Imported entries still use fresh intake. The selection cannot replace any [freshness check](../../performance_optimization_roadmap.md#cargo-workspace-freshness). Extend the workspace process test to count queries and reject temporary sibling drift at each recheck without reporting sequents.
 
 The resolver composes public headers and labels with the published view. A supplied

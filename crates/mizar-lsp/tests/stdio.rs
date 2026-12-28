@@ -942,3 +942,543 @@ fn actual_output_failure_and_unwritable_stderr_exit_without_panicking() {
     let (status, _, _) = process.finish();
     assert_eq!(status.code(), Some(1));
 }
+
+#[test]
+fn offline_doc_renders_public_source_without_proof_or_execution() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-azimuth-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    let manifest = "[workspace]\n[package]\nname='azimuth_notes'\nversion='2.4.7'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n";
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("build.rs"),
+        "compile_error!(\"doc built the client\");",
+    )
+    .unwrap();
+    let lock = "version = 4\n[[package]]\nname='azimuth_notes'\nversion='2.4.7'\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let source = "::: 星図\nprivate theorem Compass: for s being set holds s = s;\npublic theorem Bearing: for s being set holds s = s by Compass;\n";
+    fs::write(root.join("src/heading.miz"), source).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mizar"))
+            .current_dir(&root)
+            .args(["doc", "--locked", "--offline"])
+            .output()
+            .unwrap()
+    };
+    let result = run();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert!(page.contains("azimuth_notes") && page.contains("2.4.7"));
+    assert!(page.contains("theorem Bearing : for s being set holds s = s"));
+    assert!(page.contains("Verification: unknown") && !page.contains("Compass"));
+    let (_, target) = page.rsplit_once("href=\"").unwrap();
+    let (link, _) = target.split_once('"').unwrap();
+    assert_eq!(link, "../src/heading.miz");
+    assert_eq!(
+        fs::read_to_string(root.join("docs").join(link)).unwrap(),
+        source
+    );
+    assert!(page.contains("Source: src/heading.miz:3</a>"));
+    let start = source.find("theorem Bearing").unwrap();
+    let end = source.trim_end().len();
+    assert!(page.contains(&format!("data-start=\"{start}\" data-end=\"{end}\"")));
+    assert!(page.contains("<h3>theorem Bearing</h3>"));
+    assert!(!page.contains(root.to_str().unwrap()) && !page.contains("accepted"));
+    assert!(!root.join("target").exists() && !root.join("artifacts").exists());
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert_eq!(
+        fs::read_to_string(root.join("src/heading.miz")).unwrap(),
+        source
+    );
+
+    fs::rename(root.join("docs"), root.join("original")).unwrap();
+    assert!(run().status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("docs/index.html")).unwrap(),
+        page
+    );
+    fs::write(root.join("docs/index.html"), "unrelated").unwrap();
+    assert!(!run().status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("docs/index.html")).unwrap(),
+        "unrelated"
+    );
+
+    let configure = |dir: &str| {
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("{manifest}doc_dir='{dir}'\n"),
+        )
+        .unwrap()
+    };
+    configure("manual/");
+    fs::write(root.join("src/second.miz"), "public theorem Damaged: ;").unwrap();
+    let failed = run();
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(!root.join("manual").exists() && failed.stdout.is_empty());
+    fs::write(
+        root.join("src/second.miz"),
+        "public theorem Meridian: for a, b being set st a = b & b = a holds a = a;",
+    )
+    .unwrap();
+    let result = run();
+    assert!(result.status.success(), "{result:?}");
+    let changed = fs::read_to_string(root.join("manual/index.html")).unwrap();
+    assert!(
+        changed.contains("Meridian") && changed.contains("&amp;") && changed.contains("Bearing")
+    );
+    assert!(changed.contains("Source: src/second.miz:1</a>"));
+    configure("../outside");
+    assert!(!run().status.success());
+    configure("redirect");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("docs"), root.join("redirect")).unwrap();
+        assert!(!run().status.success());
+        assert_eq!(
+            fs::read_to_string(root.join("docs/index.html")).unwrap(),
+            "unrelated"
+        );
+    }
+    fs::rename(root.join("Cargo.lock"), root.join("saved")).unwrap();
+    configure("missing_lock");
+    assert!(!run().status.success() && !root.join("missing_lock").exists());
+    let invalid = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--extract"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    fs::remove_dir_all(root).unwrap();
+}
+
+// EN §§12.2–5, 23.2, 24.2/4. The Cargo root, module alias and owner all differ.
+#[test]
+fn offline_doc_links_direct_dependency_source() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-tide-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            &root,
+            "tide",
+            "0.1.0",
+            "[workspace]\n[dependencies]\ncharts={package='atlas',path='shelf #1'}",
+        ),
+        (&root.join("shelf #1"), "atlas", "3.2.1", ""),
+    ] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            dir.join("build.rs"),
+            "compile_error!(\"unexpected build\");",
+        )
+        .unwrap();
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='atlas'\nversion='3.2.1'\n[[package]]\nname='tide'\nversion='0.1.0'\ndependencies=['atlas']\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let owner = "private theorem Secret: 0 = 0 proof thus 0 = 0; end;
+public theorem North: 0 = 0 proof thus 0 = 0 by Secret; end;
+lemma South: 0 = 0 proof thus 0 = 0 by North; end;";
+    let client = "import charts.bay as Map;
+theorem Route: 0 = 0 by Map.North, Map.South;";
+    fs::write(root.join("shelf #1/src/bay.miz"), owner).unwrap();
+    fs::write(root.join("src/bay.miz"), client).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mizar"));
+    command
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"]);
+    let result = command.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let docs = root.join("docs");
+    let page = fs::read_to_string(docs.join("index.html")).unwrap();
+    assert!(page.contains("tide 0.1.0") && page.contains("<h3>theorem Route</h3>"));
+    for (kind, name, line) in [("theorem", "North", 2), ("lemma", "South", 3)] {
+        assert!(page.contains(&format!(
+            "href=\"../shelf%20%231/src/bay.miz\">Map.{name}</a> from atlas 3.2.1 · bay<br><code>{kind} {name} : 0 = 0</code> · Source: shelf #1/src/bay.miz:{line}"
+        )), "{page}");
+    }
+    assert!(page.contains("Verification: unknown") && page.contains("Used by: unavailable"));
+    for hidden in ["Secret", "charts.bay", "accepted", root.to_str().unwrap()] {
+        assert!(!page.contains(hidden));
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("target").exists() && !root.join("artifacts").exists());
+    fs::rename(&docs, root.join("original")).unwrap();
+    for (reference, reason) in [
+        ("Map.Secret", "name.private"),
+        ("Map.Absent", "name.unresolved"),
+        ("charts.North", "name.unresolved"),
+    ] {
+        fs::write(
+            root.join("src/bay.miz"),
+            client.replace("Map.North", reference),
+        )
+        .unwrap();
+        let result = command.output().unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(reason),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty() && !docs.exists());
+    }
+    fs::write(root.join("src/bay.miz"), client).unwrap();
+
+    // Change only the leaf once the page is staged. Keep Cargo metadata genuine.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let wrapper = root.join("cargo-drift");
+        fs::write(
+            &wrapper,
+            r#"#!/bin/sh
+for page in .mizar-doc-*/index.html; do
+    if test -f "$page"; then echo ':: edited' >> 'shelf #1/src/bay.miz'; fi
+done
+exec "$REAL_CARGO" "$@"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = command
+            .env("CARGO", wrapper)
+            .env("REAL_CARGO", env!("CARGO"))
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("stale documentation inputs"),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty() && !docs.exists());
+        assert!(!fs::read_dir(&root).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".mizar-doc-")
+        }));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_follows_forwarded_owner() {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-doc-relay-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, extra) in [
+        (
+            &root,
+            "client",
+            "[workspace]\n[dependencies]\nlibref={package='library',path='dep'}",
+        ),
+        (&root.join("dep"), "library", ""),
+    ] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='2.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='client'\nversion='2.1.0'\ndependencies=['library']\n[[package]]\nname='library'\nversion='2.1.0'\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    fs::write(
+        root.join("src/main.miz"),
+        "import libref.front as Book; theorem Read: 0 = 0 by Book.PublicFact;",
+    )
+    .unwrap();
+    let dep = root.join("dep/src");
+    fs::write(dep.join("front.miz"), "import .middle as M; export M;").unwrap();
+    fs::write(
+        dep.join("middle.miz"),
+        "import .facts as F, .unused as U; export F;",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("facts.miz"),
+        "private theorem Hidden: 0 = 0 proof thus 0 = 0; end;\nlemma PublicFact: 0 = 0 proof thus 0 = 0 by Hidden; end;",
+    )
+    .unwrap();
+    fs::write(
+        dep.join("unused.miz"),
+        "theorem Omitted: 0 = 0 proof thus 0 = 0; end;",
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert_eq!(page.matches("Imported ").count(), 1);
+    assert!(page.contains("href=\"../dep/src/facts.miz\">Book.PublicFact</a> from library 2.1.0 · facts<br><code>lemma PublicFact : 0 = 0</code> · Source: dep/src/facts.miz:2"), "{page}");
+    assert!(page.contains("Verification: unknown") && page.contains("Used by: unavailable"));
+    for hidden in ["Hidden", "Omitted", "middle.miz", "front.miz", "accepted"] {
+        assert!(!page.contains(hidden));
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+}
+
+// EN §§12, 23, 24.1–2. Cargo edges, local bindings and original owners differ.
+fn comment_workspace() -> (PathBuf, &'static str, &'static str) {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-doc-harbor-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    for (folder, name, version, extra) in [
+        (
+            "",
+            "harbor",
+            "0.1.0",
+            "[workspace]\n[dependencies]\nshelf={package='relay',path='bridge'}",
+        ),
+        (
+            "bridge",
+            "relay",
+            "1.4.0",
+            "[dependencies]\ncharts={package='atlas',path='../leaf #1'}",
+        ),
+        ("leaf #1", "atlas", "3.2.1", ""),
+    ] {
+        let dir = root.join(folder);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            dir.join("build.rs"),
+            "compile_error!(\"unexpected build\");",
+        )
+        .unwrap();
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4
+[[package]]
+name='atlas'
+version='3.2.1'
+[[package]]
+name='harbor'
+version='0.1.0'
+dependencies=['relay']
+[[package]]
+name='relay'
+version='1.4.0'
+dependencies=['atlas']
+";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let client = "import shelf.front as Map;
+::: Use `Map.North` and [south](Map.South) & <em>星</em>.
+::: `Map.Secret` `Map.Absent` `F.North` `Map.North + 1`
+:::
+::: @see Map.North
+public theorem Route: 0 = 0 by Map.North;";
+    fs::write(root.join("src/main.miz"), client).unwrap();
+    fs::write(
+        root.join("bridge/src/front.miz"),
+        "import charts.bay as F; export F;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("leaf #1/src/bay.miz"),
+        "::: module-only
+private theorem Anchor: 0 = 0 proof thus 0 = 0; end;
+::: hidden prose
+private theorem Secret: 0 = 0 proof thus 0 = 0; end;
+::: Original **north** and `South`. Outside: `Map.South`.
+public theorem North: 0 = 0 proof thus 0 = 0 by Secret; end;
+::: detached prose
+
+lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
+    )
+    .unwrap();
+    (root, lock, client)
+}
+
+#[test]
+fn offline_doc_links_comments_across_local_packages() {
+    let (root, lock, _) = comment_workspace();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let docs = root.join("docs");
+    let page = fs::read_to_string(docs.join("index.html")).unwrap();
+    assert_eq!(page.matches("Imported ").count(), 2, "{page}");
+    let href = "../leaf%20%231/src/bay.miz";
+    for label in [
+        "<code>Map.North</code>",
+        "south",
+        "Map.North",
+        "<code>South</code>",
+    ] {
+        assert!(
+            page.contains(&format!("<a href=\"{href}\">{label}</a>")),
+            "{page}"
+        );
+    }
+    assert_eq!(page.matches(href).count(), 6, "{page}");
+    assert!(page.contains("Map.North</a> from atlas 3.2.1 · bay"));
+    assert!(page.contains("Source: leaf #1/src/bay.miz:6"));
+    assert!(page.contains("Original <strong>north</strong>"));
+    assert!(page.contains("&amp; &lt;em&gt;星&lt;/em&gt;"));
+    assert!(page.contains("Verification: unknown") && page.contains("Used by: unavailable"));
+    for omitted in [
+        "hidden prose",
+        "detached prose",
+        "module-only",
+        "Anchor",
+        "front.miz",
+        "accepted",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(omitted), "{page}");
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+}
+
+#[test]
+fn offline_doc_refuses_comment_names_used_as_invalid_references() {
+    let (root, _, client) = comment_workspace();
+    for (path, reason) in [
+        ("Map.Secret", "name.private: Secret"),
+        ("Map.Absent", "name.unresolved: Map.Absent"),
+        ("F.North", "name.unresolved: F.North"),
+    ] {
+        fs::write(
+            root.join("src/main.miz"),
+            client.replace("by Map.North", &format!("by {path}")),
+        )
+        .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+            .current_dir(&root)
+            .args(["doc", "--locked", "--offline"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(reason),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty() && !root.join("docs").exists());
+    }
+}
+
+#[test]
+fn offline_doc_refuses_comment_drift_after_render() {
+    use mizar_driver::cli::{CliInvocation, run_source_doc};
+    let (root, _, _) = comment_workspace();
+    let invocation = CliInvocation::parse([
+        "doc",
+        "--locked",
+        "--offline",
+        "--workspace",
+        root.to_str().unwrap(),
+    ])
+    .unwrap();
+    let error = run_source_doc(&invocation, |package, graphs| {
+        let page = mizar_doc::render::source_documentation(package, graphs)?;
+        assert!(page.contains("Original <strong>north</strong>"));
+        let graph = &graphs[0];
+        let source = graph
+            .source(graph.entry())
+            .unwrap()
+            .0
+            .source_context()
+            .unwrap();
+        let owner = source
+            .file_path
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("leaf #1/src/bay.miz");
+        let original = fs::read_to_string(&owner).unwrap();
+        fs::write(
+            owner,
+            original.replace("Original **north**", "Revised **north**"),
+        )
+        .unwrap();
+        Ok(page)
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "stale documentation inputs");
+    assert!(!root.join("docs").exists());
+    assert!(!fs::read_dir(&root).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".mizar-doc-")
+    }));
+}
+
+#[test]
+fn offline_doc_rechecks_unimported_dependency_source_before_publish() {
+    use mizar_driver::cli::{CliInvocation, run_source_doc};
+    let (root, lock, _) = comment_workspace();
+    let invocation = CliInvocation::parse([
+        "doc",
+        "--locked",
+        "--offline",
+        "--workspace",
+        root.to_str().unwrap(),
+    ])
+    .unwrap();
+    let sibling = root.join("leaf #1/src/inlet.miz");
+    let stage = root.join(format!(".mizar-doc-{}", std::process::id()));
+    let original = b"public theorem East: 0 = 0 proof thus 0 = 0; end;\r\n";
+    for edit in [
+        b"public theorem West: 0 = 0 proof thus 0 = 0; end;\r\n".as_slice(),
+        b"public theorem East: 0 = 0 proof thus 0 = 0; end;\n",
+        b"\xff",
+    ] {
+        fs::write(&sibling, original).unwrap();
+        fs::write(root.join("edit"), edit).unwrap();
+        let result = run_source_doc(&invocation, |package, graphs| {
+            let page = mizar_doc::render::source_documentation(package, graphs)?;
+            assert!(page.contains("Original <strong>north</strong>"));
+            let graph = &graphs[0];
+            let (arena, _) = graph.source(graph.entry()).unwrap();
+            let source = arena.source_context().unwrap();
+            let root = source.file_path.parent().unwrap().parent().unwrap();
+            let edit = fs::read(root.join("edit")).unwrap();
+            fs::write(root.join("leaf #1/src/inlet.miz"), edit).unwrap();
+            Ok(page)
+        });
+        assert_eq!(fs::read(&sibling).unwrap(), edit);
+        assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "stale documentation inputs"
+        );
+        assert!(!root.join("docs").exists() && !stage.exists());
+    }
+
+    // An unchanged CRLF source is still a valid snapshot input.
+    fs::write(&sibling, original).unwrap();
+    let page = run_source_doc(&invocation, mizar_doc::render::source_documentation).unwrap();
+    assert_eq!(page, root.join("docs/index.html"));
+    assert!(page.is_file() && !stage.exists());
+    assert_eq!(fs::read(sibling).unwrap(), original);
+}

@@ -34,6 +34,8 @@ Apply deny precedence, the matching allow union and every applicable bound.
 Return the rule and target index for witness lookup, or the exceeded limit.
 These rules have no effect on name resolution or proof requirements.
 
+For source documentation, `CargoPackage::documentation_directory` reads `package.metadata.mizar.doc_dir` (default `docs/`). Only a sibling of `src` with an ASCII alphanumeric, underscore or hyphen name and optional trailing slash is supported. Reserve `src` and `target`.
+
 ## Effective verification settings
 
 `read_active_workspace_config` returns the active hash and the same typed Cargo

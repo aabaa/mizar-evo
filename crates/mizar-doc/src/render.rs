@@ -37,6 +37,199 @@ use crate::{
     markdown::{MarkdownBlock, ParsedComments, occurrence, parse_comments, same_target},
 };
 
+/// Render public, unpublished source headers and adjacent comments. No artifact
+/// attachment, proof status, citation graph or verified search index is implied.
+pub fn source_documentation(
+    package: &str,
+    modules: &[mizar_resolve::imports::ModuleResolver],
+) -> Result<String, String> {
+    let first = &modules
+        .first()
+        .ok_or("missing documentation module")?
+        .summary()
+        .module;
+    let version = first
+        .package_version
+        .as_deref()
+        .ok_or("missing package version")?;
+    let title = format!("{} {}", escape(package, true), escape(version, true));
+    let mut page = format!(
+        "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
+    );
+    let mut body = String::new();
+    for graph in modules {
+        let summary = graph.summary();
+        let owner = &summary.module;
+        let source = graph
+            .source(graph.entry())
+            .and_then(|(arena, _)| arena.source_context())
+            .ok_or("missing documentation source")?;
+        if owner.package_id != first.package_id
+            || owner.package_version != first.package_version
+            || owner.package_id != source.package_id.as_str()
+            || owner.module_path != source.module_path.as_str()
+            || owner.language_edition != source.edition.as_str()
+            || summary.source_hash != source.source_hash
+            || source.loading_map.is_some()
+            || !summary.reexports.is_empty()
+        {
+            return Err("unsupported source documentation binding".into());
+        }
+        let module = escape(&owner.module_path, true);
+        let href = encode_doc_href("", Some(&owner.module_path));
+        writeln!(page, "<li><a href=\"{href}\">{module}</a></li>").unwrap();
+        writeln!(body, "<section id=\"{module}\"><h2>{module}</h2>").unwrap();
+        let exports = graph
+            .public_inventory()
+            .ok_or("incomplete public source inventory")?;
+        let mut rows = Vec::new();
+        let mut links = std::collections::HashMap::new();
+        let imports;
+        for item in exports {
+            if item.visibility != "public" || item.proof_status.is_some() {
+                return Err("unsupported source export".into());
+            }
+            let mut labels = summary.exported_labels.iter().filter(|label| {
+                label.origin_id == item.origin_id
+                    && label.owner_fully_qualified_name == item.fully_qualified_name
+                    && label.source_range == item.source_range
+                    && label.visibility == item.visibility
+            });
+            let heading = match (labels.next(), labels.next()) {
+                (Some(label), None) => {
+                    let href =
+                        encode_doc_href(&format!("../{}", source.normalized_path.as_str()), None);
+                    links
+                        .entry((graph.entry().clone(), label.label.clone()))
+                        .and_modify(|target| *target = None)
+                        .or_insert(Some(href));
+                    format!("{} {}", item.declaration_kind, label.label)
+                }
+                _ => item.declaration_kind.clone(),
+            };
+            rows.push((
+                graph.entry().clone(),
+                source,
+                item,
+                source.normalized_path.as_str(),
+                heading,
+                None,
+            ));
+        }
+        if graph
+            .imports()
+            .summaries()
+            .iter()
+            .any(|s| s.module.package_id != owner.package_id && s.module.package_version.is_some())
+        {
+            let root = source
+                .file_path
+                .ancestors()
+                .nth(
+                    Path::new(source.normalized_path.as_str())
+                        .components()
+                        .count(),
+                )
+                .ok_or("missing source root")?;
+            let locked = mizar_resolve::imports::LockedWorkspace::read(
+                &WorkspaceRoot::new(root.to_str().ok_or("invalid source root")?),
+                None,
+            )?;
+            imports = graph
+                .source_leaf_imports()
+                .ok_or("unsupported source imports")?;
+            for (_, target, item, access) in imports
+                .visible_symbols()
+                .ok_or("unavailable source imports")?
+            {
+                if target.package_id == owner.package_id {
+                    continue;
+                }
+                let (key, leaf) = locked
+                    .packages()
+                    .iter()
+                    .find(|(_, p)| p.package_id.as_str() == target.package_id)
+                    .ok_or("missing dependency package")?;
+                let id = mizar_resolve::resolved_ast::ModuleId::new(
+                    leaf.package_id.clone(),
+                    mizar_session::ModulePath::new(&target.module_path),
+                );
+                let unit = graph
+                    .source(&id)
+                    .and_then(|(arena, _)| arena.source_context())
+                    .ok_or("missing dependency source")?;
+                if target.package_id != unit.package_id.as_str()
+                    || target.module_path != unit.module_path.as_str()
+                    || target.package_version.as_deref() != Some(&key.version.to_string())
+                    || target.language_edition != unit.edition.as_str()
+                    || leaf.root.join(unit.normalized_path.as_str()) != unit.file_path
+                    || unit.loading_map.is_some()
+                    || item.visibility != "public"
+                    || item.proof_status.is_some()
+                {
+                    return Err("unsupported dependency source binding".into());
+                }
+                let path = unit
+                    .file_path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .ok_or("dependency outside documentation root")?;
+                let link = encode_doc_href(&format!("../{path}"), None);
+                // Resolver pairs each source theorem with its actual declared label.
+                // The consumer alias is not in scope inside the original owner's comment.
+                let label = access.last().ok_or("missing source access path")?;
+                links.insert((id.clone(), label.clone()), Some(link.clone()));
+                let access = access.join(".");
+                links.insert((graph.entry().clone(), access.clone()), Some(link));
+                let from = format!(
+                    "{} {} · {}",
+                    escape(&key.name, true),
+                    key.version,
+                    escape(&target.module_path, true)
+                );
+                rows.push((id, unit, item, path, access, Some(from)));
+            }
+        }
+        for (id, source, item, path, heading, from) in rows {
+            let start = usize::try_from(item.source_range.start_byte)
+                .map_err(|_| "invalid source start")?;
+            let end =
+                usize::try_from(item.source_range.end_byte).map_err(|_| "invalid source end")?;
+            validate_coordinate_range(&source.source_text, TextRange { start, end })
+                .map_err(|_| "invalid declaration range")?;
+            let line = source
+                .line_map
+                .line_column_for_source(source.source_id, start)
+                .map_err(|_| "invalid declaration line")?
+                .line;
+            let link = encode_doc_href(&format!("../{path}"), None);
+            let heading = escape(&heading, true);
+            let signature = escape(&item.rendered_signature, true);
+            let path = escape(path, true);
+            if let Some(from) = from {
+                writeln!(body, "<p>Imported <a href=\"{link}\">{heading}</a> from {from}<br><code>{signature}</code> · Source: {path}:{line}</p>").unwrap();
+            } else {
+                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre><a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
+            }
+            if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
+                && let Some(lines) =
+                    crate::comments::source_lines(graph, &id, TextRange { start, end })
+            {
+                let block = MarkdownBlock::from_source_lines(lines);
+                let html = block
+                    .source_preview(|name| {
+                        links.get(&(id.clone(), name.to_owned())).cloned().flatten()
+                    })
+                    .map_err(|_| "invalid source comment")?;
+                writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
+            }
+        }
+        body.push_str("</section>\n");
+    }
+    Ok(format!("{page}</ul></nav>\n{body}</html>\n"))
+}
+
 /// Composes complete selected-publication search data with canonical version-1 bytes.
 /// Reauthenticates the original G1 producers before returning; emits no files.
 pub fn canonical_search_json<A: SessionIdAllocator>(
@@ -1315,45 +1508,59 @@ pub fn used_by_template_fragments(
     ))
 }
 
-/// Composes one exact target from authenticated original events, without reparsing bodies.
-/// Classifications have one vector per original block, including empty fallback blocks.
-/// Within a block, genuine code events, explicit link/image start events and present
-/// See slots occur in source encounter order (the owning event, not a reference
-/// definition's destination position). Code within link labels, opaque tag slots or
-/// math creates no additional occurrence; missing See slots consume no classification.
-pub fn comment_fragments(
-    parsed: &ParsedComments<'_, '_>,
-    target: CommentTarget<'_>,
-    inputs: &AuthenticatedDocImports,
-    direct_by: &AuthenticatedDocDirectBy,
-    allocations: &ValidatedDocAllocations,
-    specification_version: &str,
-    classifications: &[Vec<DocReferenceClassification>],
-) -> Result<(DocCommentFragments, ResolvedDocLinks), DocBuildError> {
-    let refuse = || DocBuildError::Binding("documentation comment binding mismatch");
-    let attached = summary_text(parsed, target)?.is_some();
-    if classifications.len() != parsed.blocks.len() {
-        return Err(refuse());
-    }
-    let mut occurrences = Vec::new();
-    let mut bindings = Vec::new();
-    for (ordinal, (block, classes)) in parsed.blocks.iter().zip(classifications).enumerate() {
-        let mut slots = Vec::new();
-        if block.fallback {
-            // Recovery views must still be the exact parser product, not caller HTML.
-            let expected = parse_comments(parsed.attachments, &[]);
-            let original = &expected.blocks[ordinal];
-            if !original.fallback
-                || block.text != original.text
-                || block.source_map != original.source_map
-                || block.events != original.events
-                || !block.fields.is_empty()
-                || !block.math.is_empty()
-                || !block.destinations.is_empty()
-            {
-                return Err(refuse());
+impl MarkdownBlock {
+    // Source links go only to the witnessed public inventory. No publication,
+    // target allocation, external URL or citation evidence is synthesized.
+    fn source_preview(
+        &self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<String, DocBuildError> {
+        if self.fallback {
+            return Ok(format!("<pre>{}</pre>", escape(&self.text, true)));
+        }
+        let slots = self.reference_slots(0)?;
+        let mut references = Vec::new();
+        for (occurrence, event) in slots {
+            if event.is_some_and(|i| matches!(self.events[i].0, Event::Start(Tag::Image { .. }))) {
+                continue;
             }
-        } else {
+            let Some(href) = occurrence.interpreted.as_deref().and_then(&lookup) else {
+                continue;
+            };
+            references.push((
+                DocReferenceResolution {
+                    encounter_ordinal: None,
+                    occurrence,
+                    outcome: DocLinkOutcome::Linked { href },
+                    candidates: Vec::new(),
+                    routes: Vec::new(),
+                },
+                event,
+            ));
+        }
+        let references = references.iter().map(|(r, i)| (r, i)).collect::<Vec<_>>();
+        let math = self
+            .math
+            .iter()
+            .map(|m| escape(&self.text[m.range.clone()], true))
+            .collect::<Vec<_>>();
+        comment_view(
+            self,
+            std::slice::from_ref(&(0..self.text.len())),
+            &references,
+            &math,
+            false,
+        )
+    }
+
+    fn reference_slots(
+        &self,
+        ordinal: usize,
+    ) -> Result<Vec<(ClassifiedDocOccurrence, Option<usize>)>, DocBuildError> {
+        let refuse = || DocBuildError::Binding("documentation comment binding mismatch");
+        let mut slots = Vec::new();
+        let block = self;
+        if !block.fallback {
             for (index, (event, range)) in block.events.iter().enumerate() {
                 if matches!(
                     event,
@@ -1411,21 +1618,73 @@ pub fn comment_fragments(
             }
         }
         slots.sort_by_key(|(position, _, _, _, _)| *position);
+        Ok(slots
+            .into_iter()
+            .map(|(_, event, form, range, interpreted)| {
+                (
+                    ClassifiedDocOccurrence {
+                        block: ordinal,
+                        destination_ranges: vec![range.clone()],
+                        range,
+                        form,
+                        interpreted: Some(interpreted),
+                        classification: DocReferenceClassification::Unavailable,
+                    },
+                    event,
+                )
+            })
+            .collect())
+    }
+}
+
+/// Composes one exact target from authenticated original events, without reparsing bodies.
+/// Classifications have one vector per original block, including empty fallback blocks.
+/// Within a block, genuine code events, explicit link/image start events and present
+/// See slots occur in source encounter order (the owning event, not a reference
+/// definition's destination position). Code within link labels, opaque tag slots or
+/// math creates no additional occurrence; missing See slots consume no classification.
+pub fn comment_fragments(
+    parsed: &ParsedComments<'_, '_>,
+    target: CommentTarget<'_>,
+    inputs: &AuthenticatedDocImports,
+    direct_by: &AuthenticatedDocDirectBy,
+    allocations: &ValidatedDocAllocations,
+    specification_version: &str,
+    classifications: &[Vec<DocReferenceClassification>],
+) -> Result<(DocCommentFragments, ResolvedDocLinks), DocBuildError> {
+    let refuse = || DocBuildError::Binding("documentation comment binding mismatch");
+    let attached = summary_text(parsed, target)?.is_some();
+    if classifications.len() != parsed.blocks.len() {
+        return Err(refuse());
+    }
+    let mut occurrences = Vec::new();
+    let mut bindings = Vec::new();
+    for (ordinal, (block, classes)) in parsed.blocks.iter().zip(classifications).enumerate() {
+        if block.fallback {
+            // Recovery views must still be the exact parser product, not caller HTML.
+            let expected = parse_comments(parsed.attachments, &[]);
+            let original = &expected.blocks[ordinal];
+            if !original.fallback
+                || block.text != original.text
+                || block.source_map != original.source_map
+                || block.events != original.events
+                || !block.fields.is_empty()
+                || !block.math.is_empty()
+                || !block.destinations.is_empty()
+            {
+                return Err(refuse());
+            }
+        }
+        let slots = block.reference_slots(ordinal)?;
         if slots.len() != classes.len() {
             return Err(refuse());
         }
-        for (encounter, ((_, event, form, range, interpreted), classification)) in
+        for (encounter, ((mut occurrence, event), classification)) in
             slots.into_iter().zip(classes).enumerate()
         {
             bindings.push((event, encounter));
-            occurrences.push(ClassifiedDocOccurrence {
-                block: ordinal,
-                destination_ranges: vec![range.clone()],
-                range,
-                form,
-                interpreted: Some(interpreted),
-                classification: *classification,
-            });
+            occurrence.classification = *classification;
+            occurrences.push(occurrence);
         }
     }
     let mut resolved = resolve_doc_links(

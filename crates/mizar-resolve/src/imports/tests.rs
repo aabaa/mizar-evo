@@ -2203,3 +2203,569 @@ fn aliased_theorem_citation_reports_the_first_label_error() {
     assert_eq!(first.unwrap_err(), "name.private: Pebble");
     assert_eq!(second.unwrap_err(), "name.ambiguous: Mark");
 }
+
+// EN §§12.3–6, 23.2. Both owners deliberately have identical source and module paths.
+#[test]
+fn authenticated_source_imports() {
+    use mizar_artifact::{
+        module_summary::{MODULE_SUMMARY_SCHEMA_FAMILY, module_summary_json},
+        store::{PublishedArtifactPath, artifact_hash_domain, write_published_artifact},
+    };
+    use mizar_session::{WorkspaceRoot, hash_text};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!(
+        "source-imports-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let owner = "private theorem Hidden: 0 = 0 proof thus 0 = 0; end;
+public theorem Beacon: 0 = 0 proof thus 0 = 0 by Hidden; end;
+lemma Trace: 0 = 0 proof thus 0 = 0 by Beacon; end;";
+    let client = "import .ledger as Near, remote.ledger as Far;
+theorem Use: 0 = 0 by Near.Beacon, Far.Trace;";
+    for name in ["coast", "island"] {
+        let dir = root.join(name);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(dir.join("src/ledger.miz"), owner).unwrap();
+        let deps = if name == "coast" {
+            "[dependencies]\nremote={package='island',path='../island'}"
+        } else {
+            ""
+        };
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='1.2.3'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{deps}\n"
+        )).unwrap();
+    }
+    fs::write(root.join("coast/src/signal.miz"), client).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver='3'\nmembers=['coast','island']\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4
+[[package]]
+name='coast'
+version='1.2.3'
+dependencies=['island']
+[[package]]
+name='island'
+version='1.2.3'
+",
+    )
+    .unwrap();
+    let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+    let packages = LockedWorkspace::read(&workspace, Some("coast")).unwrap();
+    let (_, package, _) = packages.members().next().unwrap();
+    let entry = ModuleId::new(package.package_id.clone(), ModulePath::new("signal"));
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{:064x}",
+        17
+    ))
+    .unwrap();
+    let mut originals = BTreeMap::new();
+    let graph = ModuleResolver::load_with_frontends(
+        &workspace,
+        &entry,
+        hash_text(client),
+        snapshot,
+        &InMemorySessionIdAllocator::new(),
+        &BTreeMap::new(),
+        |id, output, _| {
+            if id != &entry {
+                let ast = output.ast.as_ref().unwrap();
+                let shells = crate::declarations::DeclarationShellCollector::new(ast, id).collect();
+                let collection = crate::symbols::SignatureProjectionExtractor::new(
+                    ast,
+                    &shells,
+                    crate::env::NamespacePath::new("ledger"),
+                )
+                .collect(id);
+                let identity = ModuleSummaryIdentity {
+                    package_id: id.package().as_str().into(),
+                    module_path: "ledger".into(),
+                    package_version: Some("1.2.3".into()),
+                    language_edition: "2026".into(),
+                    lockfile_identity: None,
+                };
+                let summary = collection
+                    .source_theorem_module_summary_candidate(output, &identity)?
+                    .unwrap();
+                originals.insert(id.clone(), summary);
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(graph.current_interface(snapshot).is_some());
+    assert_eq!(originals.len(), 2);
+    let save = |id: &ModuleId, summary: &ModuleSummary, file: &str| {
+        let domain = artifact_hash_domain(MODULE_SUMMARY_SCHEMA_FAMILY, summary.schema_version);
+        let write = write_published_artifact(
+            &root,
+            &PublishedArtifactPath::new(file).unwrap(),
+            &module_summary_json(summary).unwrap(),
+            &domain,
+            &[],
+        )
+        .unwrap();
+        DependencyModuleSummaryRef {
+            module: indexed_module_id(id),
+            artifact: file.into(),
+            content_hash: write.artifact_hash,
+        }
+    };
+    let refs = originals
+        .iter()
+        .enumerate()
+        .map(|(i, (id, summary))| save(id, summary, &format!("owner{i}.summary")))
+        .collect::<Vec<_>>();
+    let access = |refs: &[DependencyModuleSummaryRef]| graph.source_imports(snapshot, &root, refs);
+    let view = access(&refs).unwrap();
+    let symbols = view.visible_symbols().unwrap();
+    let labels = view.visible_labels().unwrap();
+    assert_eq!((symbols.len(), labels.len()), (4, 4));
+    let citations = graph.references().unwrap();
+    assert_eq!(citations.len(), 2);
+    for (_, reference) in citations.iter() {
+        let crate::resolved_ast::NameResolution::Resolved(target) = reference.resolution() else {
+            panic!("expected a resolved citation");
+        };
+        let at = reference.site().range();
+        let spelling = &client[at.start..at.end];
+        assert!(
+            labels
+                .iter()
+                .any(|(_, module, row, path)| path.join(".") == spelling
+                    && summary_module(module) == *target.symbol().module()
+                    && row.owner_fully_qualified_name == target.symbol().fqn().as_str())
+        );
+    }
+    for (id, original) in &originals {
+        let alias = if id.package() == entry.package() {
+            "Near"
+        } else {
+            "Far"
+        };
+        let (arena, env) = graph.source(id).unwrap();
+        assert_eq!(
+            view.source_captures[&original.module],
+            (
+                arena.source_id(),
+                mizar_session::SourceOrigin::Disk,
+                hash_text(owner)
+            )
+        );
+        assert!(view.summaries().contains(original));
+        assert!(
+            view.dependency_interfaces()
+                .iter()
+                .any(|dep| dep.module == original.module
+                    && dep.interface_hash == original.interface_hash)
+        );
+        for name in ["Beacon", "Trace"] {
+            let declared = env
+                .symbols()
+                .iter()
+                .find(|e| e.primary_spelling() == name)
+                .unwrap();
+            let fqn = declared.symbol().fqn().as_str();
+            assert!(
+                symbols
+                    .iter()
+                    .any(|(binding, module, row, path)| binding.target() == id
+                        && *module == &original.module
+                        && row.origin_id == fqn
+                        && row.fully_qualified_name == fqn
+                        && row.proof_status.is_none()
+                        && path == &[alias, name])
+            );
+            assert!(
+                labels
+                    .iter()
+                    .any(|(binding, module, row, path)| binding.target() == id
+                        && *module == &original.module
+                        && row.owner_fully_qualified_name == fqn
+                        && row.label == name
+                        && path == &[alias, name])
+            );
+        }
+    }
+    let load = |text: &str, saved: &BTreeMap<ModuleId, CanonicalJson>| {
+        ModuleResolver::load(
+            &workspace,
+            &entry,
+            hash_text(text),
+            snapshot,
+            &InMemorySessionIdAllocator::new(),
+            saved,
+        )
+    };
+    let raw = originals
+        .iter()
+        .map(|(id, summary)| (id.clone(), module_summary_json(summary).unwrap()))
+        .collect();
+    assert_eq!(
+        load(client, &raw).unwrap_err(),
+        "summary.interface-mismatch"
+    );
+    for (binding, summary) in view.visible_surfaces().unwrap() {
+        assert!(qualified_symbol_path(binding, summary, &summary.exported_symbols[0]).is_none());
+    }
+    let mut reversed = refs.clone();
+    reversed.reverse();
+    assert_eq!(access(&reversed), Some(view));
+    assert!(access(&refs[..1]).is_none());
+    assert!(access(&[refs[0].clone(), refs[0].clone()]).is_none());
+    let foreign_snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{:064x}",
+        18
+    ))
+    .unwrap();
+    assert!(
+        graph
+            .source_imports(foreign_snapshot, &root, &refs)
+            .is_none()
+    );
+    let mut wrong = refs.clone();
+    wrong[0].content_hash = refs[1].content_hash;
+    assert!(access(&wrong).is_none());
+    wrong[0] = refs[1].clone();
+    wrong[0].module = refs[0].module.clone();
+    assert!(access(&wrong).is_none());
+
+    // All replacements pass the store digest and schema checks in their own right.
+    let (id, original) = originals.first_key_value().unwrap();
+    for case in 0..7 {
+        let mut forged = original.clone();
+        let row = &mut forged.exported_symbols[0];
+        match case {
+            0 => forged.source_hash = hash_text(":: stale"),
+            1 => forged.exported_labels[0].label = "Hidden".into(),
+            2 => {
+                row.proof_status =
+                    Some(mizar_artifact::module_summary::ProofStatusSummary::Accepted)
+            }
+            3 => row.source_range.end_byte += 1,
+            4 => forged.dependency_interfaces.push(DependencyInterfaceRef {
+                module: originals.last_key_value().unwrap().1.module.clone(),
+                interface_hash: originals.last_key_value().unwrap().1.interface_hash,
+            }),
+            5 => row.origin_id = "fabricated".into(),
+            _ => row.fully_qualified_name = format!("{}::ledger::Hidden", forged.module.package_id),
+        }
+        row.interface_fingerprint = row
+            .compute_interface_fingerprint(forged.schema_version, &forged.module)
+            .unwrap();
+        forged.refresh_interface_hash().unwrap();
+        wrong[0] = save(id, &forged, &format!("replacement{case}.summary"));
+        assert!(access(&wrong).is_none(), "case {case}");
+    }
+    for (citation, error) in [
+        ("Near.Hidden", "name.private: Hidden"),
+        ("ledger.Beacon", "name.unresolved: ledger.Beacon"),
+    ] {
+        let changed = client.replace("Near.Beacon", citation);
+        fs::write(root.join("coast/src/signal.miz"), &changed).unwrap();
+        let other = load(&changed, &BTreeMap::new()).unwrap();
+        let surface = other.source_imports(snapshot, &root, &refs).unwrap();
+        assert!(
+            !surface
+                .visible_labels()
+                .unwrap()
+                .iter()
+                .any(|(_, _, _, path)| path.join(".") == citation)
+        );
+        assert_eq!(other.references().unwrap_err(), error);
+        assert!(access(&refs).is_none());
+    }
+    fs::write(root.join("coast/src/signal.miz"), client).unwrap();
+    assert!(access(&refs).is_some());
+    fs::write(
+        root.join("island/src/ledger.miz"),
+        format!("{owner}\n:: changed"),
+    )
+    .unwrap();
+    assert!(access(&refs).is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn authenticated_multihop_source_imports() {
+    use mizar_artifact::{
+        module_summary::{MODULE_SUMMARY_SCHEMA_FAMILY, module_summary_json},
+        store::{PublishedArtifactPath, artifact_hash_domain, write_published_artifact},
+    };
+    use mizar_session::{WorkspaceRoot, hash_text};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!(
+        "mizar-relay-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let mut lock = String::from("version = 4\n");
+    for (name, dep, alias) in [
+        ("reader", "bridge", "via"),
+        ("bridge", "origin", "upstream"),
+        ("origin", "", ""),
+    ] {
+        let dir = root.join(name);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        lock.push_str(&format!("[[package]]\nname='{name}'\nversion='1.0.0'\n"));
+        let mut manifest = format!(
+            "[package]\nname='{name}'\nversion='1.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n"
+        );
+        if !dep.is_empty() {
+            lock.push_str(&format!("dependencies=['{dep}']\n"));
+            manifest.push_str(&format!(
+                "[dependencies]\n{alias}={{package='{dep}',path='../{dep}'}}\n"
+            ));
+        }
+        fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+    }
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver='3'\nmembers=['reader','bridge','origin']\n",
+    )
+    .unwrap();
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let owner = "private theorem Secret: 0 = 0 proof thus 0 = 0; end;
+public theorem Signal: 0 = 0 proof thus 0 = 0 by Secret; end;";
+    let inner = "import upstream.record as Leaf, .record as Other; export Leaf;";
+    let outer = "import .inner as Next; export Next;";
+    let client = "import via.outer as Local, via.inner as Second;
+theorem Use: 0 = 0 by Local.Signal, Second.Signal;";
+    let entry_file = root.join("reader/src/page.miz");
+    let inner_file = root.join("bridge/src/inner.miz");
+    let owner_file = root.join("origin/src/record.miz");
+    fs::write(&owner_file, owner).unwrap();
+    fs::write(root.join("bridge/src/record.miz"), owner).unwrap();
+    fs::write(&inner_file, inner).unwrap();
+    fs::write(root.join("bridge/src/outer.miz"), outer).unwrap();
+    fs::write(&entry_file, client).unwrap();
+    let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+    let locked = LockedWorkspace::read(&workspace, Some("reader")).unwrap();
+    let entry = ModuleId::new(
+        locked.members().next().unwrap().1.package_id.clone(),
+        ModulePath::new("page"),
+    );
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{:064x}",
+        29
+    ))
+    .unwrap();
+    let load = |text: &str| {
+        fs::write(&entry_file, text).unwrap();
+        ModuleResolver::load(
+            &workspace,
+            &entry,
+            hash_text(text),
+            snapshot,
+            &InMemorySessionIdAllocator::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    let graph = load(client);
+    let ordinary = graph.imports().clone();
+    let replay = graph.source_leaf_imports().unwrap();
+    assert_eq!(replay.summaries().len(), 4);
+    let save = |summary: &ModuleSummary, file: String| {
+        let domain = artifact_hash_domain(MODULE_SUMMARY_SCHEMA_FAMILY, summary.schema_version);
+        let write = write_published_artifact(
+            &root,
+            &PublishedArtifactPath::new(&file).unwrap(),
+            &module_summary_json(summary).unwrap(),
+            &domain,
+            &[],
+        )
+        .unwrap();
+        DependencyModuleSummaryRef {
+            module: indexed_module_id(&summary_module(&summary.module)),
+            artifact: file,
+            content_hash: write.artifact_hash,
+        }
+    };
+    let refs = replay
+        .summaries()
+        .iter()
+        .enumerate()
+        .map(|(i, summary)| save(summary, format!("{i}.summary")))
+        .collect::<Vec<_>>();
+    let access = |refs: &[DependencyModuleSummaryRef]| graph.source_imports(snapshot, &root, refs);
+    let view = access(&refs).unwrap();
+    assert_eq!(view, replay);
+    assert_eq!(graph.imports(), &ordinary);
+    let labels = view.visible_labels().unwrap();
+    let symbols = view.visible_symbols().unwrap();
+    let references = graph.references().unwrap();
+    assert_eq!((labels.len(), symbols.len(), references.len()), (2, 2, 2));
+    let origin = locked
+        .packages()
+        .iter()
+        .find(|(key, _)| key.name == "origin")
+        .unwrap()
+        .1;
+    let original = ModuleId::new(origin.package_id.clone(), ModulePath::new("record"));
+    for (_, reference) in references.iter() {
+        let crate::resolved_ast::NameResolution::Resolved(target) = reference.resolution() else {
+            panic!("expected original label");
+        };
+        assert_eq!(target.symbol().module(), &original);
+        let at = reference.site().range();
+        let spelling = &client[at.start..at.end];
+        let fqn = target.symbol().fqn().as_str();
+        assert!(
+            labels
+                .iter()
+                .any(|(binding, module, label, path)| path.join(".") == spelling
+                    && binding.target() != &original
+                    && summary_module(module) == original
+                    && label.owner_fully_qualified_name == fqn)
+        );
+        assert!(
+            symbols
+                .iter()
+                .any(|(_, module, row, path)| path.join(".") == spelling
+                    && summary_module(module) == original
+                    && row.origin_id == fqn
+                    && row.proof_status.is_none())
+        );
+    }
+    for summary in view.summaries() {
+        assert_eq!(view.source_captures[&summary.module].2, summary.source_hash);
+        for dep in &summary.dependency_interfaces {
+            assert!(view.dependency_interfaces().contains(dep));
+            assert!(
+                view.summaries()
+                    .iter()
+                    .any(|s| s.module == dep.module && s.interface_hash == dep.interface_hash)
+            );
+        }
+        if !summary.reexports.is_empty() {
+            assert!(summary.exported_labels.is_empty() && summary.exported_symbols.is_empty());
+            assert_eq!(summary.reexports.len(), 1);
+        }
+    }
+    let mut wrong = refs.clone();
+    wrong.reverse();
+    assert_eq!(access(&wrong), Some(view.clone()));
+    assert!(access(&refs[1..]).is_none());
+    wrong.push(refs[0].clone());
+    assert!(access(&wrong).is_none());
+    let owner_index = view
+        .summaries()
+        .iter()
+        .position(|s| summary_module(&s.module) == original)
+        .unwrap();
+    let inner_index = view
+        .summaries()
+        .iter()
+        .position(|s| s.module.module_path == "inner")
+        .unwrap();
+    let mut wrong = refs.clone();
+    let peer = view
+        .summaries()
+        .iter()
+        .position(|s| s.module.module_path == "record" && summary_module(&s.module) != original)
+        .unwrap();
+    assert_eq!(view.summaries()[peer].source_hash, hash_text(owner));
+    wrong[owner_index] = refs[peer].clone();
+    assert!(access(&wrong).is_none());
+    wrong[owner_index].module = refs[owner_index].module.clone();
+    assert!(access(&wrong).is_none());
+
+    // A canonical artifact with a fresh store digest cannot redirect a forwarding edge.
+    let mut changed = view.summaries()[inner_index].clone();
+    assert_eq!(changed.dependency_interfaces.len(), 2);
+    let other = changed
+        .dependency_interfaces
+        .iter()
+        .find(|d| d.module != changed.reexports[0].target_module)
+        .unwrap();
+    changed.reexports[0].target_module = other.module.clone();
+    changed.refresh_interface_hash().unwrap();
+    let mut wrong = refs.clone();
+    wrong[inner_index] = save(&changed, "redirect.summary".into());
+    assert!(access(&wrong).is_none());
+    let mut changed = view.summaries()[inner_index].clone();
+    changed.dependency_interfaces[0].interface_hash = hash_text("stale dependency");
+    changed.refresh_interface_hash().unwrap();
+    wrong[inner_index] = save(&changed, "stale.summary".into());
+    assert!(access(&wrong).is_none());
+
+    let mut claimed = view.summaries()[owner_index].clone();
+    let row = &mut claimed.exported_symbols[0];
+    row.proof_status = Some(mizar_artifact::module_summary::ProofStatusSummary::Accepted);
+    row.interface_fingerprint = row
+        .compute_interface_fingerprint(claimed.schema_version, &claimed.module)
+        .unwrap();
+    claimed.refresh_interface_hash().unwrap();
+    let mut wrong = refs.clone();
+    wrong[owner_index] = save(&claimed, "claimed.summary".into());
+    assert!(access(&wrong).is_none());
+
+    for (path, error) in [
+        ("Local.Secret", "name.private: Secret"),
+        ("Local.Missing", "name.unresolved: Local.Missing"),
+        ("Leaf.Signal", "name.unresolved: Leaf.Signal"),
+    ] {
+        let invalid = load(&client.replace("Local.Signal", path));
+        assert_eq!(invalid.references().unwrap_err(), error);
+        assert!(
+            !invalid
+                .source_imports(snapshot, &root, &refs)
+                .unwrap()
+                .visible_labels()
+                .unwrap()
+                .iter()
+                .any(|(_, _, _, access)| access.join(".") == path)
+        );
+    }
+    fs::write(
+        &inner_file,
+        inner.replace("export Leaf;", "export Leaf, Other;"),
+    )
+    .unwrap();
+    let ambiguous = load(client);
+    assert_eq!(
+        ambiguous.references().unwrap_err(),
+        "name.ambiguous: Signal"
+    );
+    assert!(ambiguous.source_leaf_imports().is_none());
+    assert!(access(&refs).is_none());
+    fs::write(
+        &inner_file,
+        format!("{inner} private theorem Extra: 0 = 0 proof thus 0 = 0; end;"),
+    )
+    .unwrap();
+    assert!(load(client).source_leaf_imports().is_none());
+    fs::write(&inner_file, inner).unwrap();
+    assert!(access(&refs).is_some());
+    fs::write(&owner_file, format!("{owner}\n:: different source")).unwrap();
+    assert!(access(&refs).is_none());
+    let current = load(client);
+    let fresh = current.source_leaf_imports().unwrap();
+    assert_eq!(fresh.dependency_interfaces(), view.dependency_interfaces());
+    assert_ne!(fresh.summaries()[owner_index].source_hash, hash_text(owner));
+    assert!(current.source_imports(snapshot, &root, &refs).is_none());
+    let mut updated = refs.clone();
+    updated[owner_index] = save(&fresh.summaries()[owner_index], "updated.summary".into());
+    assert_eq!(
+        current.source_imports(snapshot, &root, &updated),
+        Some(fresh)
+    );
+}

@@ -30,6 +30,8 @@ Rust ライブラリ名と正規化した別名は候補を絞るためだけに
 すべての上限を適用する。違反経路を調べるための規則と対象の添字、または超過した
 上限を返す。名前解決や証明の要件には影響しない。
 
+ソース文書用の `CargoPackage::documentation_directory` は `package.metadata.mizar.doc_dir`（既定 `docs/`）を読む。`src` と同じ階層で、ASCII 英数字・下線・ハイフンのみの名前に限り、末尾のスラッシュを許す。`src` と `target` は予約済み。
+
 ## Effective verification settings
 
 `read_active_workspace_config` は active hash と、その計算に使った同一の型付き Cargo
