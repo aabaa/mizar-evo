@@ -1053,3 +1053,115 @@ fn offline_doc_renders_public_source_without_proof_or_execution() {
     assert_eq!(invalid.status.code(), Some(2));
     fs::remove_dir_all(root).unwrap();
 }
+
+// EN §§12.2–5, 23.2, 24.2/4. The Cargo root, module alias and owner all differ.
+#[test]
+fn offline_doc_links_direct_dependency_source() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-tide-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            &root,
+            "tide",
+            "0.1.0",
+            "[workspace]\n[dependencies]\ncharts={package='atlas',path='shelf #1'}",
+        ),
+        (&root.join("shelf #1"), "atlas", "3.2.1", ""),
+    ] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            dir.join("build.rs"),
+            "compile_error!(\"unexpected build\");",
+        )
+        .unwrap();
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='atlas'\nversion='3.2.1'\n[[package]]\nname='tide'\nversion='0.1.0'\ndependencies=['atlas']\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let owner = "private theorem Secret: 0 = 0 proof thus 0 = 0; end;
+public theorem North: 0 = 0 proof thus 0 = 0 by Secret; end;
+lemma South: 0 = 0 proof thus 0 = 0 by North; end;";
+    let client = "import charts.bay as Map;
+theorem Route: 0 = 0 by Map.North, Map.South;";
+    fs::write(root.join("shelf #1/src/bay.miz"), owner).unwrap();
+    fs::write(root.join("src/bay.miz"), client).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mizar"));
+    command
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"]);
+    let result = command.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let docs = root.join("docs");
+    let page = fs::read_to_string(docs.join("index.html")).unwrap();
+    assert!(page.contains("tide 0.1.0") && page.contains("<h3>theorem Route</h3>"));
+    for (kind, name, line) in [("theorem", "North", 2), ("lemma", "South", 3)] {
+        assert!(page.contains(&format!(
+            "href=\"../shelf%20%231/src/bay.miz\">Map.{name}</a> from atlas 3.2.1 · bay<br><code>{kind} {name} : 0 = 0</code> · Source: shelf #1/src/bay.miz:{line}"
+        )), "{page}");
+    }
+    assert!(page.contains("Verification: unknown") && page.contains("Used by: unavailable"));
+    for hidden in ["Secret", "charts.bay", "accepted", root.to_str().unwrap()] {
+        assert!(!page.contains(hidden));
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("target").exists() && !root.join("artifacts").exists());
+    fs::rename(&docs, root.join("original")).unwrap();
+    for (reference, reason) in [
+        ("Map.Secret", "name.private"),
+        ("Map.Absent", "name.unresolved"),
+        ("charts.North", "name.unresolved"),
+    ] {
+        fs::write(
+            root.join("src/bay.miz"),
+            client.replace("Map.North", reference),
+        )
+        .unwrap();
+        let result = command.output().unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(reason),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty() && !docs.exists());
+    }
+    fs::write(root.join("src/bay.miz"), client).unwrap();
+
+    // Change only the leaf once the page is staged. Keep Cargo metadata genuine.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let wrapper = root.join("cargo-drift");
+        fs::write(
+            &wrapper,
+            r#"#!/bin/sh
+for page in .mizar-doc-*/index.html; do
+    if test -f "$page"; then echo ':: edited' >> 'shelf #1/src/bay.miz'; fi
+done
+exec "$REAL_CARGO" "$@"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = command
+            .env("CARGO", wrapper)
+            .env("REAL_CARGO", env!("CARGO"))
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("stale documentation inputs"),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty() && !docs.exists());
+        assert!(!fs::read_dir(&root).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".mizar-doc-")
+        }));
+    }
+    fs::remove_dir_all(root).unwrap();
+}

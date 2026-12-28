@@ -7,6 +7,8 @@
 
 [ソース文書コマンド](../../mizar-driver/ja/cli.md#source-documentation)は Resolver のロック済み公開宣言一覧をローカル HTML 索引として表示する。パッケージ名と版、モジュール、公開ヘッダー、種別を示し、元のラベルが一意に対応した場合のみ使う。パッケージ内のソースファイルへ相対パスでリンクする。1 始まりの行番号を表示し、UTF-8 バイトの半開区間を保持する。不完全な一覧、再公開、読み込みマップが必要な正規化、所有者の不一致は拒否する。検証状態は不明で逆引用は利用できない。公開物を読まず、公開物の拒否時にも代替経路にしない。検証済みコメントの対応付け、項目アンカー、検索には従来の生成元が必要。
 
+別パッケージをインポートするモジュールでは、直接依存の葉の定理情報がすべて得られることを要求する。公開定理・補題のヘッダーはローカル宣言と分け、Resolver が示すアクセス名で列挙する。ロック済みの宣言元パッケージ名、版、モジュール、行番号を表示し、ルートの索引から元ファイルへ相対リンクを張る。列挙は使用実績を示さない。
+
 ## Adopted Opaque Math Transport
 Doc11 Q6/Q7/Q12 と Doc13 Q6/Q11 の opaque-client 部分だけを採用する。[英語の所有定義](../en/render.md#adopted-opaque-math-transport)が正本。[runtime](./math.md) と連携する `render::opaque_math_fragments` は ParsedComments を借用し、Doc8 block/occurrence 順に fragment を出す。MathRange interior segment のみを順に連結し、target/publication、outer range、独立 map は同じ ordinal の元入力に保持する。unavailable/不正範囲は拒否し、available-empty は空のままとする。page renderer/provenance schema は作らない。
 inline span/display div の属性順は class、data-mizar-block、data-mizar-occurrence、data-mizar-display、data-mizar-tex。ordinal は unpadded decimal、payload は lowercase hex UTF-8 とし、entity/newline/NUL を正確に運ぶ。role=status と code 子要素を持つ pending fallback は HTML metacharacter を escape し、HTML が保存できない control を可視の `\u{hex}` とする。client fallback は元 payload の textContent を使い、payload から実行 source/innerHTML/URL を作らない。

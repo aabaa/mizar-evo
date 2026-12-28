@@ -592,32 +592,39 @@ pub fn run_source_doc(
     let root = fs::canonicalize(&invocation.workspace)?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
     let locked = LockedWorkspace::read(&workspace, None)?;
-    let mut members = locked.members();
-    let (key, package, manifest) = members.next().ok_or("missing documentation package")?;
-    if members.next().is_some()
-        || package.root != root
-        || !package.dependencies.is_empty()
-        || package.files.is_empty()
-        || package.edition.as_str() != "2026"
-    {
-        return Err("doc requires one local 2026 package with source and no dependencies".into());
+    let (key, package, manifest) = locked
+        .members()
+        .find(|(_, member, _)| member.root == root)
+        .ok_or("missing root documentation package")?;
+    if locked.packages().iter().any(|(id, member)| {
+        member.files.is_empty()
+            || member.edition.as_str() != "2026"
+            || (id != key
+                && (!package.dependencies.values().any(|dep| dep == id)
+                    || !member.root.starts_with(&root)
+                    || !member.dependencies.is_empty()))
+    }) {
+        return Err("doc requires local 2026 sources and direct leaf dependencies".into());
     }
     let destination = root.join(package.documentation_directory()?);
     let mut sources = Vec::new();
-    for file in &package.files {
-        let path = root.join(&file.normalized_path);
-        sources.push((
-            DiskSourceLoader::new(&root),
-            SourceInput {
-                package_id: package.package_id.clone(),
-                module_path: ModulePath::new(
-                    module_path_from_source_relative(file).ok_or("invalid source path")?,
-                ),
-                normalized_path: normalize_source_path(&root, &path)?,
-                edition: package.edition.clone(),
-                origin: SourceOriginInput::Disk { path },
-            },
-        ));
+    for package in locked.packages().values() {
+        let root = &package.root;
+        for file in &package.files {
+            let path = root.join(&file.normalized_path);
+            sources.push((
+                DiskSourceLoader::new(root),
+                SourceInput {
+                    package_id: package.package_id.clone(),
+                    module_path: ModulePath::new(
+                        module_path_from_source_relative(file).ok_or("invalid source path")?,
+                    ),
+                    normalized_path: normalize_source_path(root, &path)?,
+                    edition: package.edition.clone(),
+                    origin: SourceOriginInput::Disk { path },
+                },
+            ));
+        }
     }
     let ids = InMemorySessionIdAllocator::new();
     let snapshots = SnapshotRegistry::new();
@@ -633,8 +640,11 @@ pub fn run_source_doc(
         sources,
     )?;
     let mut modules = Vec::new();
-    for (source, _) in loaded {
-        let entry = ModuleId::new(source.package_id, source.module_path);
+    for (source, _) in &loaded {
+        if source.package_id != package.package_id {
+            continue;
+        }
+        let entry = ModuleId::new(source.package_id.clone(), source.module_path.clone());
         let graph = ModuleResolver::load(
             &workspace,
             &entry,
@@ -646,6 +656,18 @@ pub fn run_source_doc(
         graph.references()?;
         if graph.summary().module.package_version.as_deref() != Some(&key.version.to_string()) {
             return Err("documentation version mismatch".into());
+        }
+        for import in graph.imports().summaries() {
+            if import.module.package_id != package.package_id.as_str()
+                && import.module.package_version.is_some()
+                && !loaded.iter().any(|(leaf, _)| {
+                    leaf.package_id.as_str() == import.module.package_id
+                        && leaf.module_path.as_str() == import.module.module_path
+                        && leaf.source_hash == import.source_hash
+                })
+            {
+                return Err("stale documentation dependency".into());
+            }
         }
         modules.push(graph);
     }

@@ -298,24 +298,12 @@ impl ModuleResolver {
                 read_published_artifact,
             },
         };
-        use mizar_frontend::{
-            orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
-        };
-
-        let mut view = self.imports().clone();
-        if self.snapshot != snapshot || references.len() != view.summaries.len() {
+        if self.snapshot != snapshot || references.len() != self.imports().summaries.len() {
             return None;
         }
-        for (summary, dependency) in view
-            .summaries
-            .iter_mut()
-            .zip(&mut view.dependency_interfaces)
-        {
+        let view = self.source_leaf_imports()?;
+        for summary in &view.summaries {
             let id = summary_module(&summary.module);
-            let leaf = self.imports.iter().find(|v| v.module == id)?;
-            if !leaf.resolution.resolved().is_empty() {
-                return None;
-            }
             let target = indexed_module_id(&id);
             let reference = references.iter().find(|r| r.module == target)?;
             let path = PublishedArtifactPath::new(&reference.artifact).ok()?;
@@ -332,6 +320,41 @@ impl ModuleResolver {
                 },
             )
             .ok()?;
+            let saved = read_module_summary(
+                &read.value,
+                ModuleSummaryReadOptions {
+                    artifact_path: Some(path.as_str()),
+                    expected_module: Some(&summary.module),
+                    expected_interface_hash: Some(summary.interface_hash),
+                },
+            )
+            .ok()?;
+            if &saved != summary {
+                return None;
+            }
+        }
+        self.current_interface(snapshot)?;
+        Some(view)
+    }
+
+    /// Reproduce unpublished direct-leaf theorem metadata from this locked graph alone.
+    /// Never substitute this view for authentication of supplied artifacts or proof inputs.
+    pub fn source_leaf_imports(&self) -> Option<PublishedImportView> {
+        use mizar_frontend::{
+            orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
+        };
+
+        let mut view = self.imports().clone();
+        for (summary, dependency) in view
+            .summaries
+            .iter_mut()
+            .zip(&mut view.dependency_interfaces)
+        {
+            let id = summary_module(&summary.module);
+            let leaf = self.imports.iter().find(|v| v.module == id)?;
+            if !leaf.resolution.resolved().is_empty() {
+                return None;
+            }
             let (arena, symbols) = self.source(&id)?;
             let unit = arena.source_context()?;
             // Replay only the retained, witnessed input. No artifact supplies syntax,
@@ -359,16 +382,7 @@ impl ModuleResolver {
             let actual = collection
                 .source_theorem_module_summary_candidate(&output, &summary.module)
                 .ok()??;
-            let saved = read_module_summary(
-                &read.value,
-                ModuleSummaryReadOptions {
-                    artifact_path: Some(path.as_str()),
-                    expected_module: Some(&summary.module),
-                    expected_interface_hash: Some(actual.interface_hash),
-                },
-            )
-            .ok()?;
-            if collection.env() != symbols || saved != actual {
+            if collection.env() != symbols {
                 return None;
             }
             view.source_captures.insert(
@@ -380,7 +394,7 @@ impl ModuleResolver {
         }
         view.visible_symbols()?;
         view.visible_labels()?;
-        self.current_interface(snapshot)?;
+        self.current_interface(self.snapshot)?;
         Some(view)
     }
 

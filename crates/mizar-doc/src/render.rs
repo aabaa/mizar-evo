@@ -112,6 +112,74 @@ pub fn source_documentation(
             writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{}</h3><pre><code>{}</code></pre><a href=\"{link}\">Source: {}:{line}</a></article>",
                 escape(&heading, true), escape(&item.rendered_signature, true), escape(path, true)).unwrap();
         }
+        if graph
+            .imports()
+            .summaries()
+            .iter()
+            .any(|s| s.module.package_id != owner.package_id && s.module.package_version.is_some())
+        {
+            let root = source
+                .file_path
+                .ancestors()
+                .nth(
+                    Path::new(source.normalized_path.as_str())
+                        .components()
+                        .count(),
+                )
+                .ok_or("missing source root")?;
+            let locked = mizar_resolve::imports::LockedWorkspace::read(
+                &WorkspaceRoot::new(root.to_str().ok_or("invalid source root")?),
+                None,
+            )?;
+            let imports = graph
+                .source_leaf_imports()
+                .ok_or("unsupported source imports")?;
+            for (binding, target, item, access) in imports
+                .visible_symbols()
+                .ok_or("unavailable source imports")?
+            {
+                if target.package_id == owner.package_id {
+                    continue;
+                }
+                let (key, leaf) = locked
+                    .packages()
+                    .iter()
+                    .find(|(_, p)| &p.package_id == binding.target().package())
+                    .ok_or("missing dependency package")?;
+                let unit = graph
+                    .source(binding.target())
+                    .and_then(|(arena, _)| arena.source_context())
+                    .ok_or("missing dependency source")?;
+                if target.package_id != unit.package_id.as_str()
+                    || target.module_path != unit.module_path.as_str()
+                    || target.package_version.as_deref() != Some(&key.version.to_string())
+                    || target.language_edition != unit.edition.as_str()
+                    || leaf.root.join(unit.normalized_path.as_str()) != unit.file_path
+                    || unit.loading_map.is_some()
+                    || item.visibility != "public"
+                    || item.proof_status.is_some()
+                {
+                    return Err("unsupported dependency source binding".into());
+                }
+                let path = unit
+                    .file_path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .ok_or("dependency outside documentation root")?;
+                let start = usize::try_from(item.source_range.start_byte)
+                    .map_err(|_| "invalid dependency start")?;
+                let line = unit
+                    .line_map
+                    .line_column_for_source(unit.source_id, start)
+                    .map_err(|_| "invalid dependency line")?
+                    .line;
+                let link = encode_doc_href(&format!("../{path}"), None);
+                writeln!(body, "<p>Imported <a href=\"{link}\">{}</a> from {} {} · {}<br><code>{}</code> · Source: {}:{line}</p>",
+                    escape(&access.join("."), true), escape(&key.name, true), key.version,
+                    escape(&target.module_path, true), escape(&item.rendered_signature, true), escape(path, true)).unwrap();
+            }
+        }
         body.push_str("</section>\n");
     }
     Ok(format!("{page}</ul></nav>\n{body}</html>\n"))
