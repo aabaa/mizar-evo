@@ -2073,6 +2073,99 @@ fn scoped_optional_checks_follow_independent_scope_and_profile_precedence() {
 }
 
 #[test]
+fn scoped_release_mode_minimum_matches_the_captured_dev_claim() {
+    use mizar_proof::policy::{BuildMode, VerifierPolicy};
+
+    let fixture = ScopedCargoPolicyFixture::new(
+        "theorem ScopedIdentity: for Y being set holds Y = Y proof let Y be set; thus Y = Y; end;",
+        "proof_evidence=false\noptional_checks=false",
+        "[package.metadata.mizar.profile.dev]\nproof_evidence=false\noptional_checks=true",
+        BuildTargets::default(),
+    );
+    let targets = fixture.exported_theorem_targets();
+    assert_eq!(targets.len(), 1);
+    let consumer = VerifierPolicy::development()
+        .with_build_mode(BuildMode::Release)
+        .with_optional_checks(Some(false));
+    let policy = fixture.policy(Some(&consumer), &targets).unwrap();
+    assert_eq!(policy.profile_id(), "dev");
+    assert_eq!(
+        policy.effective_consumer_settings(),
+        Some((false, Some(false)))
+    );
+    assert_eq!(policy.optional_checks(), Some(false));
+
+    let claim = fixture.claim(&policy).unwrap();
+    let record = claim.record();
+    assert_eq!(
+        record.targets,
+        [mizar_proof::claim::source_claim_identity(&targets[0])]
+    );
+    assert_eq!(record.decisions[0].disposition, "no_claim");
+    assert!(record.proof_evidence);
+    assert_eq!(policy.require_kernel_certificates(), record.proof_evidence);
+}
+
+#[test]
+fn release_target_permutation_preserves_key_but_requires_exact_current_policy() {
+    use mizar_cache::cache_key::{CacheKeyBuildOutcome, CacheKeyBuilder};
+    use mizar_proof::policy::{BuildMode, VerifierPolicy};
+
+    let fixture = ScopedCargoPolicyFixture::new(
+        "theorem Amber: for A being set holds A = A proof let A be set; thus A = A; end; \
+         theorem Cobalt: for B being set holds B = B proof let B be set; thus B = B; end;",
+        "proof_evidence=false",
+        "[package.metadata.mizar.profile.dev]\nproof_evidence=false\noptional_checks=true",
+        BuildTargets::default(),
+    );
+    let consumer = VerifierPolicy::development()
+        .with_build_mode(BuildMode::Release)
+        .with_optional_checks(Some(false));
+    let policy = fixture.policy(Some(&consumer), &[]).unwrap();
+    let targets = policy.effective_targets().unwrap();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(policy.profile_id(), "dev");
+    assert!(policy.require_kernel_certificates());
+    assert_eq!(policy.optional_checks(), Some(false));
+    let claim = fixture.claim(&policy).unwrap();
+    assert!(claim.record().proof_evidence);
+    assert_eq!(claim.record().targets, targets);
+    assert_eq!(claim.record().decisions.len(), 2);
+    for decision in &claim.record().decisions {
+        assert_eq!(decision.disposition, "no_claim");
+    }
+
+    let (inputs, phase) = native_disk_lookup_context(&fixture.submission, &fixture.ids);
+    let key = |policy: &VerifierPolicy| {
+        let request = inputs
+            .prepare_native_disk_cache_request(&phase, policy)
+            .unwrap();
+        let CacheKeyBuildOutcome::Cacheable(key) = CacheKeyBuilder::new(request).build() else {
+            panic!("expected cacheable native disk request");
+        };
+        key.final_hash
+    };
+    let reversed = policy.clone().with_effective_context(
+        policy.effective_context().unwrap(),
+        targets.iter().rev().cloned().collect(),
+        false,
+        Some(false),
+    );
+    let original = key(&policy);
+    assert_ne!(reversed, policy);
+    assert_eq!(reversed.policy_fingerprint(), policy.policy_fingerprint());
+    assert_eq!(key(&reversed), original);
+    let weaker = policy.clone().with_require_kernel_certificates(false);
+    assert_ne!(key(&weaker), original);
+    for invalid in [&reversed, &weaker] {
+        assert_eq!(
+            fixture.claim(invalid).unwrap_err(),
+            "stale or weaker effective native policy"
+        );
+    }
+}
+
+#[test]
 fn scoped_targets_expand_completely_and_refuse_bad_identity_or_unsupported_profile() {
     use mizar_resolve::resolved_ast::{FullyQualifiedName, LocalSymbolId, ModuleId, SymbolId};
 

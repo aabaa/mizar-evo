@@ -18116,7 +18116,10 @@ pub fn lower_source_algorithms(
                 statements.push(AlgorithmStmtSeed::AssignLocal {
                     target: destinations.remove(target).ok_or_else(invalid)?,
                     value: lowered.term_map[&captures.remove(target).ok_or_else(invalid)?],
-                    source: source.clone(),
+                    source: source.clone().with_provenance(vec![CoreProvenance::new(
+                        CoreProvenancePhase::Checker,
+                        format!("algorithm/source-node#{}", target.index()),
+                    )]),
                     provenance: provenance.clone(),
                 });
             }
@@ -22515,8 +22518,8 @@ impl SourceStructureCoreNormalizer {
             return Err("structure.view.invalid_semantics".into());
         }
         let mut lower = StructureViewLowering::new(output);
-        lower.definitions()?;
-        lower.obligations()?;
+        let edge_owners = lower.definitions()?;
+        lower.obligations(&edge_owners)?;
         Self::finish(lower.parts)
     }
 
@@ -22922,7 +22925,7 @@ impl<'a> StructureViewLowering<'a> {
             source: self.source(),
         });
     }
-    fn definitions(&mut self) -> Result<(), String> {
+    fn definitions(&mut self) -> Result<Vec<CoreItemId>, String> {
         for declaration in self.output.variable_declarations() {
             self.current_source = declaration.source_range();
             let (_, term) = self.variable();
@@ -23012,13 +23015,15 @@ impl<'a> StructureViewLowering<'a> {
             let body = self.formula(CoreFormulaKind::And(guards));
             self.definition(owner, structure.symbol(), vec![x], body);
         }
+        // An inherited property implementation can share the edge's exact range.
+        let mut edge_owners = Vec::new();
         for edge in self.output.views() {
-            self.parts.items.insert(CoreItem::new(
+            edge_owners.push(self.parts.items.insert(CoreItem::new(
                 edge.identity(),
                 CoreItemKind::GeneratedDefinition,
                 "private",
                 CoreSourceRef::direct(edge.source_range()),
-            ));
+            )));
         }
         for claim in self.output.claims() {
             self.parts.items.insert(CoreItem::new(
@@ -23031,7 +23036,7 @@ impl<'a> StructureViewLowering<'a> {
                 CoreSourceRef::direct(claim.source_range()),
             ));
         }
-        Ok(())
+        Ok(edge_owners)
     }
     fn aggregate(
         &mut self,
@@ -23269,7 +23274,6 @@ impl<'a> StructureViewLowering<'a> {
         source: SourceRange,
         kind: ObligationSeedKind,
     ) {
-        let index = self.parts.obligation_seeds.len();
         let owner = self
             .parts
             .items
@@ -23300,6 +23304,17 @@ impl<'a> StructureViewLowering<'a> {
                     CoreSourceRef::direct(source),
                 ))
             });
+        self.owned_obligation(owner, goal, context, source, kind);
+    }
+    fn owned_obligation(
+        &mut self,
+        owner: CoreItemId,
+        goal: CoreFormulaId,
+        context: Vec<CoreFormulaId>,
+        source: SourceRange,
+        kind: ObligationSeedKind,
+    ) {
+        let index = self.parts.obligation_seeds.len();
         self.parts.obligation_seeds.insert(ObligationSeed {
             owner,
             kind,
@@ -23327,7 +23342,7 @@ impl<'a> StructureViewLowering<'a> {
         }
         Ok(context)
     }
-    fn obligations(&mut self) -> Result<(), String> {
+    fn obligations(&mut self, edge_owners: &[CoreItemId]) -> Result<(), String> {
         for structure in self.output.structures() {
             for property in structure
                 .members()
@@ -23361,6 +23376,7 @@ impl<'a> StructureViewLowering<'a> {
             }
         }
         for (index, edge) in self.output.views().iter().enumerate() {
+            let owner = edge_owners[index];
             self.current_source = edge.source_range();
             let (_, subject) = self.variable();
             let child_instance = edge.child_type().clone();
@@ -23368,7 +23384,8 @@ impl<'a> StructureViewLowering<'a> {
             let view = self.edge(index, subject)?;
             let parent_instance = edge.parent().ty().ok_or("structure.view.invalid_parent")?;
             let guard = self.guard(&parent_instance, view)?;
-            self.obligation(
+            self.owned_obligation(
+                owner,
                 guard,
                 vec![context],
                 edge.source_range(),
@@ -23411,7 +23428,8 @@ impl<'a> StructureViewLowering<'a> {
                             .symbol()
                             .ok_or("structure.view.invalid_parent")?,
                     );
-                    self.obligation(
+                    self.owned_obligation(
+                        owner,
                         goal,
                         vec![context, assumed],
                         edge.source_range(),
@@ -23429,7 +23447,8 @@ impl<'a> StructureViewLowering<'a> {
                 let left = self.select(parent, view);
                 let right = self.select(child, subject);
                 let goal = self.formula(CoreFormulaKind::Equals { left, right });
-                self.obligation(
+                self.owned_obligation(
+                    owner,
                     goal,
                     vec![context],
                     edge.source_range(),

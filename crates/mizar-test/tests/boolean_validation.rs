@@ -1864,6 +1864,92 @@ theorem R: true = true by computation(boolean_branch(true));\n"
 }
 
 #[test]
+fn tuple_writes_retain_checked_target_sites() {
+    use mizar_checker::type_checker::{TermReference, check_source_boolean_algorithm_types};
+    use mizar_core::core_ir::{
+        CoreAlgorithmStmtKind, CoreProvenance, CoreProvenancePhase, CoreSourceRef,
+    };
+
+    let (_, _, library) = inputs(
+        "tests/fixtures/x-base2026/foundation/src/boolean.miz",
+        "base",
+        "boolean",
+        None,
+    )
+    .unwrap();
+    let mode = library
+        .symbols()
+        .iter()
+        .find(|s| s.primary_spelling() == "Boolean")
+        .unwrap()
+        .symbol();
+    let text = "import base.boolean;
+definition
+  let a be Boolean;
+  algorithm reorder(a) -> Boolean
+  do
+    var first := a;
+    var second := false;
+    (second, first) := {{first},{first,second}};
+    return second;
+  end;
+end;
+";
+    let path = std::env::temp_dir().join(format!("mizar-tuple-sites-{}.miz", std::process::id()));
+    std::fs::write(&path, text).unwrap();
+    let (source, typed, symbols) =
+        inputs(path.to_str().unwrap(), "bool-client", "client", None).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let check =
+        check_source_boolean_algorithm_types(&source, &typed, &symbols, &library, mode).unwrap();
+    let core = mizar_core::elaborator::lower_source_algorithms(&check).unwrap();
+    let (statement, node) = typed
+        .iter()
+        .find(|(_, n)| n.kind.as_str() == "AssignmentStatement")
+        .unwrap();
+    let mizar_session::SourceAnchor::Range(span) = node.anchor else {
+        panic!("missing tuple span");
+    };
+    let writes: Vec<_> = core
+        .algorithm_statements()
+        .iter()
+        .filter_map(|(id, row)| {
+            if let CoreAlgorithmStmtKind::AssignLocal { target, .. } = row.kind {
+                Some((id, target, &row.source))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(writes.len(), 2);
+    for ((id, target, site), lvalue) in writes.into_iter().zip([node.children[1], node.children[3]])
+    {
+        let (_, term) = check
+            .inference()
+            .terms()
+            .iter()
+            .find(|(_, t)| t.site.node() == lvalue)
+            .unwrap();
+        let Some(TermReference::Binding(binding)) = term.reference else {
+            panic!("missing checked destination");
+        };
+        assert_eq!(target.index(), binding.index());
+        let expected = CoreSourceRef::direct(span).with_provenance(
+            [statement, lvalue]
+                .map(|node| {
+                    CoreProvenance::new(
+                        CoreProvenancePhase::Checker,
+                        format!("algorithm/source-node#{}", node.index()),
+                    )
+                })
+                .to_vec(),
+        );
+        assert_eq!(site, &expected);
+        assert_eq!(core.source_map().algorithm_sources[&id], expected);
+    }
+}
+
+#[test]
 fn boolean_state_outcomes() {
     use mizar_build::cancel::CancellationSignal;
     use mizar_driver::runtime::BooleanRuntime;

@@ -1908,10 +1908,10 @@ fn comment_view(
             html.push_str("</code>");
         }
         html.push_str(&close);
-        if matches!(event, Event::HardBreak) {
+        if !inside_math && matches!(event, Event::HardBreak) {
             html.push_str("<br>\n");
         }
-        if matches!(event, Event::Rule) && !phrasing {
+        if !inside_math && matches!(event, Event::Rule) && !phrasing {
             html.push_str("<hr>\n");
         }
     }
@@ -2298,6 +2298,40 @@ pub fn validate_search_assets(assets: &[(&str, &[u8])]) -> Result<(), DocBuildEr
 #[cfg(test)]
 mod source_tests {
     use super::*;
+
+    #[test]
+    fn opaque_display_suppresses_only_enclosed_breaks_and_rules() {
+        let prefix = "a  \nb\n\n***\n\n";
+        let payload = "x  \ny\n***\n";
+        let text = format!("{prefix}$$\n{payload}$$");
+        let mut offset = prefix.len() + "$$\n".len();
+        let block = MarkdownBlock {
+            events: pulldown_cmark::Parser::new(&text)
+                .into_offset_iter()
+                .map(|(event, range)| (event.into_static(), range))
+                .collect(),
+            math: vec![crate::markdown::MathRange {
+                range: prefix.len()..text.len(),
+                content: payload
+                    .split_inclusive('\n')
+                    .map(|line| {
+                        let start = offset;
+                        offset += line.len();
+                        start..offset
+                    })
+                    .collect(),
+                display: true,
+            }],
+            text,
+            ..MarkdownBlock::default()
+        };
+        let selected = 0..block.text.len();
+        let math = ["<div>opaque</div>".to_owned()];
+        assert_eq!(
+            comment_view(&block, std::slice::from_ref(&selected), &[], &math, false).unwrap(),
+            "<p>a<br>\nb</p>\n<hr>\n<div>opaque</div>"
+        );
+    }
 
     #[test]
     fn package_modules_lower_escaping_preserves_unreachable_authored_bytes() {

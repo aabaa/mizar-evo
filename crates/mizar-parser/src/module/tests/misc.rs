@@ -750,6 +750,67 @@ fn parser_wraps_visible_theorem_targets_and_preserves_status_tokens() {
 }
 
 #[test]
+fn iterative_equality_inside_proof_stays_with_the_compact_statement() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    let id = source_id(144);
+    let tokens = token_sequence(
+        id,
+        &[
+            ("theorem", ReservedWord),
+            ("NestedChain", Identifier),
+            (":", ReservedSymbol),
+            ("thesis", ReservedWord),
+            ("proof", ReservedWord),
+            ("x", Identifier),
+            ("=", ReservedSymbol),
+            ("z", Identifier),
+            ("proof", ReservedWord),
+            ("x", Identifier),
+            ("=", ReservedSymbol),
+            ("y", Identifier),
+            ("by", ReservedWord),
+            ("Left", Identifier),
+            (".=", ReservedSymbol),
+            ("z", Identifier),
+            ("by", ReservedWord),
+            ("Right", Identifier),
+            (";", ReservedSymbol),
+            ("end", ReservedWord),
+            (";", ReservedSymbol),
+            ("end", ReservedWord),
+            (";", ReservedSymbol),
+        ],
+    );
+    let compact_range = range(id, tokens[5].span.start, tokens[20].span.end);
+    let proof_range = range(id, tokens[8].span.start, tokens[19].span.end);
+    let chain_range = range(id, tokens[9].span.start, tokens[18].span.end);
+    let output = parse(ParseRequest::new(id, Edition::new("2026"), tokens, vec![]));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.unwrap();
+    let compact = single_node(&ast, |k| matches!(k, SurfaceNodeKind::CompactStatement));
+    assert_eq!(compact.range, compact_range);
+    assert_eq!(direct_token_texts(&ast, compact), [";"]);
+    let children = structural_children(&ast, compact);
+    let [proposition, proof] = children.as_slice() else {
+        panic!("expected a proposition and its proof");
+    };
+    assert_eq!(proposition.kind, SurfaceNodeKind::Proposition);
+    assert_eq!(proof.kind, SurfaceNodeKind::ProofBlock);
+    assert_eq!(proof.range, proof_range);
+    let statements = structural_children(&ast, proof);
+    let [chain] = statements.as_slice() else {
+        panic!("expected a single proof statement");
+    };
+    assert_eq!(chain.kind, SurfaceNodeKind::IterativeEqualityStatement);
+    assert_eq!(chain.range, chain_range);
+    assert!(direct_child_has_kind(&ast, chain, |k| matches!(
+        k,
+        SurfaceNodeKind::IterativeEqualityStep
+    )));
+}
+
+#[test]
 fn statement_proof_blocks_are_owned_by_statement_hosts() {
     let source_id = source_id(172);
     let output = parse(ParseRequest::new(

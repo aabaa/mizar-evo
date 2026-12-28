@@ -90,7 +90,9 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
 - task 9 の primary-term parsing は、malformed term-list と primary-term syntax を
   `MalformedTermExpression` で診断する。純粋な term argument 欠落では `MissingTerm` を
   挿入する。空でない malformed tail は、最も近い term node が所有する `SkippedToken`
-  recovery を使ってよい。parenthesized、application、set-enumeration、reserved
+  recovery を使ってよい。項リストの解析と不正な末尾の読み飛ばしはどちらも予約語
+  `end` の直前で止まり、外側のブロックに閉じトークンを残す。
+  parenthesized、application、set-enumeration、reserved
   bracket-functor delimiter が期待する closer より前に synchronization に到達した場合、
   `MalformedTermExpression`、opener への secondary anchor、nearest term node 下の
   `UnmatchedOpeningDelimiter` recovery を作る。`the` の後に type expression を持たない
