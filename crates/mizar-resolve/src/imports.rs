@@ -642,6 +642,15 @@ fn comparison_declarations(
                     if private.is_some() {
                         private_types.insert(shape.symbol_id.clone());
                     }
+                } else if kind == S::Functor
+                    && let [head] = pat.children.as_slice()
+                {
+                    if !binders.is_empty()
+                        || node(head).token_text() != Some(&shape.spelling)
+                        || shape.arity != mizar_lexer::UserSymbolArity::exact(0)
+                    {
+                        return Err(unsupported());
+                    }
                 } else {
                     let [head, open, loci @ .., close] = pat.children.as_slice() else {
                         return Err(unsupported());

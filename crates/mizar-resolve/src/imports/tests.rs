@@ -2253,6 +2253,68 @@ mod original_metadata {
         assert_eq!(inside.formula, Some(at("for v being CrateBox holds v = v")));
     }
 
+    #[test]
+    fn nullary_functor_retains_head_and_structure_result() {
+        let text = ":: 原点\ndefinition struct Point where field coord -> set; end; end;
+            definition func Origin: origin -> Point means it.coord = {}; end;";
+        let files = originals(&[(BASE, text)]);
+        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[])).unwrap();
+        let rows = comparison_declarations(BASE, text, &ast, locals, &[]).unwrap();
+        let [point, origin] = rows.as_slice() else {
+            panic!("expected Point and Origin");
+        };
+        let (head, shape) = origin.symbol.as_ref().unwrap();
+        assert_eq!(&text[head.start..head.end], "origin");
+        assert_eq!(shape.symbol_id.as_str(), "isles/depot.miz#local:1:origin");
+        assert_eq!(shape.arity, mizar_lexer::UserSymbolArity::exact(0));
+        let [(result, domain)] = origin.domains.as_slice() else {
+            panic!("expected only the result");
+        };
+        assert_eq!(result.start, text.rfind("Point").unwrap());
+        assert_eq!(
+            domain.as_ref(),
+            Some(&point.symbol.as_ref().unwrap().1.symbol_id)
+        );
+    }
+
+    #[test]
+    fn nullary_functor_does_not_hide_invalid_declarations() {
+        let law = "definition let t be set; pred Blank: blank(t) means t = emptyMark; end;";
+        let constant = "definition func EmptyMark: emptyMark -> set equals {}; end;";
+        let check = |text: &str| {
+            compare_original_predicate_owner(
+                TREE,
+                &originals(&[(BASE, text)]),
+                &[module(BASE, text, &[])],
+                (BASE, "Blank", span(text, "blank(t)")),
+                &[],
+            )
+        };
+        check(&format!("{constant} {law}")).unwrap();
+        let omitted = "func Lost: lostMark -> set equals s;";
+        let unknown = "attr Yellow: s is yellow means s = s;";
+        for decl in [omitted, unknown] {
+            let text = format!("{constant} definition let s be set; {decl} end; {law}");
+            let r = span(&text, decl);
+            assert_eq!(
+                check(&text).unwrap_err(),
+                format!("{BASE}[{}..{}]: unsupported declaration", r.start, r.end)
+            );
+        }
+        let text = format!(
+            "definition private struct Seal where field tag -> set; end; end;
+            definition func Stamp: stamp -> Seal means it.tag = {{}}; end; {constant} {law}"
+        );
+        let start = text.rfind("Seal").unwrap();
+        assert_eq!(
+            check(&text).unwrap_err(),
+            format!(
+                "{BASE}[{start}..{}]: private Structure in public signature",
+                start + 4
+            )
+        );
+    }
+
     const STATION: &str = "isles/bay.miz";
     const BAY: &str = ":: 荷物\nimport .depot as Store;
         definition let c be CrateBox; let x be set;
