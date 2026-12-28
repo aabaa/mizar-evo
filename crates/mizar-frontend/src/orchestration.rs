@@ -1489,6 +1489,106 @@ mod tests {
     const A23_PREFIX: &[u8] = b"mizar-frontend-output-disk-v1";
 
     #[test]
+    fn branch_import_rejects_alias_without_losing_the_next_declaration() {
+        use mizar_syntax::SyntaxRecoveryKind::SkippedToken;
+
+        let fixture = PackageFixture::new();
+        let text = "import grove.{elm,oak} as Trees, pond.reed as Reed; export pond.reed;";
+        fixture.write("src/grove.miz", text);
+        let request = fixture.request("src/grove.miz");
+        let output = frontend_for_fixture(&fixture, MizarParserSeam)
+            .run(request.clone(), &InMemorySessionIdAllocator::new())
+            .unwrap();
+        let ast = output.ast.as_ref().unwrap();
+        let range = |s: &str| {
+            let start = text.find(s).unwrap();
+            SourceRange {
+                source_id: ast.source_id,
+                start,
+                end: start + s.len(),
+            }
+        };
+        let syntax = output
+            .diagnostics
+            .iter()
+            .filter(|d| matches!(d.code, DiagnosticCode::Syntax(_)))
+            .collect::<Vec<_>>();
+        assert_eq!(syntax.len(), 1, "{:?}", output.diagnostics);
+        // The import prescan and empty summary provider run before parsing.
+        assert!(matches!(
+            output.diagnostics.as_slice(),
+            [prescan, elm, oak, _]
+                if prescan.class == DiagnosticClass::ImportPrescan
+                    && elm.code == DiagnosticCode::LexicalEnvironment(LexicalEnvironmentDiagnosticCode::UnresolvedImport)
+                    && oak.code == elm.code
+        ));
+        assert_eq!(
+            syntax[0].code,
+            DiagnosticCode::Syntax("malformed_import".into())
+        );
+        assert_eq!(
+            syntax[0].location,
+            DiagnosticLocation::SourceRange(range("as"))
+        );
+        let spans = |kind| {
+            ast.nodes()
+                .iter()
+                .filter(|node| node.kind == kind)
+                .map(|node| node.range)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            spans(SurfaceNodeKind::ErrorRecovery(SkippedToken)),
+            [range("as Trees")]
+        );
+        let skipped = ast.trivia().skipped_token_ranges();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].range, range("as Trees"));
+        assert_eq!(
+            spans(SurfaceNodeKind::ModuleBranchImport),
+            [range("grove.{elm,oak} as Trees")]
+        );
+        assert_eq!(
+            spans(SurfaceNodeKind::ImportAliasDecl),
+            [range("pond.reed as Reed")]
+        );
+        assert_eq!(
+            spans(SurfaceNodeKind::ImportItem),
+            [range(text.split_inclusive(';').next().unwrap())]
+        );
+        assert_eq!(
+            spans(SurfaceNodeKind::ExportItem),
+            [range("export pond.reed;")]
+        );
+        let keys = &output.cache_keys;
+        let key = keys.ast.as_ref().unwrap();
+        assert_eq!(
+            keys.tokens.version.as_ref(),
+            "mizar-frontend/token-stream-cache-key/v11"
+        );
+        assert_eq!(key.token_stream_hash, keys.tokens.stable_hash());
+        assert_eq!(
+            key.parser_version.version.as_ref(),
+            "mizar-parser/surface-ast-v59"
+        );
+        for generation in 55..=58 {
+            let mut previous = key.clone();
+            previous.parser_version.version =
+                format!("mizar-parser/surface-ast-v{generation}").into();
+            assert_ne!(key.stable_hash(), previous.stable_hash());
+        }
+        let bytes = output.canonical_disk_bytes().unwrap();
+        assert_eq!(
+            FrontendOutput::from_canonical_disk_bytes(
+                &bytes,
+                output.source.source_id,
+                &request.input
+            ),
+            Some(output)
+        );
+    }
+
+    #[test]
     fn export_insertion_preserves_loaded_coordinates_without_extending_storage() {
         let fixture = PackageFixture::new();
         fixture.write(
@@ -3035,7 +3135,7 @@ mod tests {
         );
         assert_eq!(
             ast.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v58"
+            "mizar-parser/surface-ast-v59"
         );
         assert_eq!(ast.token_stream_hash, keys.tokens.stable_hash());
         // Compare keys only. Never restore an output from another generation.
@@ -3097,7 +3197,7 @@ mod tests {
         let key = restored.cache_keys.ast.unwrap();
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v58"
+            "mizar-parser/surface-ast-v59"
         );
         assert_eq!(
             key.token_stream_hash,
@@ -3603,7 +3703,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v58");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v59");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3657,7 +3757,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v58",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v59",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3739,7 +3839,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v58"
+                "mizar-parser/surface-ast-v59"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3787,7 +3887,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v58",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v59",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3863,7 +3963,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v58"
+            "mizar-parser/surface-ast-v59"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -3922,7 +4022,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v58"
+            "mizar-parser/surface-ast-v59"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

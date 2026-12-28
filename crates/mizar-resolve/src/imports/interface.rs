@@ -781,8 +781,10 @@ impl ModuleResolver {
                     let node = arena.arena().node(id).ok_or("name.invalid-scope")?;
                     // A qualified segment depends on the lookup site. Keep
                     // it as a candidate and apply the condition there.
-                    if node.kind() == &K::QualifiedVariableSegment
-                        || !binding_segments(&id, node).is_empty()
+                    if matches!(
+                        node.kind(),
+                        K::QualifiedVariableSegment | K::AnnotatedAlgorithmStatement
+                    ) || !binding_segments(&id, node).is_empty()
                     {
                         previous = Some(id);
                     }
@@ -1555,7 +1557,11 @@ impl ModuleResolver {
                     .edge(sibling)
                     .ok_or_else(invalid)?
                     .previous_binding;
-                let previous = node(sibling)?;
+                // Keep the wrapper's sibling link, but inspect the statement it annotates.
+                let mut previous = node(sibling)?;
+                if previous.kind() == &K::AnnotatedAlgorithmStatement {
+                    previous = node(*previous.children().last().ok_or_else(invalid)?)?;
+                }
                 let segments = match previous.kind() {
                     K::QualifiedVariableSegment
                         if matches!(

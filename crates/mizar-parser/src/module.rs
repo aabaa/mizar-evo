@@ -9574,6 +9574,19 @@ impl Parser {
         } else if self.is_reserved_symbol_at(cursor, "}") {
             children.push(self.token_node_ids[cursor]);
             cursor += 1;
+            if self.is_reserved_word_at(cursor, "as") {
+                self.diagnose_malformed_import(cursor, "branch imports cannot have an alias");
+                let start = cursor;
+                cursor += 1;
+                if self.is_identifier_at(cursor) {
+                    cursor += 1;
+                }
+                let recovery = self
+                    .emit_malformed_tail_recovery(start, cursor)
+                    .expect("the alias suffix includes `as`");
+                children.push(recovery.id);
+                recovery_nodes.extend(recovery.recovery_nodes);
+            }
         } else {
             self.diagnose_malformed_import(cursor, "expected `}` to close branch import");
             if let Some(recovery) = self.recover_malformed_tail(cursor) {

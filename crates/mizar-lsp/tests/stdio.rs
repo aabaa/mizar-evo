@@ -245,6 +245,83 @@ fn native_stdio_publishes_editor_frontend_errors_and_clean_clearing_while_idle()
 
 #[cfg(target_os = "linux")]
 #[test]
+fn native_stdio_import_edits_match_fresh_diagnostics() {
+    let mut editor = Process::native();
+    let root = format!("file://{}", editor.root.display());
+    let main = format!("{root}/src/Unicode.miz");
+    let prism = format!("{root}/src/prism.miz");
+    // Only the open dependency supplies the notation used by the theorem.
+    fs::write(editor.root.join("src/prism.miz"), ":: on disk\n").unwrap();
+    let notation =
+        "definition\nlet x, y be set;\npublic func Lens: x refract y -> set equals x;\nend;\n";
+    let open = |process: &mut Process, version, text: &str| {
+        process.initialize(json!(root));
+        for (uri, version, text) in [(&prism, 9, notation), (&main, version, text)] {
+            process.send(&frame(
+                json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                    "textDocument":{"uri":uri,"languageId":"mizar","version":version,"text":text}
+                }}),
+            ));
+        }
+    };
+    let missing_label = "theorem ::=🔭=:: ";
+    let missing_ref = "theorem Bend: u refract v = u ::=🔭=:: by ";
+    for (version, line, error) in [
+        (
+            1,
+            format!("{missing_label}: u refract v = u;"),
+            Some((missing_label, "E0047", "expected theorem label")),
+        ),
+        (
+            2,
+            format!("{missing_ref};"),
+            Some((missing_ref, "E0049", "expected reference after `by`")),
+        ),
+        (3, "theorem Bend: u refract v = u;".to_owned(), None),
+    ] {
+        let text = format!("import editor.prism;\r\n{line}\r\n");
+        if version == 1 {
+            open(&mut editor, version, &text);
+        } else {
+            editor.send(&frame(
+                json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                    "textDocument":{"uri":main,"version":version},"contentChanges":[{"text":text}]
+                }}),
+            ));
+        }
+        let actual = [editor.response(), editor.response()];
+        println!("editor {version} {}", json!(actual));
+        let diagnostics = error.map(|(prefix, code, message)| {
+            let start = prefix.encode_utf16().count();
+            json!({"code":code,"message":message,"severity":1,"range":{
+                "start":{"line":1,"character":start},"end":{"line":1,"character":start+1}
+            }})
+        });
+        assert_eq!(
+            actual,
+            [
+                json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
+                    "uri":main,"version":version,"diagnostics":diagnostics.as_slice()
+                }}),
+                json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
+                    "uri":prism,"version":9,"diagnostics":[]
+                }}),
+            ]
+        );
+        if version > 1 {
+            let mut fresh = Process::new(&["lsp".into()], false);
+            open(&mut fresh, version, &text);
+            let clean = [fresh.response(), fresh.response()];
+            println!("fresh {version} {}", json!(clean));
+            assert_eq!(actual, clean);
+            fresh.shutdown();
+        }
+    }
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn native_stdio_publishes_each_open_member_with_transitive_normal_dependencies() {
     let mut process = Process::native();
     fs::write(

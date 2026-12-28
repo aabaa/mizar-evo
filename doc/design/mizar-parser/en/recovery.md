@@ -75,7 +75,10 @@ Current behavior:
   task-5 skipped-token recovery path, diagnoses missing import statement
   semicolons with `MissingSemicolon`, and diagnoses import-internal syntax that
   can continue at the current statement boundary, such as a missing alias after
-  `as` or a missing branch-import `}`, with `MalformedImport`;
+  `as` or a missing branch-import `}`, with `MalformedImport`. After a closed
+  branch import, an illegal `as` and its optional identifier form one
+  `SkippedToken` child of the branch. The enclosing import keeps its comma
+  or semicolon;
 - task-7 export parsing keeps late exports after the export prelude in the
   task-5 skipped-token recovery path, diagnoses missing export statement
   semicolons with `MissingSemicolon`, and diagnoses export-internal syntax that

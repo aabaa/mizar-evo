@@ -170,6 +170,7 @@ pub fn source_constructor_formals(
     let formals = definition_formals(
         source,
         block.children().iter().take_while(|id| **id != item),
+        None,
     )?;
     let [open, entries @ .., close] = rest else {
         return Err(invalid());
@@ -207,9 +208,10 @@ pub fn source_constructor_formals(
 }
 
 fn definition_formals<'a>(
-    source: &SurfaceResolvedArena,
+    source: &'a SurfaceResolvedArena,
     parameters: impl Iterator<Item = &'a ResolvedNodeId>,
-) -> Result<BTreeMap<&str, (ResolvedNodeId, Option<ResolvedNodeId>)>, String> {
+    aliases: Option<&BTreeMap<String, Vec<TypeAlias>>>,
+) -> Result<BTreeMap<&'a str, (ResolvedNodeId, Option<ResolvedNodeId>)>, String> {
     let invalid = || "unsupported source constructor interface".to_owned();
     let node = |id| source.arena().node(id).ok_or_else(invalid);
     let token = |id, text: &str| {
@@ -277,12 +279,29 @@ fn definition_formals<'a>(
                     *name_node
                 }
                 _ => {
-                    let &(selected, None) =
-                        names.get(identifier(*name_node)?).ok_or_else(invalid)?
-                    else {
-                        return Err(invalid());
-                    };
-                    selected
+                    let domain = identifier(*name_node)?;
+                    match names.get(domain) {
+                        Some(&(selected, None)) => selected,
+                        Some(_) => return Err(invalid()),
+                        None => {
+                            let SourceAnchor::Range(site) = head.origin().anchor() else {
+                                return Err(invalid());
+                            };
+                            let alias = aliases
+                                .and_then(|bindings| bindings.get(domain))
+                                .and_then(|rows| rows.iter().rev().find(|a| a.visible_at(*site)))
+                                .ok_or_else(invalid)?;
+                            // A single domain binder cannot carry extra erased dependencies.
+                            if alias.scope_end.is_none()
+                                || !alias.formals.is_empty()
+                                || alias.captures.len() != 1
+                                || !alias.captures.contains(&alias.expansion)
+                            {
+                                return Err(invalid());
+                            }
+                            alias.expansion
+                        }
+                    }
                 }
             })
         };
@@ -434,6 +453,7 @@ pub fn source_type_aliases(
                     .children()
                     .iter()
                     .take_while(|child| **child != id),
+                Some(&aliases),
             )
             .map_err(|_| "alias.formals")?
         } else {
