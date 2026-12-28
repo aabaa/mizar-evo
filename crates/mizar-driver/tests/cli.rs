@@ -879,6 +879,80 @@ limit=[{{from='client.top',max_direct_modules=4,max_transitive_modules=4}}]\n"
 }
 
 #[test]
+fn cargo_dependency_file_uses_canonical_paths_for_diamond_witnesses() {
+    use serde_json::{Value, from_slice, json};
+
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]
+[package]
+name='atlas'
+version='1.0.0'
+edition='2024'
+[package.metadata.mizar]
+edition='2026'
+[package.metadata.mizar.dependency_policy]
+deny=[{from='atlas.client.dashboard',to='atlas.ledger'},
+      {from='atlas.routes.**',to='atlas.hub'},
+      {from='atlas.client.audit',to='core'}]",
+    );
+    f.write("src/lib.rs", "");
+    let file = "src/client/dashboard.miz";
+    f.write(
+        file,
+        "import atlas.routes.{arc2,arc}; export arc; export arc2;",
+    );
+    f.write("src/client/audit.miz", "import atlas.ledger;");
+    f.write(
+        "src/routes/arc.miz",
+        "import atlas.hub as Gate; export Gate;",
+    );
+    f.write("src/routes/arc2.miz", "import atlas.hub; export hub;");
+    f.write("src/hub.miz", "import .ledger; type Unit = set;");
+    f.write("src/ledger.miz", "type Record = set;");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let read = |command, code| {
+        from_slice::<Value>(&f.cargo(&["mizar", command, "--file", file, "--json"], code, ""))
+            .unwrap()
+    };
+    let graph = read("deps", 0);
+    let check = read("deps-check", 1);
+    assert_eq!(check["graph_id"], graph["graph_id"]);
+    assert_eq!(check["modules"], graph["modules"]);
+    assert_eq!(graph["modules"].as_array().unwrap().len(), 1);
+    let module = &graph["modules"][0];
+    let package = module["module"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("atlas.client.dashboard@1.0.0#")
+        .unwrap();
+    let id = |path: &str| format!("atlas.{path}@1.0.0#{package}");
+    assert_eq!(graph["nodes"].as_object().unwrap().len(), 6);
+    assert_eq!(
+        module["reachable"],
+        json!([
+            id("hub"),
+            id("ledger"),
+            id("routes.arc"),
+            id("routes.arc2"),
+            "core"
+        ])
+    );
+    assert_eq!(graph["nodes"][id("hub")]["reverse_count"], 3);
+    assert_eq!(module["footprint"]["reexport_count"], 1);
+    assert_eq!(module["footprint"]["reexported_items"][0][0], id("hub"));
+    assert_eq!(
+        check["violations"],
+        json!([{
+            "rule": "deny atlas.client.dashboard -> atlas.ledger",
+            "source": module["module"], "target": id("ledger"),
+            "witness": [module["module"], id("routes.arc"), id("hub"), id("ledger")]
+        }])
+    );
+}
+
+#[test]
 fn cargo_dependency_graph_and_policy() {
     let f = SourcePathFixture::new();
     let manifest = "[workspace]\n[package]\nname='sample'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nforeign={package='other',path='vendor'}\n[package.metadata.mizar]\nedition='2026'\n";

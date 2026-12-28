@@ -514,6 +514,7 @@ impl Analysis {
             names.insert(id.clone(), name);
         }
         let mut edges = BTreeMap::new();
+        let mut successors = BTreeMap::new();
         for (id, graph) in &self.graphs {
             let mut direct = BTreeMap::from([(&names[&core], vec!["import"])]);
             let mut aliases = BTreeSet::new();
@@ -541,6 +542,11 @@ impl Analysis {
             nodes.entry("core".into()).or_insert_with(
                 || json!({"path":"core","edition":"2026","interface_digest":digest.to_lower_hex()}),
             );
+            // The '@' in a display ID can sort a path after its extensions (arc2 before arc).
+            // Keep identity order only as a tie-breaker for equal canonical paths.
+            let mut targets = direct.keys().copied().collect::<Vec<_>>();
+            targets.sort_by_key(|t| nodes[*t]["path"].as_str().unwrap());
+            successors.insert(&names[id], targets);
             edges.insert(&names[id], direct);
         }
         let mut violations = Vec::new();
@@ -551,8 +557,8 @@ impl Analysis {
             let mut paths = BTreeMap::new();
             let mut queue = std::collections::VecDeque::from([vec![source]]);
             while let Some(path) = queue.pop_front() {
-                if let Some(next) = edges.get(path.last().unwrap()) {
-                    for &target in next.keys() {
+                if let Some(next) = successors.get(path.last().unwrap()) {
+                    for &target in next {
                         if let std::collections::btree_map::Entry::Vacant(slot) =
                             paths.entry(target)
                         {
@@ -567,9 +573,10 @@ impl Analysis {
             if !self.selected.contains(id) {
                 continue;
             }
-            let targets = paths.keys().copied().collect::<Vec<_>>();
+            let path = |name: &String| nodes[name]["path"].as_str().unwrap();
+            let mut targets = paths.keys().copied().collect::<Vec<_>>();
+            targets.sort_by_key(|t| path(t));
             if check && let Some(policy) = policy {
-                let path = |name: &String| nodes[name]["path"].as_str().unwrap();
                 let reachable = targets.iter().map(|t| path(t)).collect::<Vec<_>>();
                 for (rule, index) in
                     policy.violations(path(source), edges[source].len(), &reachable)
