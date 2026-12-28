@@ -280,6 +280,110 @@ impl ModuleResolver {
         Some(self.summary.interface_hash)
     }
 
+    /// Authenticate an explicit set of source theorem summaries for direct leaf imports.
+    /// This metadata view grants no proof status and never replaces the locked graph's
+    /// ordinary interfaces. Recheck graph currentness before reuse across edits.
+    pub fn source_imports(
+        &self,
+        snapshot: mizar_session::BuildSnapshotId,
+        artifact_root: &std::path::Path,
+        references: &[crate::module_index::DependencyModuleSummaryRef],
+    ) -> Option<PublishedImportView> {
+        use mizar_artifact::{
+            module_summary::{
+                MODULE_SUMMARY_SCHEMA_FAMILY, ModuleSummaryReadOptions, read_module_summary,
+            },
+            store::{
+                PublishedArtifactPath, PublishedArtifactReadOptions, artifact_hash_domain,
+                read_published_artifact,
+            },
+        };
+        use mizar_frontend::{
+            orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
+        };
+
+        let mut view = self.imports().clone();
+        if self.snapshot != snapshot || references.len() != view.summaries.len() {
+            return None;
+        }
+        for (summary, dependency) in view
+            .summaries
+            .iter_mut()
+            .zip(&mut view.dependency_interfaces)
+        {
+            let id = summary_module(&summary.module);
+            let leaf = self.imports.iter().find(|v| v.module == id)?;
+            if !leaf.resolution.resolved().is_empty() {
+                return None;
+            }
+            let target = indexed_module_id(&id);
+            let reference = references.iter().find(|r| r.module == target)?;
+            let path = PublishedArtifactPath::new(&reference.artifact).ok()?;
+            let read = read_published_artifact(
+                artifact_root,
+                &path,
+                PublishedArtifactReadOptions {
+                    artifact_hash_domain: Some(&artifact_hash_domain(
+                        MODULE_SUMMARY_SCHEMA_FAMILY,
+                        summary.schema_version,
+                    )),
+                    hash_excluded_paths: &[],
+                    expected_artifact_hash: Some(reference.content_hash),
+                },
+            )
+            .ok()?;
+            let (arena, symbols) = self.source(&id)?;
+            let unit = arena.source_context()?;
+            // Replay only the retained, witnessed input. No artifact supplies syntax,
+            // a source id, or a lexical environment.
+            let root = unit.file_path.ancestors().nth(
+                std::path::Path::new(unit.normalized_path.as_str())
+                    .components()
+                    .count(),
+            )?;
+            let output = Frontend::new(
+                FrontendSourceLoader::new(mizar_session::DiskSourceLoader::new(root)),
+                ImportLexicon(&leaf.resolution, &BTreeMap::new()),
+                MizarParserSeam,
+            )
+            .run_loaded(unit.clone())
+            .ok()?;
+            let ast = output.ast.as_ref()?;
+            let shells = crate::declarations::DeclarationShellCollector::new(ast, &id).collect();
+            let collection = crate::symbols::SignatureProjectionExtractor::new(
+                ast,
+                &shells,
+                NamespacePath::new(id.path().as_str()),
+            )
+            .collect(&id);
+            let actual = collection
+                .source_theorem_module_summary_candidate(&output, &summary.module)
+                .ok()??;
+            let saved = read_module_summary(
+                &read.value,
+                ModuleSummaryReadOptions {
+                    artifact_path: Some(path.as_str()),
+                    expected_module: Some(&summary.module),
+                    expected_interface_hash: Some(actual.interface_hash),
+                },
+            )
+            .ok()?;
+            if collection.env() != symbols || saved != actual {
+                return None;
+            }
+            view.source_captures.insert(
+                actual.module.clone(),
+                (unit.source_id, unit.origin.clone(), unit.source_hash),
+            );
+            dependency.interface_hash = actual.interface_hash;
+            *summary = actual;
+        }
+        view.visible_symbols()?;
+        view.visible_labels()?;
+        self.current_interface(snapshot)?;
+        Some(view)
+    }
+
     /// Reproduce all supplied summaries from the locked source graph before use.
     pub fn load(
         workspace: &mizar_session::WorkspaceRoot,
