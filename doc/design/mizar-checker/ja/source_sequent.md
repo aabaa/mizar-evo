@@ -269,6 +269,35 @@ resolver ID を保持し、データベースをまたいで一時的なトレ�
 インポート順に依存せず決定する。必要な証拠の欠落、閉包の未完了、再生の不一致があればビューを認めない。
 宣言元の事実を利用側にコピーせず、後の項目で先の利用を正当化しない。
 
+### 比較専用の型付き具体化案
+
+Formal `fd43b57` の[原本の呼び出し](../../mizar-resolve/ja/imports.md#原本モジュールの比較)に対し、宣言順の
+`(S,N,V,D,F,L,U,O,failed,goals,ids,J,static_keys,K,a)` を同時代入する。
+存在量化の内側で support に `(O,static_keys,stat)` を渡す。support 内の局所変数 `L` と
+各量化の `k` は別の束縛とする。他の連言項、ガード、量化のスコープを含む本体全体を保つ。
+比較から二つの目標は導けない。未解決定理のヘッダーと元のスタンプも引き続き未対応とする。
+
+同じロック済みグラフで原宣言と呼び出しを再検査する（§§4.5, 9.9, 14.4, 14.7）。
+不変の束縛を原本、宣言、束縛位置で識別し、引数の並べ替え後にすべての外部引数の位置と型を照合する。
+対応を拡張する範囲は制限条件を含む各束縛の内側に限る。捕獲、スコープ外の参照、被演算子の変更を拒否する。
+各選択について受け手、所有構造体の宣言、メンバーの識別子、位置、結果型を照合する。
+
+集合の対を作る検査済みの明示式 `P` を使い、`E_T(x) = P(tag_T,P(x₁,…P(xₙ,∅)…))` を提案する。
+以下の四つの原宣言とスキーマに順にフォン・ノイマン順序数 0～3 をタグとして割り当てる。
+各成分は集合への射影か、先行する構造体の明示的な符号に限る。
+次の集合フィールドを宣言順に使った `P(E_S(S),P(E_V(V),P(E_D(D),E_L(L))))` との完全一致を求める。
+
+- S · FolSignature — functions, predicates, function_arities, predicate_arities
+- V · TypVocabulary — object_symbol, set_symbol, attribute_symbols, attribute_bases, identities
+- D · DefDeclaration — identity, kind, symbol, parameter_type, assumption, result_type, body, coherence_request
+- L · TrDeclarationSite — declaration_event, extension_event, visible_inputs, declaration_positions, source_origin
+
+`typed_instance` テストは二つの平坦な符号を使う固定の述語スキーマを照合する。
+ロック済み再生は構造体引数を持つ関手を `definition` で、添字なしの入れ子フィールドを
+`structure` で `subset.source.unsupported_or_inconsistent` として拒否する。
+比較結果を事実、引用、キャッシュ項目、証明に使わない。全域性、往復変換、等値性は未解決であり、
+フィールドの一致だけでは構成子の像への所属も集合への変換も正当化できない（§5.8）。
+
 ## Public Enum Policy
 
 | Public enum | Compatibility policy |
