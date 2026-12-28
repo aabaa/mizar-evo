@@ -138,6 +138,264 @@ impl Drop for Workspace {
 }
 
 #[test]
+fn di_private_definition_obligations() {
+    use mizar_checker::source_sequent::{
+        DefinitionExpr::{All, App, Exists, Iff, Member, True, Var},
+        DefinitionRole::{Predicate, Theorem},
+        DefinitionStep::{Claim, Let, Take, Thus},
+        check_comparative_predicates_with_location as collect,
+    };
+    use mizar_resolve::env::{
+        ExportStatus::{Exported, LocalOnly},
+        Visibility::{Private, Public},
+    };
+    use mizar_resolve::imports::{ComparisonModule, compare_original_predicate_arguments};
+    use mizar_session::{SourceAnchor, SourceRange, TextRange};
+    use mizar_syntax::SurfaceNodeKind as K;
+
+    const SHELF: &str = "definition let a,b be set; pred ShelfRule: stowed(a,b) means a in b; end;";
+    const OWNER: &str = ":: 棚
+import .shelf as Rack;
+definition let v,u be set; private pred BinRule: binned(u,v) means u in v; end;
+public theorem Restow: for x,y being set holds ex z being set st (stowed(z,y) iff x in y)
+proof
+  let x,y be set;
+  take x;
+  Link: (binned(x,y) iff stowed(x,y)) proof thus thesis by BinRule, Rack.ShelfRule; end;
+  thus thesis by Link, BinRule;
+end;";
+    // Git tree of just client.miz and shelf.miz, with the exact bytes above.
+    let tree = "de181da31f45a1a1ecccc897ec497064e655cabb";
+    let root = std::env::temp_dir().join(format!("mizar-di-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let app = root.join("app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    fs::write(app.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        app.join("Cargo.toml"),
+        "[package]\nname='shelves'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='shelves'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let packages = read_cargo_workspace(
+        &WorkspaceRoot::new(app.to_str().unwrap()),
+        &"0.1.0".parse().unwrap(),
+    )
+    .unwrap();
+    let package = packages.values().next().unwrap().package_id.clone();
+    let w = Workspace {
+        root,
+        entry: ModuleId::new(package.clone(), ModulePath::new("client")),
+    };
+    w.write("app/src/shelf.miz", SHELF);
+    let graph = predicate_client(&w, OWNER);
+    let shelf = ModuleId::new(package, ModulePath::new("shelf"));
+    let imported = graph.source(&shelf).unwrap().0;
+    let owner = graph.source(&w.entry).unwrap().0;
+    let span = |text: &str, part: &str| {
+        let start = text.find(part).unwrap();
+        TextRange::new(start, start + part.len())
+    };
+    let [edge] = graph.imports().resolution().resolved() else {
+        panic!("direct import")
+    };
+    assert_eq!(edge.target(), &shelf);
+    assert_eq!(edge.explicit_alias(), Some("Rack"));
+    let calls = compare_original_predicate_arguments(
+        tree,
+        &BTreeMap::from([
+            ("shelf.miz", (imported.source_id(), SHELF)),
+            ("client.miz", (owner.source_id(), OWNER)),
+        ]),
+        &[
+            ComparisonModule {
+                tree,
+                path: "client.miz",
+                text_hash: hash_text(OWNER),
+                imports: &[(
+                    span(OWNER, ".shelf as Rack"),
+                    ".shelf",
+                    Some("Rack"),
+                    "shelf.miz",
+                )],
+            },
+            ComparisonModule {
+                tree,
+                path: "shelf.miz",
+                text_hash: hash_text(SHELF),
+                imports: &[],
+            },
+        ],
+        ("shelf.miz", "ShelfRule", span(SHELF, "stowed(a,b)")),
+        &[("client.miz", span(OWNER, "stowed(z,y)"))],
+    )
+    .unwrap();
+    let [args] = calls.as_slice() else {
+        panic!("statement call")
+    };
+    assert_eq!(args.len(), 2);
+    let site = |source_id, start| SourceRange {
+        source_id,
+        start,
+        end: start + 1,
+    };
+    for (slot, arg) in args.iter().enumerate() {
+        assert_eq!(arg.slot, slot);
+        assert_eq!(arg.domain, None);
+        let formal = SHELF.find("a,b be").unwrap() + 2 * slot;
+        let actual = OWNER.find("z,y").unwrap() + 2 * slot;
+        let binder = OWNER.find(["z being", "y being"][slot]).unwrap();
+        assert_eq!(arg.formal, site(imported.source_id(), formal));
+        assert_eq!(arg.actual, site(owner.source_id(), actual));
+        assert_eq!(arg.binding, site(owner.source_id(), binder));
+    }
+
+    // Only locked replay supplies the private definition and the two proof goals.
+    let sequence = collect(&graph, |_, _, _, _| ()).unwrap();
+    let [stored, bin, restow] = sequence.items() else {
+        panic!("ordered owners")
+    };
+    let rule = "pred ShelfRule: stowed(a,b) means a in b;";
+    let private = "pred BinRule: binned(u,v) means u in v;";
+    let theorem = &OWNER[OWNER.find("theorem Restow").unwrap()..];
+    for (item, module, kind, visibility, export, source, declaration) in [
+        (stored, &shelf, Predicate, Public, Exported, SHELF, rule),
+        (bin, &w.entry, Predicate, Private, LocalOnly, OWNER, private),
+        (restow, &w.entry, Theorem, Public, Exported, OWNER, theorem),
+    ] {
+        let (arena, env) = graph.source(module).unwrap();
+        assert_eq!(arena.source_context().unwrap().source_text.as_ref(), source);
+        let entry = env.symbols().get(&item.symbol).unwrap();
+        assert_eq!(item.symbol.module(), module);
+        assert_eq!(
+            (item.kind, entry.visibility(), entry.export_status()),
+            (kind, visibility, export)
+        );
+        let SourceAnchor::Range(r) = entry.origin().anchor() else {
+            panic!("source owner")
+        };
+        assert_eq!(r.source_id, arena.source_id());
+        assert_eq!(&source[r.start..r.end], declaration);
+    }
+    let labels = &graph.summary().exported_labels;
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].label, "Restow");
+    assert_eq!(labels[0].origin_id, restow.symbol.local().as_str());
+    // The proof splits local facts from declaration slots. Keep the mixed order at source.
+    let written = owner
+        .arena()
+        .iter()
+        .filter(|(_, n)| n.kind() == &K::JustificationClause)
+        .map(|(_, n)| {
+            let SourceAnchor::Range(r) = n.origin().anchor() else {
+                panic!("citation list")
+            };
+            assert_eq!(r.source_id, owner.source_id());
+            &OWNER[r.start..r.end]
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(written, ["by BinRule, Rack.ShelfRule", "by Link, BinRule"]);
+    let references = graph.references().unwrap();
+    let uses = references
+        .iter()
+        .filter_map(|(_, reference)| {
+            let NameResolution::Resolved(target) = reference.resolution() else {
+                return None;
+            };
+            let r = reference.site().range();
+            assert_eq!(r.source_id, owner.source_id());
+            Some((&OWNER[r.start..r.end], target.symbol()))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        uses,
+        [
+            ("stowed(z,y)", &stored.symbol),
+            ("binned(x,y)", &bin.symbol),
+            ("stowed(x,y)", &stored.symbol),
+            ("BinRule", &bin.symbol),
+            ("Rack.ShelfRule", &stored.symbol),
+            ("BinRule", &bin.symbol),
+        ]
+    );
+    let member = |a, b| Member(Var(a).into(), Var(b).into());
+    assert_eq!(stored.cases, [(True, member(0, 1))]);
+    assert_eq!(bin.cases, [(True, member(1, 0))]);
+    let [(True, All(x, tail))] = restow.cases.as_slice() else {
+        panic!("outer goal")
+    };
+    let All(y, tail) = tail.as_ref() else {
+        panic!("second binder")
+    };
+    let Exists(z, goal) = tail.as_ref() else {
+        panic!("witness")
+    };
+    let stowed = |t| App(0, vec![Var(t), Var(*y)]);
+    assert_eq!(**goal, Iff(stowed(*z).into(), member(*x, *y).into()));
+    let [
+        Let,
+        Let,
+        Take(Var(witness)),
+        Claim(link, proof),
+        Thus { citations, facts },
+    ] = sequence.proof(2).unwrap()
+    else {
+        panic!("Restow proof")
+    };
+    assert_eq!(witness, x);
+    assert_eq!(
+        *link,
+        Iff(App(1, vec![Var(*y), Var(*x)]).into(), stowed(*x).into())
+    );
+    assert!(
+        matches!(proof.as_slice(), [Thus { citations, facts }] if citations == &[1, 0] && facts.is_empty())
+    );
+    assert_eq!(facts, &[0]); // Link
+    assert_eq!(citations, &[1]); // BinRule
+
+    // Never submit the complete candidate. Only omissions enter the Kernel.
+    let child = "BinRule, Rack.ShelfRule";
+    let finish = "Link, BinRule";
+    for (before, after, inner, outer, local) in [
+        (child, "Rack.ShelfRule", &[0][..], &[1][..], &[0][..]),
+        (child, "BinRule", &[1], &[1], &[0]),
+        (finish, "BinRule", &[1, 0], &[1], &[]),
+        (finish, "Link", &[1, 0], &[], &[0]),
+    ] {
+        assert_eq!(OWNER.matches(before).count(), 1);
+        let changed = predicate_client(&w, &OWNER.replace(before, after));
+        let candidate = collect(&changed, |_, _, _, _| ()).unwrap();
+        let [.., Claim(_, steps), Thus { citations, facts }] = candidate.proof(2).unwrap() else {
+            panic!("citation mutation")
+        };
+        assert!(
+            matches!(steps.as_slice(), [Thus { citations, facts }] if citations == inner && facts.is_empty())
+        );
+        assert_eq!(citations, outer);
+        assert_eq!(facts, local);
+        assert_eq!(
+            mizar_kernel::checker::check_definitions(&candidate).unwrap_err(),
+            "kernel.theorem.unproved",
+            "{before} -> {after}"
+        );
+    }
+    for wrong in ["Rack.BinRule", "Link"] {
+        let changed = predicate_client(
+            &w,
+            &OWNER.replace(child, &format!("{wrong}, Rack.ShelfRule")),
+        );
+        assert_eq!(
+            collect(&changed, |_, _, _, _| ()).unwrap_err(),
+            "checker.definition.citation"
+        );
+    }
+}
+
+#[test]
 fn imported_predicate_and_label_share_the_original_declaration() {
     let workspace = Workspace::new();
     let resolver = workspace.load(CLIENT, &BTreeMap::new()).unwrap();
