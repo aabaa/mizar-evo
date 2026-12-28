@@ -788,6 +788,97 @@ impl Drop for SourcePathFixture {
 }
 
 #[test]
+fn cargo_dependency_policy_uses_canonical_roots_despite_renames() {
+    use serde_json::{Value, from_slice, json};
+
+    let f = SourcePathFixture::new();
+    let manifest = "[workspace]\nexclude=['v1','v2','util']
+[package]\nname='client'\nversion='1.0.0'\nedition='2024'
+[dependencies]
+older={package='algebra',path='v1'}
+newer={package='algebra',path='v2'}
+algebra={package='helper',path='util'}
+[package.metadata.mizar]\nedition='2026'\n";
+    f.write("Cargo.toml", manifest);
+    f.write("src/lib.rs", "");
+    f.write(
+        "src/top.miz",
+        "import older.data as A; import newer.data as B; import algebra.tools as C;",
+    );
+    for (dir, name, version, module) in [
+        ("v1", "algebra", "1.0.0", "data"),
+        ("v2", "algebra", "2.0.0", "data"),
+        ("util", "helper", "1.0.0", "tools"),
+    ] {
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            &format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n"),
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        f.write(&format!("{dir}/src/{module}.miz"), "type Scalar = set;");
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let read = |args: &[&str], code| from_slice::<Value>(&f.cargo(args, code, "")).unwrap();
+    let graph = read(&["mizar", "deps", "--json"], 0);
+    let top = &graph["modules"][0];
+    assert_eq!(top["direct_count"], 4, "{graph}");
+    assert_eq!(top["transitive_count"], 4, "{graph}");
+    let metadata = read(
+        &["metadata", "--format-version", "1", "--locked", "--offline"],
+        0,
+    );
+    let mut denied = Vec::new();
+    for package in metadata["packages"].as_array().unwrap() {
+        let path = match package["name"].as_str().unwrap() {
+            "client" => continue,
+            "algebra" => "algebra.data",
+            "helper" => "helper.tools",
+            _ => unreachable!(),
+        };
+        let target = format!(
+            "{path}@{}#{}",
+            package["version"].as_str().unwrap(),
+            package["id"].as_str().unwrap()
+        );
+        assert_eq!(top["direct"][&target], json!(["import"]));
+        if path == "algebra.data" {
+            denied.push(target);
+        }
+    }
+    denied.sort();
+    assert_eq!(denied.len(), 2);
+    let configure = |target: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "{manifest}[package.metadata.mizar.dependency_policy]
+deny=[{{from='client.top',to='{target}'}}]
+limit=[{{from='client.top',max_direct_modules=4,max_transitive_modules=4}}]\n"
+            ),
+        );
+    };
+    let check = ["mizar", "deps-check", "--json"];
+    configure("algebra.data");
+    let checked = read(&check, 1);
+    assert_eq!(checked["complete"], true, "{checked}");
+    assert_eq!(checked["edges"], graph["edges"]);
+    let violations = checked["violations"].as_array().unwrap();
+    assert_eq!(violations.len(), 2);
+    for (failure, target) in violations.iter().zip(denied) {
+        assert_eq!(failure["rule"], "deny client.top -> algebra.data");
+        assert_eq!(failure["target"], target);
+        assert_eq!(failure["witness"], json!([top["module"], target]));
+    }
+    configure("older.data");
+    assert!(
+        read(&check, 1)["error"]
+            .as_str()
+            .unwrap()
+            .contains("dependency_policy")
+    );
+}
+
+#[test]
 fn cargo_dependency_graph_and_policy() {
     let f = SourcePathFixture::new();
     let manifest = "[workspace]\n[package]\nname='sample'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nforeign={package='other',path='vendor'}\n[package.metadata.mizar]\nedition='2026'\n";
