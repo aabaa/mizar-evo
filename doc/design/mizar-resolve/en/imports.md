@@ -125,6 +125,10 @@ predicate bodies by original path, label and declaration range (§§9.9,
 14.3–5, 14.7, 16.7.1). Preserve the whole selected expression, including
 grouping, universal conditions, existential scopes, typed binding sites,
 primitive membership, projections and each call's written-to-formal map.
+For the original ledger, retain prefix `not` and the written `=` between
+a bound set and a set-valued functor call, including both operator sites.
+Keep the failed-key and row quantifiers separate. Other equality shapes
+remain unsupported. Neither clause discharges the ledger obligation.
 Resolve calls against earlier local and direct public declarations. Reject
 private roots, missing types, unsupported subexpressions and non-set
 membership targets. Other bodies and proof tails supply no evidence.

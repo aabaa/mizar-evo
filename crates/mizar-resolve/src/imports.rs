@@ -1240,6 +1240,8 @@ pub enum OriginalExpression {
         Box<LocatedExpression>,
         Box<LocatedExpression>,
     ),
+    Not(SourceRange, Box<LocatedExpression>),
+    Equal(Box<LocatedExpression>, SourceRange, Box<LocatedExpression>),
     Member(Box<LocatedExpression>, SourceRange, Box<LocatedExpression>),
     Group(Box<LocatedExpression>),
     Apply {
@@ -1402,6 +1404,25 @@ impl<'a> FormulaReader<'a> {
                 Box::new(child(a)?),
                 Box::new(child(b)?),
             ),
+            (K::PrefixFormula(_), [op, body]) if node(op).token_text() == Some("not") => {
+                E::Not(node(op).range, Box::new(child(body)?))
+            }
+            (K::BuiltinPredicateApplication, [a, op, b])
+                if node(op).token_text() == Some("=") && !self.roots.contains_key("=") =>
+            {
+                let left = child(a)?;
+                let right = child(b)?;
+                // Compare a bound row with its written construction. Neither
+                // side supplies a replacement or a proof of the equality.
+                if !matches!(left.1, E::Bound(_))
+                    || !matches!(right.1, E::Apply { .. })
+                    || left.1.term_domain() != Some(&None)
+                    || right.1.term_domain() != Some(&None)
+                {
+                    return Err(unsupported());
+                }
+                E::Equal(Box::new(left), node(op).range, Box::new(right))
+            }
             (K::BuiltinPredicateApplication, [a, op, b])
                 if node(op).token_text() == Some("in") && !self.roots.contains_key("in") =>
             {

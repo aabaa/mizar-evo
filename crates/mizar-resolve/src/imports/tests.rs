@@ -2795,6 +2795,84 @@ mod original_metadata {
     }
 
     #[test]
+    fn formula_collection_guarded_row() {
+        use OriginalExpression as E;
+        let (prefix, _) = STORE.split_once("ex z").unwrap();
+        let store = format!(
+            "{prefix}(for i being set st i in x holds not i in s.top) &
+             (for i being set st i in x holds ex z being set st i = pack(z,x)); end;"
+        );
+        let formulas = inventory_formulas(&store, STOCK).unwrap();
+        let E::PredicateBody {
+            body, parameters, ..
+        } = &formulas[1].1
+        else {
+            panic!()
+        };
+        let E::Binary(_, first, second) = &body.1 else {
+            panic!()
+        };
+        let branch = |node: &LocatedExpression| {
+            let E::Group(all) = &node.1 else { panic!() };
+            let E::Quantified {
+                bindings,
+                condition: Some(_),
+                body,
+                ..
+            } = &all.1
+            else {
+                panic!()
+            };
+            (bindings[0].clone(), body.clone())
+        };
+        let (key, guard) = branch(first);
+        let (row, exists) = branch(second);
+        assert_ne!(key, row);
+        let E::Not(op, member) = &guard.1 else {
+            panic!()
+        };
+        assert_eq!(&store[op.start..op.end], "not");
+        assert!(matches!(&member.1, E::Member(a, ..) if matches!(&a.1, E::Bound(b) if b == &key)));
+        let E::Quantified { bindings, body, .. } = &exists.1 else {
+            panic!()
+        };
+        let E::Equal(left, eq, right) = &body.1 else {
+            panic!()
+        };
+        assert_eq!(&store[eq.start..eq.end], "=");
+        assert!(matches!(&left.1, E::Bound(b) if b == &row));
+        let E::Apply {
+            declaration,
+            arguments,
+            ..
+        } = &right.1
+        else {
+            panic!()
+        };
+        assert_eq!(declaration.start, store.find("func Pack").unwrap());
+        assert!(matches!(&arguments[0].2.1, E::Bound(b) if b == &bindings[0]));
+        assert!(matches!(&arguments[1].2.1, E::Bound(b) if b == &parameters[0]));
+        for (from, to, reason) in [
+            ("not i in s.top", "not z in s.top", "unknown application"),
+            ("i = pack", "s = pack", "unsupported expression"),
+            ("i = pack", "i <> pack", "unsupported expression"),
+            ("pack(z,x)", "pack(z,s)", "operand type mismatch"),
+            ("func Pack", "private func Pack", "inaccessible application"),
+            (
+                "pack(x,y) -> set",
+                "pack(x,y) -> Shelf",
+                "unsupported expression",
+            ),
+        ] {
+            let err = inventory_formulas(&store.replace(from, to), STOCK).unwrap_err();
+            assert!(
+                err.starts_with(BASE) && err.ends_with(reason),
+                "{to}: {err}"
+            );
+        }
+    }
+
+    #[test]
     fn formula_collection_rejects_capture_domains_and_incomplete_bodies() {
         for (from, to, reason) in [
             ("kept(s,x)", "kept(x,s)", "operand type mismatch"),
