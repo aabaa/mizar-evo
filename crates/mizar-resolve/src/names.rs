@@ -290,8 +290,25 @@ pub fn resolve_template_formal(
     let mut owner = reference;
     let mut predicate_owner = false;
     while let Some(parent) = parents.get(&owner) {
+        let containing_child = owner;
         owner = *parent;
-        let kind = node(owner)?.kind();
+        let block = node(owner)?;
+        let (kind, children) = match block.kind() {
+            SurfaceNodeKind::NowStatement
+            | SurfaceNodeKind::HerebyStatement
+            | SurfaceNodeKind::CaseItem
+            | SurfaceNodeKind::SupposeItem => {
+                // These blocks own proof lets directly. A later let must not
+                // hide an outer binding in an earlier statement or case guard.
+                let end = block
+                    .children()
+                    .iter()
+                    .position(|id| *id == containing_child)
+                    .ok_or_else(invalid)?;
+                (&SurfaceNodeKind::ProofBlock, &block.children()[..=end])
+            }
+            kind => (kind, block.children()),
+        };
         if matches!(kind, SurfaceNodeKind::SetComprehension) {
             return Err(invalid());
         }
@@ -308,7 +325,7 @@ pub fn resolve_template_formal(
             continue;
         }
         let mut binding = None;
-        for child in node(owner)?.children() {
+        for child in children {
             let declaration = node(*child)?;
             let parts = declaration.children();
             let (binders, declaration_end, predicate) = match (kind, declaration.kind()) {

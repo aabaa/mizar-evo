@@ -267,7 +267,9 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             return Err("module/package policy requires complete exported targets".to_owned());
         }
         let scopes = [&package.workspace_policy, &package.policy];
-        let mut minimum = consumer.require_kernel_certificates() || profile == "publish";
+        let mut minimum = consumer.require_kernel_certificates()
+            || consumer.build_mode() == mizar_proof::policy::BuildMode::Release
+            || profile == "publish";
         let mut optional = None;
         mizar_proof::claim::validate_source_claim_allowances(
             arena,

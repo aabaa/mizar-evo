@@ -251,14 +251,17 @@ impl Server {
         })
     }
 
-    fn diagnostic_selection_identity(&self) -> Option<&str> {
+    fn diagnostic_selection(&self) -> Option<(&str, &std::sync::Arc<NativeOpenBufferSnapshot>)> {
         self.ranged_diagnostics
             .as_ref()
-            .map(|selected| selected.identity.as_str())
+            .map(|selected| (selected.identity.as_str(), &selected.association))
             .or_else(|| {
-                self.lsp_snapshot
-                    .as_ref()
-                    .map(|selected| selected.publication_identity())
+                self.lsp_snapshot.as_ref().map(|selected| {
+                    (
+                        selected.publication_identity(),
+                        selected.native_open_buffers(),
+                    )
+                })
             })
     }
 
@@ -272,21 +275,11 @@ impl Server {
     }
 
     fn invalidate_non_range_document(&self, uri: &str) {
-        let association = self
-            .ranged_diagnostics
-            .as_ref()
-            .map(|selected| &selected.association)
-            .or_else(|| {
-                self.lsp_snapshot
-                    .as_ref()
-                    .map(|selected| &selected.native_open_buffers)
-            });
-        if association.is_some_and(|association| {
-            association
+        if let Some((selection, association)) = self.diagnostic_selection()
+            && association
                 .lifetimes
                 .iter()
                 .any(|(source, _)| source == uri)
-        }) && let Some(selection) = self.diagnostic_selection_identity()
         {
             self.queue_non_range_clear(selection);
         }
@@ -303,8 +296,8 @@ impl Server {
             || self.exit_code.is_some()
             || !self.non_range_diagnostics_enabled()
             || self
-                .diagnostic_selection_identity()
-                .is_some_and(|current| current != selection)
+                .diagnostic_selection()
+                .is_some_and(|(current, _)| current != selection)
         {
             return None;
         }
@@ -967,7 +960,12 @@ impl Server {
                     .expect("native OpenBufferOverlay lease release failed");
             })),
         });
-        self.native_open_buffers = Some(snapshot.clone());
+        if let Some(previous) = self.native_open_buffers.replace(snapshot.clone())
+            && let Some((selection, association)) = self.diagnostic_selection()
+            && std::sync::Arc::ptr_eq(&previous, association)
+        {
+            self.queue_non_range_clear(selection);
+        }
         Ok(NativeOpenBufferCapture {
             session: Some(session),
             snapshot,
@@ -1198,7 +1196,10 @@ impl Server {
     ) -> Option<Vec<Value>> {
         use mizar_build::task_graph::{PipelinePhase as BuildPhase, TaskKind, WorkUnit};
         use mizar_diagnostics::{
-            failure_record::{DiagnosticFreshness, DiagnosticPrimaryLocation, PipelinePhase},
+            failure_record::{
+                DiagnosticFreshness, DiagnosticPrimaryLocation, DiagnosticSpan, PipelinePhase,
+                SpanFreshness,
+            },
             registry::DiagnosticSeverity,
         };
         use mizar_driver::registry::PhaseStatus;
@@ -1280,6 +1281,26 @@ impl Server {
                     return None;
                 }
             }
+            let location = |span: &DiagnosticSpan| {
+                if span.freshness() != SpanFreshness::Current {
+                    return None;
+                }
+                let (loaded, input, uri) = by_source.get(&span.range().source_id)?;
+                let range = crate::lsp_range_from_open_buffer(
+                    &loaded.line_map,
+                    loaded.loading_map.as_ref(),
+                    &input.origin,
+                    span.range(),
+                )
+                .ok()?;
+                Some((
+                    *uri,
+                    json!({
+                        "start": {"line": range.start.line, "character": range.start.character},
+                        "end": {"line": range.end.line, "character": range.end.character}
+                    }),
+                ))
+            };
             for record in index.records() {
                 if record.phase() != PipelinePhase::Frontend
                     || record.freshness()
@@ -1292,25 +1313,29 @@ impl Server {
                 let DiagnosticPrimaryLocation::Span(span) = record.primary_location() else {
                     return None;
                 };
-                let (loaded, input, uri) = by_source.get(&span.range().source_id)?;
-                let range = crate::lsp_range_from_open_buffer(
-                    &loaded.line_map,
-                    loaded.loading_map.as_ref(),
-                    &input.origin,
-                    span.range(),
-                )
-                .ok()?;
+                let (uri, range) = location(span)?;
                 let severity = match record.severity() {
                     DiagnosticSeverity::Error => 1,
                     DiagnosticSeverity::Warning => 2,
                     DiagnosticSeverity::Info => 3,
                     _ => return None,
                 };
-                by_uri.get_mut(uri)?.1.push(json!({
-                    "range": {"start": {"line": range.start.line, "character": range.start.character},
-                        "end": {"line": range.end.line, "character": range.end.character}},
-                    "code": record.code().to_string(), "message": record.message(), "severity": severity
-                }));
+                let mut diagnostic = json!({
+                    "range": range, "code": record.code().to_string(),
+                    "message": record.message(), "severity": severity
+                });
+                let mut related = Vec::new();
+                for secondary in record.secondary_spans() {
+                    let (uri, range) = location(secondary)?;
+                    related.push(json!({
+                        "location": {"uri": uri, "range": range},
+                        "message": secondary.label().unwrap_or(record.message())
+                    }));
+                }
+                if !related.is_empty() {
+                    diagnostic["relatedInformation"] = Value::Array(related);
+                }
+                by_uri.get_mut(uri)?.1.push(diagnostic);
             }
             let notifications = by_uri
                 .into_iter()
@@ -8546,7 +8571,145 @@ mod diagnostic_overlay_tests {
 mod native_payload_producer_tests {
     use super::full_snapshot_registry_a::RegistryFixture;
     use super::*;
+    use mizar_diagnostics::render::{
+        DiagnosticRenderInput, DiagnosticSourceContext, RenderOptions, render_diagnostics,
+    };
+    use mizar_session::{LineColumnRange, LoadedSource, SourceId, SourceRange};
     use serde_json::{Value, json};
+
+    fn loaded(snapshot: &NativeOpenBufferSnapshot, id: SourceId) -> Option<&LoadedSource> {
+        snapshot
+            .captured()
+            .native_sources()?
+            .iter()
+            .find(|(_, source, _)| source.source_id == id)
+            .map(|(_, source, _)| source)
+    }
+
+    impl DiagnosticSourceContext for NativeOpenBufferSnapshot {
+        fn path_for(&self, id: SourceId) -> Option<&str> {
+            Some(loaded(self, id)?.normalized_path.as_str())
+        }
+        fn source_key_for(&self, id: SourceId) -> String {
+            format!("{id:?}")
+        }
+        fn line_text(&self, id: SourceId, line: u32) -> Option<&str> {
+            loaded(self, id)?
+                .text
+                .split('\n')
+                .nth(line.checked_sub(1)? as usize)
+        }
+        fn line_column(&self, range: SourceRange) -> Option<LineColumnRange> {
+            loaded(self, range.source_id)?
+                .line_map
+                .line_column_range(range)
+                .ok()
+        }
+    }
+
+    #[test]
+    fn unicode_formula_error_keeps_the_related_opener() {
+        use mizar_driver::request::{BuildSessionOutcome, BuildSessionState};
+
+        let mut fixture = RegistryFixture::new();
+        let uri = fixture.sources[0].2.clone();
+        let leaf = fixture.sources[1].2.clone();
+        let text = "theorem LanternLagoon:\n  ::=🪼潮🦦=:: (tide = tide\n  ::=🪐a\u{301}🌗=:: ;\n";
+        fixture.did_change_text(&uri, 2, text.to_owned());
+        fixture.did_change_text(&leaf, 2, ":: Aurelia drift log 🌒\n".to_owned());
+        fixture.driver = fixture.frontend_only_driver();
+        let capture = fixture.capture();
+        let input = fixture.driver_input();
+        let (submission, selected) = fixture
+            .server
+            .submit_originating_diagnostic_publication(
+                &mut fixture.driver,
+                capture,
+                &fixture.ids,
+                &fixture.snapshots,
+                input,
+            )
+            .unwrap();
+        println!("state={:?}", submission.session.state());
+        assert!(selected);
+        let index = submission.diagnostic_index.as_ref().unwrap();
+        let snapshot = fixture.server.native_open_buffer_snapshot().unwrap();
+        let [record] = index.records() else {
+            panic!("one formula error")
+        };
+        let mizar_diagnostics::failure_record::DiagnosticPrimaryLocation::Span(primary) =
+            record.primary_location()
+        else {
+            panic!("source span")
+        };
+        let range = primary.range();
+        assert_eq!(
+            loaded(&snapshot, range.source_id).unwrap().text.as_ref(),
+            text
+        );
+        assert_eq!(range.start..range.end, 76..77);
+        let [opener] = record.secondary_spans() else {
+            panic!("one opener")
+        };
+        assert_eq!(
+            opener.range(),
+            SourceRange {
+                start: 43,
+                end: 44,
+                ..range
+            }
+        );
+        let cli = render_diagnostics(DiagnosticRenderInput::new(
+            index.records(),
+            snapshot.as_ref(),
+            RenderOptions::plain(),
+        ));
+        println!("CLI\n{cli}\nEND CLI");
+        let frames = fixture
+            .server
+            .completed_native_frontend_diagnostics(&fixture.driver, &fixture.snapshots, &submission)
+            .unwrap();
+        let full = notifications(&fixture);
+        println!("native={}\nindexed={}", json!(frames), json!(full));
+        assert_eq!(
+            submission.session.state(),
+            BuildSessionState::Finished(BuildSessionOutcome::Failed)
+        );
+        assert!(cli.contains("error[E0048]"));
+        assert_eq!(
+            cli.lines()
+                .filter_map(|line| line.strip_prefix("  --> "))
+                .collect::<Vec<_>>(),
+            ["src/main.miz:3:14", "src/main.miz:2:13"]
+        );
+        let message = "expected `)` to close formula delimiter";
+        let expected = json!({
+            "code":"E0048", "severity":1, "message":message,
+            "range":{"start":{"line":2,"character":15},"end":{"line":2,"character":16}},
+            "relatedInformation":[{
+                "location":{"uri":uri,"range":{
+                    "start":{"line":1,"character":14},"end":{"line":1,"character":15}
+                }},
+                "message":message
+            }]
+        });
+        for messages in [&full, &frames] {
+            assert_eq!(messages.len(), 2);
+            assert_eq!(
+                messages[0]["params"],
+                json!({"uri":leaf,"version":2,"diagnostics":[]})
+            );
+            assert_eq!(messages[1]["params"]["uri"], uri);
+            assert_eq!(messages[1]["params"]["version"], 2);
+        }
+        assert_eq!(frames[1]["params"]["diagnostics"], json!([expected]));
+        let mut indexed = expected;
+        indexed["data"] = json!({
+            "snapshot":index.snapshot().to_published_schema_string().unwrap(),
+            "id":record.handle().id.get()
+        });
+        assert_eq!(full[1]["params"]["diagnostics"], json!([indexed]));
+    }
 
     const RAW_SOURCE: &str =
         "\u{feff}:: 前置 café 😀\r\n:: export profile\r\nexport Std ::=😀=:: theorem T;";
@@ -10111,6 +10274,144 @@ mod genuine_source_load_diagnostic_host_tests {
         assert_ne!(
             clean.publication_identity(),
             new_wire.last().unwrap()["params"]["selection"]
+        );
+    }
+
+    #[test]
+    fn equal_id_recapture_clears_stale_non_range_diagnostics_on_the_live_wire() {
+        use super::tests::{frame, responses};
+        let mut fixture = RegistryFixture::with_non_range_diagnostics();
+        let main = fixture.sources[0].2.clone();
+        let leaf = fixture.sources[1].2.clone();
+        fixture.did_change_text(&main, 4, "intermediate".into());
+        fixture.did_change_version_only(&leaf, 3);
+        fixture.did_change_text(&main, 5, "\u{feff}a\r\n😀e\u{301}".into());
+        let capture = source_load_capture(&mut fixture, "src/recapture.miz", "Recapture");
+        submit(&mut fixture, capture);
+        let (original, freshness) = fixture
+            .server
+            .diagnostic_host(&fixture.driver, &fixture.snapshots)
+            .unwrap();
+        assert_eq!(freshness, LspSnapshotFreshness::Current);
+        let frames = assert_genuine_non_range_wire_delivery(
+            &fixture,
+            original.diagnostics().records(),
+            original.publication_identity(),
+        );
+        assert_eq!(frames[0]["params"]["version"], 3); // leaf precedes main
+        assert_eq!(frames[1]["params"]["version"], 5);
+        assert!(fixture.server.take_non_range_clear().is_none());
+
+        // Replace just the editor association, without submitting another build.
+        let replacement = fixture
+            .server
+            .capture_native_open_buffers(
+                mizar_driver::request::BuildRequestDraft {
+                    generation: mizar_driver::request::BuildRequestGeneration::new(2),
+                    ..fixture.draft.clone()
+                },
+                &fixture.ids,
+                &fixture.snapshots,
+                &fixture.index,
+                fixture.sources.clone(),
+            )
+            .unwrap();
+        let retained = original.native_open_buffers().captured();
+        assert_eq!(
+            replacement.snapshot.captured().snapshot().id,
+            retained.snapshot().id
+        );
+        let (selected, freshness) = fixture
+            .server
+            .diagnostic_host(&fixture.driver, &fixture.snapshots)
+            .unwrap();
+        assert!(selected.same_publication(&original));
+        assert_eq!(freshness, LspSnapshotFreshness::StaleArtifact);
+        let sources = retained.native_sources().unwrap();
+        let (_, loaded, input) = sources.iter().find(|(_, _, input)| {
+            matches!(&input.origin, SourceOriginInput::OpenBuffer { uri, .. } if uri == &main)
+        }).unwrap();
+        let range = crate::lsp_range_from_open_buffer(
+            &loaded.line_map,
+            loaded.loading_map.as_ref(),
+            &input.origin,
+            mizar_session::SourceRange {
+                source_id: loaded.source_id,
+                start: 0,
+                end: 9,
+            },
+        )
+        .unwrap();
+        assert_eq!((range.start.line, range.start.character), (0, 1));
+        assert_eq!((range.end.line, range.end.character), (1, 4));
+
+        let input = [
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":main,"version":4},"contentChanges":[{"text":"stale"}]}}),
+            json!({"jsonrpc":"2.0","id":19,"method":"shutdown"}),
+            json!({"jsonrpc":"2.0","method":"exit"}),
+        ]
+        .into_iter()
+        .flat_map(|message| frame(message.to_string()))
+        .collect::<Vec<_>>();
+        let mut wire = Vec::new();
+        assert_eq!(
+            fixture
+                .server
+                .serve(io::Cursor::new(input), &mut wire)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            responses(&wire),
+            [
+                json!({"jsonrpc":"2.0","method":"mizar/publishNonRangeDiagnostics",
+                "params":{"version":1,"selection":null,"records":[]}}),
+                json!({"jsonrpc":"2.0","id":19,"result":null}),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_recapture_and_newer_publication_do_not_clear_current_diagnostics() {
+        let mut fixture = RegistryFixture::with_non_range_diagnostics();
+        let first = source_load_capture(&mut fixture, "src/first_gap.miz", "FirstGap");
+        submit(&mut fixture, first);
+        let original = fixture.server.native_open_buffer_snapshot().unwrap();
+        assert!(
+            fixture
+                .server
+                .capture_native_open_buffers(
+                    fixture.draft.clone(),
+                    &fixture.ids,
+                    &fixture.snapshots,
+                    &fixture.index,
+                    vec![fixture.sources[0].clone(); 2],
+                )
+                .is_err()
+        );
+        assert!(std::sync::Arc::ptr_eq(
+            &original,
+            &fixture.server.native_open_buffer_snapshot().unwrap(),
+        ));
+        assert!(fixture.server.take_non_range_clear().is_none());
+
+        let next = source_load_capture(&mut fixture, "src/next_gap.miz", "NextGap");
+        submit(&mut fixture, next);
+        assert!(fixture.server.take_non_range_clear().is_none());
+        let (current, freshness) = fixture
+            .server
+            .diagnostic_host(&fixture.driver, &fixture.snapshots)
+            .unwrap();
+        assert_eq!(freshness, LspSnapshotFreshness::Current);
+        let frames = assert_genuine_non_range_wire_delivery(
+            &fixture,
+            current.diagnostics().records(),
+            current.publication_identity(),
+        );
+        assert_eq!(
+            frames.last().unwrap()["params"]["records"][0]["location"]["path"],
+            "src/next_gap.miz"
         );
     }
 

@@ -1,5 +1,7 @@
 use mizar_build::{
-    scheduler::{SchedulerEvent, SchedulerEventKind, SchedulerOrderKey, TaskStateRecord},
+    scheduler::{
+        SchedulerEvent, SchedulerEventKind, SchedulerOrderKey, TaskState, TaskStateRecord,
+    },
     task_graph::PipelinePhase,
 };
 
@@ -89,11 +91,15 @@ pub(super) fn submission_events(
         let Some(task_id_ref) = event.task_id.as_ref() else {
             continue;
         };
-        let task_state = details
-            .scheduler_task_states
-            .iter()
-            .find(|record| record.task_id == *task_id_ref)
-            .map(|record| record.state);
+        let task_state = match event.kind {
+            SchedulerEventKind::TaskBecameReady => Some(TaskState::Ready),
+            SchedulerEventKind::TaskStarted => Some(TaskState::Running),
+            _ => details
+                .scheduler_task_states
+                .iter()
+                .find(|record| record.task_id == *task_id_ref)
+                .map(|record| record.state),
+        };
         let task_id = task_id_ref.as_str().to_owned();
         events.push(BuildEvent::new(
             identity.clone(),

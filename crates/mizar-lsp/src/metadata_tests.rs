@@ -578,6 +578,267 @@ fn strict_definition_policy_does_not_publish_solver_checked_definition() {
 }
 
 #[test]
+fn two_buffer_recapture_separates_citation_navigation_from_edited_diagnostics() {
+    use crate::server::full_snapshot_registry_a::RegistryFixture;
+    use mizar_diagnostics::render::{DiagnosticRenderInput, RenderOptions, render_diagnostics};
+    use mizar_driver::{
+        facade::{DischargePolicy, PhaseRegistryBuilder},
+        request::{BuildSessionOutcome, BuildSessionState},
+    };
+    use mizar_ir::{
+        identity::{OutputKind, PipelinePhase, WorkUnit},
+        publisher::AllowedWorkUnit,
+    };
+
+    let mut fixture = RegistryFixture::with_non_range_diagnostics();
+    let main = fixture.sources[0].2.clone();
+    let leaf = fixture.sources[1].2.clone();
+    let text = concat!(
+        "::=🧭=:: theorem Atlas: for A being set holds A = A proof let A be set; thus A = A; end;\r\n",
+        "theorem Route: for B being set holds B = B proof let B be set; thus B = B by ::=east\r\n",
+        "🌐e\u{301}=::Atlas; end;\r\n",
+    );
+    fixture.did_change_text(&main, 3, text.into());
+    fixture.did_change_text(
+        &leaf,
+        4,
+        // Each built-in artifact needs two exports. Both leaf proofs are independent.
+        concat!(
+            "theorem Reef: for C being set holds C = C proof let C be set; thus C = C; end;\r\n",
+            "theorem Shoal: for D being set holds D = D proof let D be set; thus D = D; end;",
+        )
+        .into(),
+    );
+
+    // Use the definition fixture's reflexivity pipeline with both modules in one publication.
+    let policy = VerifierPolicy::development();
+    let mut builder = PhaseRegistryBuilder::new();
+    builder
+        .register_source_load()
+        .register_frontend(vec![])
+        .register_source_theorem_module_resolver()
+        .register_source_theorem_signature_collection()
+        .register_source_theorem_type_checking()
+        .register_source_theorem_registration_resolution()
+        .register_source_theorem_overload_resolution()
+        .register_source_theorem_elaboration()
+        .register_source_theorem_algorithm_preparation()
+        .register_source_theorem_vc_generation("source-theorem-local-v1".into(), "vc-v1".into())
+        .register_source_theorem_reflexivity_kernel_check(policy.clone())
+        .register_source_theorem_vc_discharge(DischargePolicy::default())
+        .register_source_theorem_reflexivity_artifact_commit(
+            policy,
+            (
+                "proof-witnesses".into(),
+                "main.mizir.json".into(),
+                "artifacts".into(),
+            ),
+        )
+        .unwrap();
+    fixture.driver = CompilerDriver::new(builder.build().unwrap());
+    let capture = fixture.capture();
+    for module in ["main", "leaf"] {
+        fixture.publisher.allow_work_unit(AllowedWorkUnit::new(
+            PipelinePhase::new("KernelCheck"),
+            OutputKind::new("SourceTheoremReflexivityKernelStatus"),
+            WorkUnit::new(mizar_session::module_work_unit_label("alpha", module)),
+        ));
+    }
+    let input = fixture.driver_input();
+    let (submission, activated) = fixture
+        .server
+        .submit_originating_snapshot(
+            &mut fixture.driver,
+            capture,
+            &fixture.ids,
+            &fixture.snapshots,
+            &fixture.publisher,
+            input,
+        )
+        .unwrap();
+    assert!(activated, "{:?}", submission.status);
+    let (published, freshness) = fixture
+        .server
+        .lsp_snapshot(&fixture.driver, &fixture.snapshots)
+        .unwrap();
+    assert_eq!(freshness, LspSnapshotFreshness::Current);
+    assert_eq!(published.publication().artifacts().len(), 2);
+    let cursor = LspPosition {
+        line: 2,
+        character: 7,
+    };
+    assert_eq!(
+        fixture
+            .server
+            .snapshot_definition(&fixture.driver, &fixture.snapshots, &main, cursor),
+        Some(json!({"uri":main,"range":{
+            "start":{"line":0,"character":9},"end":{"line":0,"character":88}
+        }}))
+    );
+    assert!(
+        fixture
+            .server
+            .snapshot_completion(
+                &fixture.driver,
+                &fixture.snapshots,
+                &main,
+                LspPosition {
+                    character: 6,
+                    ..cursor
+                },
+            )
+            .is_empty()
+    );
+    let mut items =
+        fixture
+            .server
+            .snapshot_completion(&fixture.driver, &fixture.snapshots, &main, cursor);
+    let [item] = items.as_mut_slice() else {
+        panic!("one local citation: {items:?}")
+    };
+    assert_eq!(item["label"], "Atlas");
+    assert_eq!(item["insertText"], "Atlas");
+    let detail = item["detail"].as_str().unwrap();
+    assert_eq!(
+        detail.lines().next(),
+        Some(format!("Source: {main} (version 3)").as_str())
+    );
+    item["detail"] = json!(format!("stale_artifact: {detail}"));
+    for key in ["textEdit", "additionalTextEdits", "range"] {
+        assert!(item.get(key).is_none());
+    }
+
+    // Replace only the association. Equal content cannot authorize a Location.
+    assert_eq!(fixture.server.take_non_range_clear(), None);
+    let replacement = fixture
+        .server
+        .capture_native_open_buffers(
+            BuildRequestDraft {
+                generation: BuildRequestGeneration::new(2),
+                ..fixture.draft.clone()
+            },
+            &fixture.ids,
+            &fixture.snapshots,
+            &fixture.index,
+            fixture.sources.clone(),
+        )
+        .unwrap();
+    assert_eq!(
+        replacement.snapshot.captured().snapshot().id,
+        published.publication().captured().snapshot().id
+    );
+    assert_eq!(
+        fixture.server.take_non_range_clear(),
+        Some(
+            json!({"jsonrpc":"2.0","method":"mizar/publishNonRangeDiagnostics",
+            "params":{"version":1,"selection":null,"records":[]}})
+        )
+    );
+    assert_eq!(fixture.server.take_non_range_clear(), None);
+    drop(replacement);
+    let check_stale = |fixture: &RegistryFixture| {
+        let (retained, state) = fixture
+            .server
+            .lsp_snapshot(&fixture.driver, &fixture.snapshots)
+            .unwrap();
+        assert!(Arc::ptr_eq(&published, &retained));
+        assert_eq!(state, LspSnapshotFreshness::StaleArtifact);
+        assert_eq!(
+            fixture
+                .server
+                .snapshot_definition(&fixture.driver, &fixture.snapshots, &main, cursor),
+            None
+        );
+        assert_eq!(
+            fixture
+                .server
+                .snapshot_completion(&fixture.driver, &fixture.snapshots, &main, cursor),
+            items
+        );
+    };
+    check_stale(&fixture);
+
+    fixture.did_change_text(&main, 5, format!("{text}::=🛶e\u{301}\r\n"));
+    fixture.did_change_text(
+        &leaf,
+        6,
+        "theorem Reef: ::=🪸=:: (c = c\r\n  ::=🐟水=:: ;\r\n".into(),
+    );
+    fixture.driver = fixture.frontend_only_driver();
+    let capture = fixture.capture();
+    let snapshot = capture.snapshot.clone();
+    let input = fixture.driver_input();
+    let (failed, selected) = fixture
+        .server
+        .submit_originating_diagnostic_publication(
+            &mut fixture.driver,
+            capture,
+            &fixture.ids,
+            &fixture.snapshots,
+            input,
+        )
+        .unwrap();
+    assert!(selected);
+    let frames = fixture.server.completed_native_frontend_diagnostics(
+        &fixture.driver,
+        &fixture.snapshots,
+        &failed,
+    );
+    assert_eq!(
+        failed.session.state(),
+        BuildSessionState::Finished(BuildSessionOutcome::Failed)
+    );
+    let message = "expected `)` to close formula delimiter";
+    assert_eq!(
+        json!(frames),
+        json!([
+            {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
+                "uri":leaf,"version":6,"diagnostics":[{
+                    "severity":1,"code":"E0048","message":message,
+                    "range":{"start":{"line":1,"character":12},"end":{"line":1,"character":13}},
+                    "relatedInformation":[{"message":message,"location":{"uri":leaf,"range":{
+                        "start":{"line":0,"character":23},"end":{"line":0,"character":24}
+                    }}}]
+                }]
+            }},
+            {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{
+                "uri":main,"version":5,"diagnostics":[{
+                    "severity":1,"code":"E0015","message":"unterminated multi-line comment",
+                    "range":{"start":{"line":3,"character":0},"end":{"line":4,"character":0}}
+                }]
+            }}
+        ])
+    );
+    let records = failed.diagnostic_index.as_ref().unwrap().records();
+    assert_eq!(records.len(), 2);
+    for record in records {
+        let cli = render_diagnostics(DiagnosticRenderInput::new(
+            std::slice::from_ref(record),
+            snapshot.as_ref(),
+            RenderOptions::plain(),
+        ));
+        match record.code().to_string().as_str() {
+            "E0015" => assert_eq!(
+                cli,
+                concat!(
+                    "error[E0015]: unterminated multi-line comment (syntax.unterminated_multiline_comment)\n",
+                    "  --> src/main.miz:4:1\n   |\n 4 | ::=🛶e\u{301}\n",
+                    "   | ^^^^^^ unterminated multi-line comment"
+                )
+            ),
+            "E0048" => assert_eq!(
+                cli.lines()
+                    .filter(|line| line.starts_with("  --> "))
+                    .collect::<Vec<_>>(),
+                ["  --> src/leaf.miz:2:12", "  --> src/leaf.miz:1:23"]
+            ),
+            code => panic!("unexpected diagnostic {code}"),
+        }
+    }
+    check_stale(&fixture);
+}
+
+#[test]
 fn genuine_definition_publication_has_a_compiler_bound_citation() {
     let mut fixture = definition_fixture(DEFINITION_SOURCE, true, VerifierPolicy::development());
     let uri = fixture.sources[0].2.clone();

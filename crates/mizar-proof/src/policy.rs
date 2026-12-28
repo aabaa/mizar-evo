@@ -306,6 +306,9 @@ impl VerifierPolicy {
         if let Some((context, targets, minimum, optional)) = &self.effective_context {
             hash.field_bytes("effective_context", context.as_bytes());
             hash.field_u64("effective_target_count", targets.len() as u64);
+            // Canonicalize only the fingerprint. Exact policy checks need the original record.
+            let mut targets = targets.iter().collect::<Vec<_>>();
+            targets.sort_unstable();
             for target in targets {
                 hash.field_str("effective_target", target);
             }

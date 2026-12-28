@@ -529,6 +529,69 @@ proof let x,y be Broad; assume x.item = y.item; thus x = y; end;";
     }
 
     #[test]
+    fn m_view_renamed_field_keeps_edge_owner_with_inherited_property() {
+        use mizar_core::core_ir::{CoreFormulaKind, CoreItemKind, CoreSourceRef, CoreTermKind};
+
+        let source = "definition
+ struct LumenChart where field glint -> set; property echo -> set; end;
+ struct EmberAtlas where field spark -> set; property shimmer -> set; end;
+end;
+definition let chart be LumenChart; property chart.echo equals chart.glint; end;
+definition
+ inherit EmberAtlas extends LumenChart where
+  field spark from glint;
+  property shimmer from echo;
+ end;
+end;
+theorem EmberProjection: for atlas being EmberAtlas holds (atlas qua LumenChart).glint = atlas.spark
+proof let atlas be EmberAtlas; thus (atlas qua LumenChart).glint = atlas.spark; end;";
+        let checked = m_view_source_output(source).unwrap();
+        assert!(checked.diagnostics().is_empty());
+        assert!(checked.claims()[0].premises().is_empty());
+        let edge = &checked.views()[0];
+        assert!(!edge.is_identity());
+        let direct = CoreSourceRef::direct(edge.source_range());
+        let core = SourceStructureCoreNormalizer::lower_views(&checked).unwrap();
+        let mut property_guards = 0;
+        let mut edge_goals = 0;
+        let mut equations = 0;
+        for (_, seed) in core
+            .obligation_seeds()
+            .iter()
+            .filter(|(_, seed)| seed.source == direct)
+        {
+            let goal = core.formulas().get(seed.goal.unwrap()).unwrap();
+            let owner = core.items().get(seed.owner).unwrap();
+            assert_eq!(owner.source, direct);
+            assert_eq!(goal.source, direct);
+            if matches!(goal.kind, CoreFormulaKind::TypePred { .. }) && seed.context.len() == 1 {
+                assert_eq!(owner.kind, CoreItemKind::Functor);
+                assert_eq!(Some(&owner.symbol), edge.mappings()[1].child_member());
+                property_guards += 1;
+                continue;
+            }
+            assert_eq!(owner.kind, CoreItemKind::GeneratedDefinition);
+            assert_eq!(owner.symbol, edge.identity());
+            edge_goals += 1;
+            if let CoreFormulaKind::Equals { left, right } = goal.kind {
+                let mapping = &edge.mappings()[equations];
+                for (term, member) in [
+                    (left, mapping.parent_member()),
+                    (right, mapping.child_member()),
+                ] {
+                    let CoreTermKind::Select { selector, .. } = &core.terms().get(term).unwrap().kind
+                    else {
+                        panic!("expected mapped selector");
+                    };
+                    assert_eq!(Some(selector), member);
+                }
+                equations += 1;
+            }
+        }
+        assert_eq!((property_guards, edge_goals, equations), (1, 4, 2));
+    }
+
+    #[test]
     fn m_view_property_implementation_source_order() {
         let source = "definition
  struct EarlierParent where field item -> set; property result -> set; end;
