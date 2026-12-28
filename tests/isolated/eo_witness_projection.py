@@ -1,7 +1,9 @@
-"""Compare the saved #300 typed tree without admitting its definitions.
+"""Compare original typed trees without admitting its definitions.
 
 Run with the #300 export directory and #601 tuple package directory.
 Or use --branch EXPORT FORMAL_REPO for the fixed #362 guarded comparison.
+--ledger EXPORT FORMAL_REPO uses the two-root ledger.tsv in the same format
+with prefix not (child 0) and equality (children 0,1) carrying operator sites.
 The emitted conditional is a separate checker input, never proof of the open
 statement or authority to use either definition (§§9.9, 14.4, 15.3).
 """
@@ -251,16 +253,132 @@ def project(rows, sources, statement):
     }
 
 
+def ledger(rows, sources):
+    # Two fresh comparison roots, TrLedgerNoSelfDependency and TrLedgerDef.
+    # Resolve each occurrence in its own source scope before specialization.
+    def spelling(site):
+        file, a, b = site.split("@")[0].split(":")
+        return sources[file][int(a):int(b)].decode()
+
+    outer = rows["0.0"][2].split(",")
+    call, definition = rows["0.0.0.0"], rows["1"]
+    parameters = definition[5].split(",")
+    assert call[2:4] == [definition[3], definition[0]]
+    assert json.loads(definition[6]) == list(range(4))
+    assert call[-1].split(",") == [f"{i}@{b}" for i, b in enumerate(parameters)]
+    assert [rows[f"0.0.0.0.{i}"][2] for i in range(4)] == outer[:4]
+    actuals = dict(zip(parameters, outer[:4], strict=True))
+    scopes = {p: r[2].split(",") for p, r in rows.items()
+              if r[1] in ("Universal", "Existential")}
+    scopes["1"] = parameters
+    uses = {}
+    for path, (site, kind, *args) in rows.items():
+        if kind != "bound":
+            continue
+        (binding,) = args
+        parent = path
+        while "." in parent:
+            parent = parent.rsplit(".", 1)[0]
+            if binding in scopes.get(parent, ()):
+                break
+        else:
+            raise ValueError(f"out-of-scope binding at {site}")
+        uses[path] = actuals.get(binding, binding)
+        assert spelling(site) == spelling(binding) == spelling(uses[path])
+        assert uses[path].split("@")[-1] == binding.split("@")[-1]
+
+    guard, row = "1.0.0.1", "1.0.1"
+    (key,), (index, value), witnesses, (dependency,), nested = [
+        bs for p, bs in scopes.items() if p.startswith("1.")
+    ]
+    locals_ = [key, index, value, dependency, *witnesses, *nested]
+    assert len(witnesses) == 6 and len(set(locals_)) == 15
+    assert all(b.endswith("@set") for b in locals_ + outer[1:])
+    assert rows[guard + ".0.1"][1] == "not"
+    assert uses[guard + ".0.1.0.0"] == key
+    assert rows[row + ".0.0"][2:4] == rows["0.0.0.1"][2:4]
+    assert [uses[f"{row}.0.0.{i}"] for i in range(3)] == [outer[2], index, value]
+    assert spelling(index) == spelling(outer[4])
+    (eq,) = (p for p, r in rows.items() if r[1] == "=")
+    assert uses[eq + ".0"] == value
+    original = "0.0.0.1.2"
+    constructor = rows[original]
+    assert constructor[2].endswith(":tr_row")
+    calls = [p for p, r in rows.items() if r[1] == "apply" and r[2] == constructor[2]]
+    for path, args in zip(calls, [outer[5:], witnesses[:5], nested], strict=True):
+        assert rows[path][3] == constructor[3] and rows[path][5:] == constructor[5:]
+        assert [uses[f"{path}.{i}"] for i in range(5)] == args
+    assert calls[1] == eq + ".1"
+
+    # Rename only the theorem's five row arguments to avoid capturing them
+    # under the ledger's identically spelled existential. Preserve every
+    # conjunct, including the inner row's dependency on this particular K.
+    def instance(path, replacements):
+        file, start, end = rows[path][0].split(":")
+        start = int(start)
+        text = sources[file][start:int(end)]
+        edits = []
+        for node, binding in uses.items():
+            if node.startswith(path + ".") and binding in replacements:
+                owner, a, b = rows[node][0].split(":")
+                assert owner == file and start <= int(a) < int(b) <= int(end)
+                edits.append((int(a) - start, int(b) - start, replacements[binding]))
+        for a, b, name in sorted(edits, reverse=True):
+            text = text[:a] + name.encode() + text[b:]
+        return text.decode()
+
+    fresh = {b: spelling(b) + "0" for b in outer[5:]}
+    assert set(fresh.values()).isdisjoint(map(spelling, locals_ + outer))
+    instance_row = instance(original, fresh)
+    body = instance(row + ".0.1", {value: instance_row})
+    conditional = f"""theorem LedgerGuardedRow:
+  for S being FolSignature holds
+  for U, O, failed, i, {", ".join(fresh.values())} being set st
+    {instance(guard, {})} &
+    {instance(row, {})}
+  holds {instance(guard, {})} &
+    ({instance("0.0.0.1", fresh)} implies
+      {body});
+"""
+    prelude = ""
+    for module, spans in {
+        "fol/syntax": [(8, 14), (24, 351), (362, 367)],
+        "fol/binding": [(8, 14), (66, 139), (252, 274)],
+        "source/translation": [(119, 155)],
+        "source/proof_obligations": [(13, 17), (50, 62)],
+    }.items():
+        lines = sources[f"formal/{module}.miz"].decode().splitlines(True)
+        for first, last in spans:
+            prelude += "".join(lines[first - 1:last])
+    return {
+        "original": instance("0", {}), "ledger_body": instance("1.0", {}),
+        "roots": rows, "actuals": actuals, "effective_bindings": uses,
+        "guard": guard, "row": row, "equality": eq, "row_calls": calls,
+        "renamed_outer": fresh, "row_instance": {index: outer[4], value: instance_row},
+        "unresolved": {
+            "ledger_forward": [call[0], definition[0]],
+            "reason": "Structure guard, ledger call and five clauses exceed six atoms",
+            "row_components": "row equality supplies no component identification",
+            "goal": instance("0.0.1", {}),
+        },
+        "checker_input": prelude + conditional,
+    }
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("comparison requires assertions")
-    branch = sys.argv[1:2] == ["--branch"]
+    branch = sys.argv[1:2] in (["--branch"], ["--ledger"])
     export, package = map(Path, sys.argv[2:] if branch else sys.argv[1:])
     inventory = pinned(
         export / "inventory.sha256",
         "25bc3b5fd79317ec5745961f55ebfe215adf38812fc11ce34d642b9261f75f9d",
     )
+    is_ledger = sys.argv[1:2] == ["--ledger"]
     data = pinned(
+        export / "ledger.tsv",
+        "5503ca081f63d6ec41d86c5f625acd0be063a1f34ee61b699e29596014516922",
+    ) if is_ledger else pinned(
         export / "comparison.out",
         "61e4ed9d996c2d626c9cee181d4b7d118e2d79c5319a96f969567beb072499a0",
     )
@@ -274,6 +392,9 @@ if __name__ == "__main__":
             if hashlib.sha256(source).hexdigest() != h:
                 raise ValueError(f"changed original {p}")
             sources[p] = source
+        if is_ledger:
+            print(json.dumps(ledger(rows, sources), indent=2))
+            sys.exit()
         result = project(rows, sources, None)
         # The final k in L cannot use the direct row's identically named
         # dependency set. Both are set binders from the same definition.
