@@ -1432,3 +1432,53 @@ fn offline_doc_refuses_comment_drift_after_render() {
             .starts_with(".mizar-doc-")
     }));
 }
+
+#[test]
+fn offline_doc_rechecks_unimported_dependency_source_before_publish() {
+    use mizar_driver::cli::{CliInvocation, run_source_doc};
+    let (root, lock, _) = comment_workspace();
+    let invocation = CliInvocation::parse([
+        "doc",
+        "--locked",
+        "--offline",
+        "--workspace",
+        root.to_str().unwrap(),
+    ])
+    .unwrap();
+    let sibling = root.join("leaf #1/src/inlet.miz");
+    let stage = root.join(format!(".mizar-doc-{}", std::process::id()));
+    let original = b"public theorem East: 0 = 0 proof thus 0 = 0; end;\r\n";
+    for edit in [
+        b"public theorem West: 0 = 0 proof thus 0 = 0; end;\r\n".as_slice(),
+        b"public theorem East: 0 = 0 proof thus 0 = 0; end;\n",
+        b"\xff",
+    ] {
+        fs::write(&sibling, original).unwrap();
+        fs::write(root.join("edit"), edit).unwrap();
+        let result = run_source_doc(&invocation, |package, graphs| {
+            let page = mizar_doc::render::source_documentation(package, graphs)?;
+            assert!(page.contains("Original <strong>north</strong>"));
+            let graph = &graphs[0];
+            let (arena, _) = graph.source(graph.entry()).unwrap();
+            let source = arena.source_context().unwrap();
+            let root = source.file_path.parent().unwrap().parent().unwrap();
+            let edit = fs::read(root.join("edit")).unwrap();
+            fs::write(root.join("leaf #1/src/inlet.miz"), edit).unwrap();
+            Ok(page)
+        });
+        assert_eq!(fs::read(&sibling).unwrap(), edit);
+        assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "stale documentation inputs"
+        );
+        assert!(!root.join("docs").exists() && !stage.exists());
+    }
+
+    // An unchanged CRLF source is still a valid snapshot input.
+    fs::write(&sibling, original).unwrap();
+    let page = run_source_doc(&invocation, mizar_doc::render::source_documentation).unwrap();
+    assert_eq!(page, root.join("docs/index.html"));
+    assert!(page.is_file() && !stage.exists());
+    assert_eq!(fs::read(sibling).unwrap(), original);
+}

@@ -725,6 +725,21 @@ pub fn run_source_doc(
                 .modules
                 .iter()
                 .any(|g| g.current_interface(snapshot.id).is_none())
+            // Resolver graphs omit unimported dependency files. Check the entire
+            // snapshot, including BOM and CRLF differences recorded at load time.
+            || loaded.iter().any(|(source, input)| {
+                let SourceOriginInput::Disk { path } = &input.origin else {
+                    return true;
+                };
+                let Ok(raw) = fs::read_to_string(path) else {
+                    return true;
+                };
+                let Some(map) = &source.loading_map else {
+                    return raw != source.text.as_ref();
+                };
+                let (text, segments) = mizar_session::normalize_source_text(&raw);
+                text != source.text.as_ref() || segments.as_ref() != Some(&map.segments)
+            })
         {
             return Err("stale documentation inputs".into());
         }
