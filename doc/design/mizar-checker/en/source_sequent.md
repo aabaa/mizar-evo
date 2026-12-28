@@ -268,7 +268,7 @@ once for comparison, with interface headers disabled. Only a final collection
 error invokes the location callback described above. The sequence or error
 is unchanged. Later Kernel and registration checks remain with the caller.
 
-`check_comparative_predicates_with_location` alone permits a permutation of
+`check_comparative_predicates_with_location` permits a permutation of
 fresh prefix or binary infix predicate loci. Resolve each locus to a distinct
 `let` slot under the original module, source and declaration symbol. Keep the
 two inverse maps on that root through import masking and alias lookup.
@@ -279,6 +279,11 @@ The Kernel still owns capture-avoiding substitution and discharge.
 Exclude redefinitions, user `in` roots and Structure formals. Report the
 offending duplicate or foreign token at stage `locus` and a missing slot
 at the declaration. Ordinary collection and interface comparison stay strict.
+
+`check_comparative_structure_predicates_with_location` also permits plain
+Structure formals in these predicates. Check each call against the original
+Structure slot after reordering the typed operands. Field selections retain
+the owner, member and receiver. Indexed Structures remain outside import replay.
 
 `check_assertion_instance` selects one Algorithm assertion in the locked entry.
 Resolve the complete formula and every citation against the locked source. Replay

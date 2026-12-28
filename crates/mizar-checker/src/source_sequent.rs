@@ -2570,6 +2570,7 @@ struct Definitions<'a, 'loc> {
     header: Option<Vec<String>>,
     location: Option<&'loc mut ReplayLocation<'a>>,
     comparison: Option<&'a mizar_resolve::imports::ModuleResolver>,
+    compare_structure_formals: bool,
 }
 
 fn declaration_at(symbols: &SymbolEnv, range: SourceRange) -> Result<&SymbolEntry, String> {
@@ -2774,6 +2775,7 @@ impl<'a> Definitions<'a, '_> {
             header: None,
             location: None,
             comparison: None,
+            compare_structure_formals: false,
         }
     }
 
@@ -2873,7 +2875,7 @@ impl<'a> Definitions<'a, '_> {
             let matches = match (required, actual) {
                 (Radix::Object, _) => true,
                 (Radix::Structure(i, formals), Radix::Structure(j, indices)) => {
-                    // Loci follow binding order. Specialize the earlier set parameters
+                    // Actuals are now in binding order. Specialize the earlier set parameters
                     // before comparing instances, even when their guards simplify.
                     i == j && formals.len() == indices.len()
                         && formals.iter().zip(indices).all(|(formal, index)| {
@@ -4101,10 +4103,11 @@ impl<'a> Definitions<'a, '_> {
             && kind == S::Predicate
         {
             if head == "in"
-                || self
-                    .scope
-                    .iter()
-                    .any(|(_, _, t, _)| matches!(t, Radix::Structure(..)))
+                || (!self.compare_structure_formals
+                    && self
+                        .scope
+                        .iter()
+                        .any(|(_, _, t, _)| matches!(t, Radix::Structure(..))))
             {
                 return Err("unsupported definition context".into());
             }
@@ -4441,6 +4444,23 @@ pub fn check_comparative_predicates_with_location<'a>(
     resolver: &'a mizar_resolve::imports::ModuleResolver,
     report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
 ) -> Result<DefinitionSequence<'a>, String> {
+    compare_predicates(resolver, false, report)
+}
+
+/// As [`check_comparative_predicates_with_location`], also allowing plain
+/// Structure parameters. Each actual must retain its declared Structure owner.
+pub fn check_comparative_structure_predicates_with_location<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) -> Result<DefinitionSequence<'a>, String> {
+    compare_predicates(resolver, true, report)
+}
+
+fn compare_predicates<'a>(
+    resolver: &'a mizar_resolve::imports::ModuleResolver,
+    compare_structure_formals: bool,
+    report: impl FnOnce(&'a ModuleId, Option<&'a SymbolEntry>, &'static str, Option<SourceRange>),
+) -> Result<DefinitionSequence<'a>, String> {
     let mut replay = ReplayLocation {
         module: resolver.entry(),
         stage: "module",
@@ -4452,6 +4472,7 @@ pub fn check_comparative_predicates_with_location<'a>(
         .and_then(|(source, symbols)| {
             let mut d = Definitions::new(source);
             d.comparison = Some(resolver);
+            d.compare_structure_formals = compare_structure_formals;
             definitions(
                 d,
                 symbols,
@@ -6438,6 +6459,172 @@ mod comparative_predicates {
         );
     }
 
+    const LEDGER: &str = "definition struct Ledger where
+        field key -> set; field total -> set; end; end;
+        definition let a be set; mode BandLaw: Band of a is set; end;
+        definition let a be set; let b be Band of a; let l be Ledger;
+        pred BalanceLaw: balances(l,a,b) means l.total = b & l.key = a; end;";
+
+    #[test]
+    fn structure_comparison_preserves_guards_and_both_calls() {
+        let client = "import .laws as Audit;
+            definition let x,y be set; let p,q be Ledger;
+            pred CompareLaw: compare_ledgers(q,x,p,y) means
+            Audit.balances(p,x,y) & Audit.balances(q,y,x); end;";
+        let graph = load_with_laws(client, LEDGER).unwrap();
+        assert_eq!(
+            check_comparative_predicates_with_location(&graph, |_, _, _, _| {}).unwrap_err(),
+            "unsupported definition context"
+        );
+        assert_eq!(
+            check_imported_definitions(&graph).unwrap_err(),
+            "checker.definition.loci"
+        );
+        let seq =
+            check_comparative_structure_predicates_with_location(&graph, |_, _, _, _| {}).unwrap();
+        let [ledger, _, law, caller] = seq.items() else {
+            panic!()
+        };
+        assert_eq!(ledger.symbol.module(), law.symbol.module());
+        assert_ne!(law.symbol.module(), caller.symbol.module());
+        assert_eq!(
+            law.parameters,
+            [True, App(1, vec![Var(0), Var(1)]), App(0, vec![Var(2)])]
+        );
+        let field = |i| Select(0, vec![], i, Var(2).into());
+        let body = And(
+            Eq(field(1).into(), Var(1).into()).into(),
+            Eq(field(0).into(), Var(0).into()).into(),
+        );
+        assert_eq!(law.cases, [(True, body)]);
+        assert_eq!(
+            caller.parameters,
+            [True, True, App(0, vec![Var(2)]), App(0, vec![Var(3)])]
+        );
+        let calls = And(
+            App(2, vec![Var(0), Var(1), Var(2)]).into(),
+            App(2, vec![Var(1), Var(0), Var(3)]).into(),
+        );
+        assert_eq!(caller.cases, [(True, calls)]);
+    }
+
+    #[test]
+    fn structure_comparison_infix_keeps_equal_typed_occurrences() {
+        let laws = "definition struct Tray where field slot -> set; end; end;
+            definition let a,b be Tray;
+            pred TrayLaw: b trails a means a.slot in b.slot; end;";
+        let client = "import .laws; definition let u,v be Tray;
+            pred TrackLaw: track(v,u) means u trails v & v trails v; end;";
+        let graph = load_with_laws(client, laws).unwrap();
+        let seq =
+            check_comparative_structure_predicates_with_location(&graph, |_, _, _, _| {}).unwrap();
+        let first = App(1, vec![Var(1), Var(0)]);
+        let second = App(1, vec![Var(1), Var(1)]);
+        assert_eq!(
+            seq.items()[2].cases,
+            [(True, And(first.into(), second.into()))]
+        );
+    }
+
+    #[test]
+    fn structure_comparison_checks_each_typed_operand() {
+        for call in [
+            "Audit.balances(r,x,y)",
+            "Audit.balances(p,x,p)",
+            "Audit.balances(x,p,y)",
+        ] {
+            let client = format!(
+                "import .laws as Audit;
+                definition struct Replica where field key -> set; field total -> set; end; end;
+                definition let p be Ledger; let r be Replica; let x,y be set;
+                pred MatchLaw: matches(r,y,p,x) means Audit.balances(p,x,y) & {call}; end;"
+            );
+            let graph = load_with_laws(&client, LEDGER).unwrap();
+            let mut site = None;
+            let result = check_comparative_structure_predicates_with_location(
+                &graph,
+                |module, symbol, stage, range| {
+                    assert_eq!(module, graph.entry());
+                    assert_eq!(symbol.unwrap().symbol().module(), module);
+                    let r = range.unwrap();
+                    site = Some((stage, &client[r.start..r.end]));
+                },
+            );
+            assert_eq!(result.unwrap_err(), "checker.definition.operand_type");
+            assert_eq!(site, Some(("formula", call)));
+        }
+    }
+
+    #[test]
+    fn structure_comparison_requires_bijection_and_plain_owner() {
+        for (laws, error, step) in [
+            (
+                LEDGER.replace("balances(l,a,b)", "balances(l,a,l)"),
+                "checker.definition.loci",
+                "locus",
+            ),
+            (
+                LEDGER.replace("balances(l,a,b)", "balances(a,b)"),
+                "checker.definition.loci",
+                "definition",
+            ),
+            (
+                LEDGER.replace("l.total", "l.absent"),
+                "checker.definition.unknown",
+                "definition",
+            ),
+        ] {
+            let graph = load_with_laws("import .laws;", &laws).unwrap();
+            let mut site = None;
+            let result = check_comparative_structure_predicates_with_location(
+                &graph,
+                |module, _, stage, _| site = Some((module.path().as_str(), stage)),
+            );
+            assert_eq!(result.unwrap_err(), error);
+            assert_eq!(site, Some(("laws", step)));
+        }
+    }
+
+    #[test]
+    fn structure_comparison_public_indices_stop_at_interface() {
+        let laws = "definition let i be set; struct BinderBox[i] where field pin -> set; end; end;
+              definition let i be set; let h be BinderBox[i];
+              pred PinLaw: pins(h,i) means h.pin = i; end;";
+        assert_eq!(
+            load_with_laws("import .laws;", laws).err().as_deref(),
+            Some("declaration.unsupported-interface")
+        );
+    }
+
+    #[test]
+    fn structure_comparison_private_indices_stop_at_original_owner() {
+        let decl = "struct Rack[n] where field tag -> set; end;";
+        let laws = format!(
+            "definition let n be set; private {decl} end;
+             definition let n be set; let r be Rack[n];
+             private pred TagLaw: tagged(r,n) means r.tag = n; end;
+             definition let x,y be set; pred LinkLaw: links(x,y) means x in y; end;"
+        );
+        let client = "import .laws as Store; definition let u,v be set;
+            pred ViewLaw: views(u,v) means Store.links(u,v); end;";
+        let graph = load_with_laws(client, &laws).unwrap();
+        let mut site = None;
+        let result = check_comparative_structure_predicates_with_location(
+            &graph,
+            |module, symbol, stage, range| {
+                let r = range.unwrap();
+                assert_eq!(symbol.unwrap().symbol().module(), module);
+                assert_eq!(r.source_id, graph.source(module).unwrap().0.source_id());
+                site = Some((module.path().as_str(), stage, &laws[r.start..r.end]));
+            },
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            "subset.source.unsupported_or_inconsistent"
+        );
+        assert_eq!(site, Some(("laws", "structure", decl)));
+    }
+
     #[test]
     fn root_requires_original_owner_source_and_inverse() {
         let laws = format!(
@@ -6674,5 +6861,385 @@ mod quantified_groups {
                 "{extra}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod theorem_import_comparison {
+    use super::*;
+    use mizar_resolve::{
+        env::Visibility,
+        imports::{LockedWorkspace, ModuleResolver},
+    };
+    use mizar_session::{
+        BuildSnapshotId, InMemorySessionIdAllocator, ModulePath, WorkspaceRoot, hash_text,
+    };
+    use std::fs;
+
+    const OWNER: &str = "private theorem Inside: for x being set holds x = x;
+        public theorem Outside: for y being set holds y = y by Inside;";
+    const CLIENT: &str = "import atlas.origin as Map;
+        theorem UseMap: for z being set holds z = z by Map.Outside;";
+
+    fn graphs(owner: &str, client: &str) -> (ModuleResolver, ModuleResolver) {
+        let root = std::env::temp_dir().join(format!(
+            "theorem-import-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap()
+        ));
+        fs::create_dir(&root).unwrap();
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='atlas'\nversion='0.1.0'\nedition='2024'\n\
+             [package.metadata.mizar]\nedition='2026'\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Cargo.lock"),
+            "version = 4\n[[package]]\nname='atlas'\nversion='0.1.0'\n",
+        )
+        .unwrap();
+        let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+        let packages = LockedWorkspace::read(&workspace, None).unwrap();
+        let (_, package, _) = packages.members().next().unwrap();
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{:064x}",
+            1
+        ))
+        .unwrap();
+        let load = |path: &str, text: &str| {
+            fs::write(src.join(format!("{path}.miz")), text).unwrap();
+            ModuleResolver::load(
+                &workspace,
+                &ModuleId::new(package.package_id.clone(), ModulePath::new(path)),
+                hash_text(text),
+                snapshot,
+                &InMemorySessionIdAllocator::new(),
+                &BTreeMap::new(),
+            )
+            .unwrap()
+        };
+        let pair = (load("origin", owner), load("client", client));
+        fs::remove_dir_all(root).unwrap();
+        pair
+    }
+
+    #[test]
+    fn owner_and_consumer_keep_distinct_reference_tables() {
+        let (owner, client) = graphs(OWNER, CLIENT);
+        let [origin, entry] = client.import_views() else {
+            panic!("expected a single dependency");
+        };
+        assert_eq!(origin.module(), owner.entry());
+        assert_eq!(entry.module(), client.entry());
+        let (_, env) = client.source(origin.module()).unwrap();
+        let local = check_references(&client, origin, None, &[], None).unwrap();
+        let imported = check_module_references(&client).unwrap();
+        for (table, label, visibility) in [
+            (local, "Inside", Visibility::Private),
+            (imported, "Outside", Visibility::Public),
+        ] {
+            let mut refs = table.iter();
+            let NameResolution::Resolved(target) = refs.next().unwrap().1.resolution() else {
+                panic!("expected a theorem citation");
+            };
+            assert!(refs.next().is_none());
+            let symbol = env.symbols().get(target.symbol()).unwrap();
+            assert_eq!(symbol.kind(), SymbolKind::Theorem);
+            assert_eq!(symbol.visibility(), visibility);
+            assert_eq!(symbol.primary_spelling(), label);
+            assert_eq!(target.symbol().module(), owner.entry());
+        }
+    }
+
+    // Compare one cited statement. The citation tables stay in their respective
+    // scopes and neither table supplies evidence for the statement.
+    fn imported_statement(
+        owner: &ModuleResolver,
+        client: &ModuleResolver,
+    ) -> Result<(DefinitionExpr, Vec<String>), String> {
+        let [origin, entry] = client.import_views() else {
+            return Err(invalid());
+        };
+        if origin.module() != owner.entry()
+            || entry.summaries() != std::slice::from_ref(owner.summary())
+        {
+            return Err(invalid());
+        }
+        check_references(client, origin, None, &[], None)?;
+        let references = check_module_references(client)?;
+        let mut refs = references.iter();
+        let NameResolution::Resolved(target) = refs.next().ok_or_else(invalid)?.1.resolution()
+        else {
+            return Err(invalid());
+        };
+        if refs.next().is_some() || target.symbol().module() != owner.entry() {
+            return Err(invalid());
+        }
+        check_public_statement(owner, target.symbol().local().as_str())
+    }
+
+    #[test]
+    fn alias_selects_the_original_public_statement() {
+        let client = "import atlas.origin as Chart;
+            theorem Outside: for x being set holds x = x;
+            theorem Follow: for w being set holds w = w by Chart.Outside;";
+        let (owner, reader) = graphs(OWNER, client);
+        let summary = owner.summary();
+        let [public] = owner.public_inventory().unwrap() else {
+            panic!("only the public declaration may escape");
+        };
+        assert!(public.proof_status.is_none());
+        assert!(!public.rendered_signature.contains("Inside"));
+        let labels = reader.imports().visible_labels().unwrap();
+        let [(_, module, label, path)] = labels.as_slice() else {
+            panic!("expected one exported label");
+        };
+        assert_eq!(*module, &summary.module);
+        assert_eq!(label.origin_id, public.origin_id);
+        assert_eq!(path, &["Chart", "Outside"]);
+        let [dependency] = reader.summary().dependency_interfaces.as_slice() else {
+            panic!("expected one dependency");
+        };
+        assert_eq!(dependency.module, summary.module);
+        assert_eq!(dependency.interface_hash, summary.interface_hash);
+        let (body, domains) = imported_statement(&owner, &reader).unwrap();
+        assert_eq!(domains, ["set"]);
+        assert!(
+            matches!(body, E::All(i, inner) if *inner == E::Eq(E::Var(i).into(), E::Var(i).into()))
+        );
+        let local = client.replace("Chart.Outside", "Outside");
+        let (owner, reader) = graphs(OWNER, &local);
+        let local_refs = check_module_references(&reader).unwrap();
+        assert!(matches!(local_refs.iter().next().unwrap().1.resolution(),
+            NameResolution::Resolved(target) if target.symbol().module() == reader.entry()));
+        assert_eq!(imported_statement(&owner, &reader).unwrap_err(), invalid());
+    }
+
+    #[test]
+    fn private_citations_cannot_cross_in_either_direction() {
+        for citation in ["Map.Inside", "Inside"] {
+            let (owner, client) = graphs(OWNER, &CLIENT.replace("Map.Outside", citation));
+            assert_eq!(
+                imported_statement(&owner, &client).unwrap_err(),
+                "name.private: Inside"
+            );
+        }
+        let broken = OWNER.replace("by Inside", "by Missing");
+        let (owner, client) = graphs(
+            &broken,
+            "import atlas.origin as Map;
+             theorem Missing: for a being set holds a = a;
+             theorem Read: for b being set holds b = b by Map.Outside;",
+        );
+        // The public header and consumer reference alone cannot detect this.
+        assert!(check_module_references(&client).is_ok());
+        assert!(
+            check_public_statement(&owner, &owner.summary().exported_symbols[0].origin_id).is_ok()
+        );
+        assert_eq!(
+            imported_statement(&owner, &client).unwrap_err(),
+            "name.unresolved: Missing"
+        );
+    }
+
+    #[test]
+    fn private_edit_and_public_domain_change_are_distinct() {
+        let (owner, client) = graphs(OWNER, CLIENT);
+        let statement = imported_statement(&owner, &client).unwrap();
+        let (renamed, fresh) = graphs(&OWNER.replace("Inside", "Hidden"), CLIENT);
+        assert_ne!(owner.summary().source_hash, renamed.summary().source_hash);
+        assert_eq!(imported_statement(&renamed, &fresh).unwrap(), statement);
+        assert_eq!(imported_statement(&owner, &fresh).unwrap_err(), invalid());
+        let (changed, fresh) = graphs(&OWNER.replace("y being set", "y being object"), CLIENT);
+        let (body, domains) = imported_statement(&changed, &fresh).unwrap();
+        assert_eq!(body, statement.0);
+        assert_eq!(domains, ["object"]);
+        assert_ne!(domains, statement.1);
+    }
+
+    const ROUTES: &str = "definition struct Route where
+        field start -> set; field finish -> set; end; end;
+        definition let x,y be set; let r be Route;
+        pred EndsDef: endpoints(r,x,y) means r.start = x & r.finish = y; end;
+        public theorem Ends: for r being Route holds endpoints(r,r.start,r.finish) by EndsDef;";
+    const JOURNEY: &str = "import atlas.origin as Roads;
+        public theorem Journey: for s being Route holds Roads.endpoints(s,s.start,s.finish)
+        by Roads.Ends;";
+
+    // Compare the actuals even when both selectors have the same type and
+    // the cited public symbol stays fixed. Neither goal is discharged here.
+    #[test]
+    fn structure_consumer_preserves_order_under_a_fixed_citation() {
+        use DefinitionExpr::*;
+        for (client, first, second) in [
+            (JOURNEY.to_owned(), 0, 1),
+            (
+                JOURNEY.replace("s.start,s.finish", "s.finish,s.start"),
+                1,
+                0,
+            ),
+        ] {
+            let (owner, graph) = graphs(ROUTES, &client);
+            let references = check_module_references(&graph).unwrap();
+            let seq = check_comparative_structure_predicates_with_location(&graph, |_, _, _, _| {
+                panic!("unexpected comparison refusal")
+            })
+            .unwrap();
+            let [route, ends, law, journey] = seq.items() else {
+                panic!("expected three owner items and one consumer")
+            };
+            assert_eq!(route.symbol.module(), owner.entry());
+            assert_eq!(journey.symbol.module(), graph.entry());
+            assert_eq!(ends.parameters, [True, True, App(0, vec![Var(2)])]);
+            assert_eq!(law.citations, [1]);
+            assert_eq!(journey.citations, [2]);
+            let mut refs = references.iter();
+            for expected in [&ends.symbol, &law.symbol] {
+                assert_eq!(expected.module(), owner.entry());
+                assert!(matches!(refs.next().unwrap().1.resolution(),
+                    NameResolution::Resolved(target) if target.symbol() == expected));
+            }
+            assert!(refs.next().is_none());
+            for (item, a, b) in [(law, 0, 1), (journey, first, second)] {
+                let [(True, All(i, body))] = item.cases.as_slice() else {
+                    panic!("expected a universally quantified goal")
+                };
+                let field = |n| Select(0, vec![], n, Var(*i).into());
+                let guard = App(0, vec![Var(*i)]);
+                let call = App(1, vec![field(a), field(b), Var(*i)]);
+                assert_eq!(**body, Implies(guard.into(), call.into()));
+            }
+        }
+    }
+
+    #[test]
+    fn structure_owner_private_reference_stops_at_import_replay() {
+        let private = "private theorem LocalEnds: for t being Route holds endpoints(t,t.start,t.finish) by EndsDef;";
+        let routes = ROUTES
+            .replace("by EndsDef;", "by LocalEnds;")
+            .replace("public theorem", &format!("{private}\npublic theorem"));
+        let (owner, graph) = graphs(&routes, JOURNEY);
+        let [origin, entry] = graph.import_views() else {
+            panic!("expected one dependency")
+        };
+        assert_eq!(origin.module(), owner.entry());
+        assert_eq!(entry.summaries(), std::slice::from_ref(owner.summary()));
+        let (source, env) = graph.source(origin.module()).unwrap();
+        let local = check_references(&graph, origin, None, &[], None).unwrap();
+        let client = check_module_references(&graph).unwrap();
+        let labels = graph.imports().visible_labels().unwrap();
+        let mut exported = BTreeMap::new();
+        for (_, module, label, path) in labels {
+            assert_eq!(module, &owner.summary().module);
+            assert_eq!(path, ["Roads", label.label.as_str()]);
+            assert!(
+                exported
+                    .insert(label.label.as_str(), &label.origin_id)
+                    .is_none()
+            );
+        }
+        assert_eq!(exported.len(), 2);
+        let hidden = env
+            .symbols()
+            .iter()
+            .find(|s| s.primary_spelling() == "LocalEnds")
+            .unwrap();
+        assert_eq!(hidden.kind(), SymbolKind::Theorem);
+        assert_eq!(hidden.visibility(), Visibility::Private);
+        let pred = exported["EndsDef"].as_str();
+        let law = exported["Ends"].as_str();
+        let local_sites = [
+            ("endpoints(t,t.start,t.finish)", pred),
+            ("EndsDef", pred),
+            ("endpoints(r,r.start,r.finish)", pred),
+            ("LocalEnds", hidden.symbol().local().as_str()),
+        ];
+        let client_sites = [
+            ("Roads.endpoints(s,s.start,s.finish)", pred),
+            ("Roads.Ends", law),
+        ];
+        for (view, text, table, sites) in [
+            (origin, routes.as_str(), local, local_sites.as_slice()),
+            (entry, JOURNEY, client, client_sites.as_slice()),
+        ] {
+            let mut refs = table.iter();
+            for &(written, expected) in sites {
+                let reference = refs.next().unwrap().1;
+                let at = reference.site().range();
+                assert_eq!(
+                    at.source_id,
+                    graph.source(view.module()).unwrap().0.source_id()
+                );
+                assert_eq!(&text[at.start..at.end], written);
+                let NameResolution::Resolved(target) = reference.resolution() else {
+                    panic!("expected an original declaration")
+                };
+                assert_eq!(target.symbol().module(), owner.entry());
+                assert_eq!(target.symbol().local().as_str(), expected);
+            }
+            assert!(refs.next().is_none());
+        }
+        assert!(owner.public_inventory().is_none());
+        let public = owner
+            .summary()
+            .exported_symbols
+            .iter()
+            .find(|row| row.origin_id == law)
+            .unwrap();
+        assert_eq!(public.declaration_kind, "theorem");
+        assert!(public.proof_status.is_none());
+        assert!(!public.rendered_signature.contains("LocalEnds"));
+        assert_eq!(
+            check_public_statement(&owner, law).unwrap_err(),
+            "unsupported theorem context"
+        );
+        // Imported definition replay accepts only public visible theorem items.
+        let mut refusal = None;
+        let result = check_comparative_structure_predicates_with_location(
+            &graph,
+            |module, _, stage, range| {
+                let r = range.unwrap();
+                assert_eq!(r.source_id, source.source_id());
+                refusal = Some((module, stage, &routes[r.start..r.end]));
+            },
+        );
+        assert_eq!(result.unwrap_err(), invalid());
+        assert_eq!(refusal, Some((owner.entry(), "item", private)));
+
+        let (_, leaked) = graphs(&routes, &JOURNEY.replace("Roads.Ends", "Roads.LocalEnds"));
+        assert_eq!(
+            check_module_references(&leaked).unwrap_err(),
+            "name.private: LocalEnds"
+        );
+    }
+
+    #[test]
+    fn structure_consumer_cannot_replace_receiver_with_its_field() {
+        let call = "Roads.endpoints(s.start,s.start,s.finish)";
+        let client = JOURNEY.replace("Roads.endpoints(s,s.start,s.finish)", call);
+        let (_, graph) = graphs(ROUTES, &client);
+        assert_eq!(
+            check_module_references(&graph).unwrap_err(),
+            "checker.operand-type"
+        );
+        let mut refusal = None;
+        let result = check_comparative_structure_predicates_with_location(
+            &graph,
+            |module, symbol, stage, range| {
+                let r = range.unwrap();
+                assert_eq!(
+                    r.source_id,
+                    graph.source(graph.entry()).unwrap().0.source_id()
+                );
+                assert_eq!(symbol.unwrap().primary_spelling(), "Journey");
+                refusal = Some((module, stage, &client[r.start..r.end]));
+            },
+        );
+        assert_eq!(result.unwrap_err(), "checker.definition.operand_type");
+        assert_eq!(refusal, Some((graph.entry(), "formula", call)));
     }
 }
