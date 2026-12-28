@@ -2769,3 +2769,170 @@ theorem Use: 0 = 0 by Local.Signal, Second.Signal;";
         Some(fresh)
     );
 }
+
+#[test]
+fn authenticated_public_lemma_declarations() {
+    use mizar_artifact::{
+        module_summary::{MODULE_SUMMARY_SCHEMA_FAMILY, module_summary_json},
+        store::{PublishedArtifactPath, artifact_hash_domain, write_published_artifact},
+    };
+    use mizar_session::{WorkspaceRoot, hash_text};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("lemma-leaf-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='prism'\nversion='3.4.1'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='prism'\nversion='3.4.1'\n",
+    )
+    .unwrap();
+    let leaf = root.join("src/hue.miz");
+    let owner = "private theorem Shade: 8 = 8 proof thus 8 = 8; end;
+public lemma Indigo: 8 = 8 proof thus 8 = 8 by Shade; end;
+public theorem Cyan: 8 = 8 proof thus 8 = 8 by Indigo; end;";
+    let client = "import .hue as Tint; theorem Palette: 8 = 8 by Tint.Indigo, Tint.Cyan;";
+    fs::write(&leaf, owner).unwrap();
+    fs::write(root.join("src/glass.miz"), client).unwrap();
+    let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+    let locked = LockedWorkspace::read(&workspace, None).unwrap();
+    let package = locked.members().next().unwrap().1.package_id.clone();
+    let entry = ModuleId::new(package.clone(), ModulePath::new("glass"));
+    let origin = ModuleId::new(package, ModulePath::new("hue"));
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{:064x}",
+        41
+    ))
+    .unwrap();
+    let load = || {
+        ModuleResolver::load(
+            &workspace,
+            &entry,
+            hash_text(client),
+            snapshot,
+            &InMemorySessionIdAllocator::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    let graph = load();
+    let (arena, symbols) = graph.source(&origin).unwrap();
+    assert_eq!(symbols.symbols().len(), 3);
+    assert!(graph.current_interface(snapshot).is_some());
+    let ast = crate::symbols::validated_source_symbol_ast(arena, symbols).unwrap();
+    assert!(
+        crate::labels::source_public_theorem_label_candidates(&ast, arena, symbols)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        crate::symbols::source_theorem_module_candidates(&ast, arena, symbols)
+            .unwrap()
+            .is_none()
+    );
+
+    let ordinary = graph.imports().clone();
+    let replay = graph.source_leaf_imports().unwrap();
+    let [summary] = replay.summaries() else {
+        panic!("expected one leaf")
+    };
+    assert_eq!(summary.module.package_version.as_deref(), Some("3.4.1"));
+    assert_eq!(summary_module(&summary.module), origin);
+    assert_eq!(summary.source_hash, hash_text(owner));
+    assert_eq!(summary.exported_symbols.len(), 2);
+    assert_eq!(summary.exported_labels.len(), 2);
+    assert!(
+        crate::symbols::source_public_theorem_export_candidates(
+            &ast,
+            arena,
+            symbols,
+            &summary.module
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(
+        ModuleResolver::load(
+            &workspace,
+            &entry,
+            hash_text(client),
+            snapshot,
+            &InMemorySessionIdAllocator::new(),
+            &publication_values(replay.summaries()),
+        )
+        .unwrap_err(),
+        "summary.interface-mismatch"
+    );
+    for (kind, name) in [("lemma", "Indigo"), ("theorem", "Cyan")] {
+        let symbol = symbols
+            .symbols()
+            .iter()
+            .find(|s| s.primary_spelling() == name)
+            .unwrap()
+            .symbol();
+        let fqn = symbol.fqn().as_str();
+        let row = summary
+            .exported_symbols
+            .iter()
+            .find(|s| s.origin_id == fqn)
+            .unwrap();
+        let label = summary
+            .exported_labels
+            .iter()
+            .find(|l| l.label == name)
+            .unwrap();
+        assert_eq!(row.fully_qualified_name, fqn);
+        assert_eq!(label.owner_fully_qualified_name, fqn);
+        assert_eq!(label.origin_id, fqn);
+        assert_eq!(row.declaration_kind, kind);
+        assert_eq!(label.target_kind, kind);
+        assert_eq!(row.visibility, "public");
+        assert_eq!(label.visibility, "public");
+        assert_eq!(row.proof_status, None);
+        assert_eq!(row.rendered_signature, format!("{kind} {name} : 8 = 8"));
+        let span = row.source_range;
+        let declaration = owner
+            .lines()
+            .find(|line| line.starts_with(&format!("public {kind} ")))
+            .unwrap();
+        assert_eq!(
+            &owner[span.start_byte as usize..span.end_byte as usize],
+            &declaration["public ".len()..]
+        );
+        let span = label.source_range;
+        assert_eq!(
+            &owner[span.start_byte as usize..span.end_byte as usize],
+            name
+        );
+    }
+    let file = "hue.summary";
+    let saved = write_published_artifact(
+        &root,
+        &PublishedArtifactPath::new(file).unwrap(),
+        &module_summary_json(summary).unwrap(),
+        &artifact_hash_domain(MODULE_SUMMARY_SCHEMA_FAMILY, summary.schema_version),
+        &[],
+    )
+    .unwrap();
+    let refs = [DependencyModuleSummaryRef {
+        module: indexed_module_id(&origin),
+        artifact: file.into(),
+        content_hash: saved.artifact_hash,
+    }];
+    assert_eq!(graph.source_imports(snapshot, &root, &refs), Some(replay));
+    assert_eq!(graph.imports(), &ordinary);
+    fs::write(&leaf, format!(":: moved\n{owner}")).unwrap();
+    assert!(graph.source_imports(snapshot, &root, &refs).is_none());
+    let moved = load();
+    assert!(moved.source_leaf_imports().is_some());
+    assert!(moved.source_imports(snapshot, &root, &refs).is_none());
+    fs::write(&leaf, format!("{owner}\ntheorem Unfinished: 9 = 9;")).unwrap();
+    assert!(load().source_leaf_imports().is_none());
+    fs::remove_dir_all(root).unwrap();
+}

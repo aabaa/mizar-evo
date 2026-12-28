@@ -7461,6 +7461,17 @@ pub fn source_public_theorem_export_candidates(
     else {
         return Ok(None);
     };
+    render_theorem_headers(ast, source, symbols, identity, formulas)
+}
+
+// Render already selected original declarations. Eligibility belongs to each producer.
+pub(crate) fn render_theorem_headers(
+    ast: &SurfaceAst,
+    source: &SurfaceResolvedArena,
+    symbols: &SymbolEnv,
+    identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
+    formulas: BTreeMap<SymbolId, SurfaceNodeId>,
+) -> Result<Option<Vec<mizar_artifact::module_summary::ExportedSymbolSummary>>, String> {
     identity
         .canonical_json()
         .map_err(|error| error.to_string())?;

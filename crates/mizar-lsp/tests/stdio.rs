@@ -1666,3 +1666,95 @@ fn imported_definition_requires_current_forwarding_and_open_target() {
     assert_eq!(imported_location(&mut editor, &client, 46), Value::Null);
     editor.shutdown();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn authenticated_public_lemma_doc_and_definition() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("survey");
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let client = "import first.entry as Dawn, second.entry as Dusk;\ntheorem Sight: 6 = 6 by Dawn.Ray, Dusk.Ray;\n";
+    let mut documents = vec![(uri("src/map.miz"), client.to_owned())];
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "survey",
+            "0.4.0",
+            "[workspace]\nexclude=['east','west']\n[dependencies]\nfirst={package='optics',path='east'}\nsecond={package='optics',path='west'}",
+        ),
+        ("east", "optics", "3.0.0", ""),
+        ("west", "optics", "4.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        let src = package.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if dir.is_empty() {
+            fs::write(src.join("map.miz"), client).unwrap();
+            continue;
+        }
+        fs::write(
+            src.join("entry.miz"),
+            "import .lens as Glass; export Glass;",
+        )
+        .unwrap();
+        fs::write(src.join("lens.miz"), "import .light as Beam; export Beam;").unwrap();
+        let owner = format!(
+            "private lemma Veil: 6 = 6 proof thus 6 = 6; end;\n::: Original **{dir}**\npublic lemma Ray: 6 = 6 proof thus 6 = 6 by Veil; end;\n"
+        );
+        fs::write(src.join("light.miz"), &owner).unwrap();
+        documents.push((uri(&format!("{dir}/src/light.miz")), owner));
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='survey'\nversion='0.4.0'\ndependencies=['optics 3.0.0','optics 4.0.0']\n[[package]]\nname='optics'\nversion='3.0.0'\n[[package]]\nname='optics'\nversion='4.0.0'\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert_eq!(page.matches("Imported ").count(), 2);
+    assert!(page.contains("Verification: unknown") && !page.contains("Veil"));
+    assert!(!root.join("artifacts").exists());
+    editor.initialize(json!(format!("file://{}", root.display())));
+    for (url, text) in &documents {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":url,"languageId":"mizar","version":1,"text":text}
+            }}),
+        ));
+    }
+    editor.assert_silent();
+    let caller = &documents[0].0;
+    for (index, dir, alias, version) in [(1, "east", "Dawn", "3.0.0"), (2, "west", "Dusk", "4.0.0")]
+    {
+        assert!(page.contains(&format!("href=\"../{dir}/src/light.miz\">{alias}.Ray</a> from optics {version} · light<br><code>lemma Ray : 6 = 6</code> · Source: {dir}/src/light.miz:3")), "{page}");
+        assert!(
+            page.contains(&format!("Original <strong>{dir}</strong>")),
+            "{page}"
+        );
+        let column = client.lines().nth(1).unwrap().find(alias).unwrap() as u32 + 5;
+        assert_eq!(
+            imported_location(&mut editor, caller, column),
+            json!({
+                "uri":documents[index].0,"range":{
+                    "start":{"line":2,"character":7},
+                    "end":{"line":2,"character":"public lemma Ray: 6 = 6 proof thus 6 = 6 by Veil; end;".len()}
+                }
+            })
+        );
+    }
+    let private = client.replace("Dawn.Ray", "Dawn.Veil");
+    fs::write(root.join("src/map.miz"), &private).unwrap();
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":caller,"version":2},"contentChanges":[{"text":private}]
+        }}),
+    ));
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, caller, 30), Value::Null);
+    editor.shutdown();
+}

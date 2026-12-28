@@ -410,14 +410,31 @@ impl ModuleResolver {
                 NamespacePath::new(id.path().as_str()),
             )
             .collect(id);
-            let actual = collection
-                .source_theorem_module_summary_candidate(&output, &summary.module)
-                .ok()??;
             if collection.env() != symbols {
                 return None;
             }
-            hashes.insert(actual.module.clone(), actual.interface_hash);
-            *summary = actual;
+            // Select by syntax, never by retrying a failed semantic projection.
+            if shells.declarations().iter().any(|shell| {
+                shell.kind() == crate::declarations::DeclarationShellKind::Lemma
+                    && shell.visibility().marker_range().is_some()
+            }) {
+                arena.validate_against(ast, id).ok()?;
+                if !collection.diagnostics().is_empty()
+                    || !output.diagnostics.is_empty()
+                    || !output.preprocessed.import_stubs.is_empty()
+                    || !collection
+                        .export_frontend_lexical_contributions(&output, &summary.module)?
+                        .is_empty()
+                {
+                    return None;
+                }
+                self.project_source_declarations(ast, arena, symbols, summary)?;
+            } else {
+                *summary = collection
+                    .source_theorem_module_summary_candidate(&output, &summary.module)
+                    .ok()??;
+            }
+            hashes.insert(summary.module.clone(), summary.interface_hash);
         }
         for dependency in &mut view.dependency_interfaces {
             dependency.interface_hash = *hashes.get(&dependency.module)?;
@@ -435,6 +452,106 @@ impl ModuleResolver {
         view.visible_labels()?;
         self.current_interface(self.snapshot)?;
         Some(view)
+    }
+
+    // Only mutate the unpublished copy. Do not collect proof labels, citations or facts.
+    fn project_source_declarations(
+        &self,
+        ast: &SurfaceAst,
+        arena: &SurfaceResolvedArena,
+        symbols: &SymbolEnv,
+        summary: &mut ModuleSummary,
+    ) -> Option<()> {
+        use crate::env::ExportStatus;
+
+        let mut owners = BTreeMap::new();
+        for entry in symbols.symbols().iter() {
+            if owners
+                .insert(self.declaration(entry.symbol()).ok()?, entry)
+                .is_some()
+            {
+                return None;
+            }
+        }
+        let mut lists = ast.node_views().filter(|n| n.kind() == &K::ItemList);
+        let items = lists.next()?;
+        if lists.next().is_some() {
+            return None;
+        }
+        let mut formulas = BTreeMap::new();
+        let mut labels = Vec::new();
+        for item in items.child_views() {
+            let (item, private) = if item.kind() == &K::VisibleItem {
+                let [marker, inner] = item.children() else {
+                    return None;
+                };
+                let marker = ast.node_view(*marker)?;
+                let [word] = marker.children() else {
+                    return None;
+                };
+                if marker.kind() != &K::VisibilityMarker {
+                    return None;
+                }
+                let private = match ast.node_view(*word)?.as_token()?.text.as_ref() {
+                    "private" => true,
+                    "public" => false,
+                    _ => return None,
+                };
+                (ast.node_view(*inner)?, private)
+            } else {
+                (item, false)
+            };
+            let owner = owners.remove(&arena.resolved_node_for(item.id())?)?;
+            let kind = match (item.kind(), owner.kind()) {
+                (K::TheoremItem, SymbolKind::Theorem) => "theorem",
+                (K::LemmaItem, SymbolKind::Lemma) => "lemma",
+                _ => return None,
+            };
+            let [role, name, colon, formula, proof, end] = item.children() else {
+                return None;
+            };
+            let name = ast.node_view(*name)?;
+            if source_range(owner.origin()).ok()? != item.range()
+                || ast.node_view(*role)?.as_token()?.text.as_ref() != kind
+                || name.as_token()?.kind != SurfaceTokenKind::Identifier
+                || name.as_token()?.text.as_ref() != owner.primary_spelling()
+                || ast.node_view(*colon)?.as_token()?.text.as_ref() != ":"
+                || ast.node_view(*formula)?.kind() != &K::FormulaExpression
+                || ast.node_view(*proof)?.kind() != &K::ProofBlock
+                || ast.node_view(*end)?.as_token()?.text.as_ref() != ";"
+            {
+                return None;
+            }
+            match (private, owner.visibility(), owner.export_status()) {
+                (true, Visibility::Private, ExportStatus::LocalOnly) => continue,
+                (false, Visibility::Public, ExportStatus::Exported) => {}
+                _ => return None,
+            }
+            formulas.insert(owner.symbol().clone(), *formula);
+            let fqn = owner.symbol().fqn().as_str();
+            labels.push(ExportedLabelSummary {
+                origin_id: fqn.to_owned(),
+                owner_fully_qualified_name: fqn.to_owned(),
+                label: owner.primary_spelling().to_owned(),
+                visibility: "public".into(),
+                source_range: SourceRangeSummary {
+                    start_byte: name.range().start.try_into().ok()?,
+                    end_byte: name.range().end.try_into().ok()?,
+                },
+                target_kind: kind.into(),
+            });
+        }
+        if !owners.is_empty() {
+            return None;
+        }
+        labels.sort_by(|a, b| a.label.cmp(&b.label));
+        summary.exported_labels = labels;
+        summary.exported_symbols =
+            crate::symbols::render_theorem_headers(ast, arena, symbols, &summary.module, formulas)
+                .ok()??;
+        summary.refresh_interface_hash().ok()?;
+        mizar_artifact::module_summary::module_summary_json(summary).ok()?;
+        Some(())
     }
 
     /// Reproduce all supplied summaries from the locked source graph before use.
