@@ -2896,6 +2896,150 @@ fn em_exact_instance_and_field_mismatches() {
     }
 }
 
+// The second selector has a projected base, outside direct projection.
+const EM_TIP: &str = "Pouch[u,v](tag:u,pen:Pen[u,v](tip:Nib[u,v](ink:w))).pen.tip";
+
+fn em_transport(
+    equation: &str,
+    goal: &str,
+    inspect: impl FnOnce(&mizar_checker::source_sequent::DefinitionSequence<'_>),
+) {
+    let text = format!(
+        "definition let i be set; let j be set;
+         struct Nib[i,j] where field ink -> set; end; end;
+         definition let i be set; let j be set;
+         struct Pen[i,j] where field tip -> Nib[i,j]; end; end;
+         definition let i be set; let j be set;
+         struct Pouch[i,j] where field tag -> set; field pen -> Pen[i,j]; end; end;
+         definition let i be set; let j be set;
+         struct Sleeve[i,j] where field tag -> set; field pen -> Pen[i,j]; end; end;
+         theorem Supply: for u,v,w being set holds {equation};
+         theorem Inspect: for a,b,c being set holds {goal};"
+    );
+    let output = local_source_frontend("em_transport", &text);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence =
+        mizar_checker::source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    assert_eq!(sequence.items().len(), 6);
+    inspect(&sequence);
+}
+
+#[test]
+fn em_transport_verified_tip() {
+    use mizar_proof::status::compare_exact_structure_equality as compare;
+    em_transport(
+        &format!("{EM_TIP} = Nib[u,v](ink:w)"),
+        "Pen[a,b](tip:Nib[a,b](ink:c)) =
+         Pen[a,b](tip:Pouch[a,b](tag:a,pen:Pen[a,b](tip:Nib[a,b](ink:c))).pen.tip)",
+        |sequence| {
+            assert!(mizar_kernel::checker::check_definitions(sequence).is_ok());
+            let target = &sequence.items()[5].symbol;
+            assert_eq!(
+                compare(sequence, target, &VerifierPolicy::development()),
+                Ok(None)
+            );
+        },
+    );
+}
+
+#[test]
+fn em_transport_unrelated_or_incomplete() {
+    use mizar_checker::source_sequent::DefinitionExpr::Select;
+    use mizar_proof::status::compare_exact_structure_equality as compare;
+
+    let tip = "Pouch[a,b](tag:a,pen:Pen[a,b](tip:Nib[a,b](ink:c))).pen.tip";
+    let law = format!("Nib[u,v](ink:w) = {EM_TIP}");
+    let goal = format!("{tip} = Nib[a,b](ink:c)");
+    let inner = format!("Pen[u,v](tip:{EM_TIP})");
+    let nested = format!("Pen[a,b](tip:{tip})");
+    // Even a successful Kernel check of both rows cannot attach an equation
+    // to another owner, another ordered instance or a different discarded field.
+    for (proof, target, reason) in [
+        (
+            law.clone(),
+            goal.replace("Pouch", "Sleeve"),
+            "projection equation",
+        ),
+        (
+            law.clone(),
+            goal.replace("[a,b]", "[b,a]"),
+            "projection equation",
+        ),
+        (law, goal.replace("tag:a", "tag:b"), "projection equation"),
+        (
+            format!("{EM_TIP}.ink = w"),
+            goal.clone(),
+            "constructor equality",
+        ),
+        (
+            format!("u = v implies {EM_TIP} = Nib[u,v](ink:w)"),
+            goal.clone(),
+            "unconditional equality",
+        ),
+        // Equal outer records do not prove an image for their selected tips.
+        (
+            format!("Pouch[u,v](tag:w,pen:{inner}).pen = {inner}"),
+            format!("Pouch[a,b](tag:c,pen:{nested}).pen = {nested}"),
+            "projection equation",
+        ),
+    ] {
+        em_transport(&proof, &target, |sequence| {
+            mizar_kernel::checker::check_definitions(sequence).unwrap();
+            let item = &sequence.items()[5];
+            let (term, why) = compare(sequence, &item.symbol, &VerifierPolicy::development())
+                .unwrap()
+                .unwrap();
+            assert_eq!(why, reason, "{proof}, {target}");
+            if why == "projection equation" {
+                assert!(matches!(term, Select(..)));
+            }
+        });
+    }
+
+    // One false producer with an independently true consumer, then a false
+    // equation matching the target exactly. Neither may yield evidence.
+    for target in [
+        goal.clone(),
+        goal.replace(" = Nib[a,b](ink:c)", " = Nib[a,b](ink:b)"),
+    ] {
+        em_transport(
+            &format!("{EM_TIP} = Nib[u,v](ink:v)"),
+            &target,
+            |sequence| {
+                assert_eq!(
+                    mizar_kernel::checker::check_definitions(sequence).unwrap_err(),
+                    "kernel.theorem.unproved"
+                );
+                let original = &sequence.items()[4].cases[0].1;
+                assert_eq!(
+                    compare(
+                        sequence,
+                        &sequence.items()[5].symbol,
+                        &VerifierPolicy::development()
+                    ),
+                    Ok(Some((original, "unverified equality")))
+                );
+            },
+        );
+    }
+
+    em_transport(
+        &format!("{EM_TIP} = Nib[u,v](ink:w)"),
+        &format!(
+            "Pouch[a,b](tag:b,pen:Pen[a,b](tip:{tip})) =
+                 Pouch[a,b](tag:b,pen:Pen[a,b](tip:Nib[a,b](ink:c)))"
+        ),
+        |sequence| {
+            let policy = VerifierPolicy::development().with_checker_schema_version(99);
+            assert_eq!(
+                compare(sequence, &sequence.items()[5].symbol, &policy),
+                Ok(Some((&sequence.items()[4].cases[0].1, "equality policy")))
+            );
+        },
+    );
+}
+
 const DEPENDENT: &str = "definition let i be set; let j be set;
     struct Entry[i,j] where field item -> set; end; end;
     definition struct Frame where field first -> set; field second -> set;

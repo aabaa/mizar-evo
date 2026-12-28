@@ -129,7 +129,11 @@ pub fn compare_exact_structure_equality<'a>(
         Ok(term)
     }
 
-    fn compare<'a>(sequence: &DefinitionSequence<'_>, mut goal: &'a E) -> Result<(), Open<'a>> {
+    fn compare<'a>(
+        sequence: &DefinitionSequence<'_>,
+        mut goal: &'a E,
+        verified: Option<(E, E)>,
+    ) -> Result<(), Open<'a>> {
         let mut scope = BTreeMap::new();
         while let E::All(v, body) = goal {
             goal = body;
@@ -158,7 +162,18 @@ pub fn compare_exact_structure_equality<'a>(
             return Err((goal, "same structure instance"));
         }
         let mut pending = vec![(left.as_ref(), right.as_ref())];
-        while let Some((x, y)) = pending.pop() {
+        while let Some((mut x, mut y)) = pending.pop() {
+            // Bind the checked equality to this pair only. Transport the
+            // constructor, then check its nested fields as usual.
+            if let Some((receiver, constructor)) = &verified
+                && ((x == receiver && y == constructor) || (y == receiver && x == constructor))
+            {
+                if guard(sequence, &scope, x)? != guard(sequence, &scope, y)? {
+                    return Err((x, "transport instance"));
+                }
+                let image = if x == constructor { x } else { y };
+                (x, y) = (image, image);
+            }
             let canonical = project(x)?;
             let E::Constructor(i, args, xs) = canonical else {
                 return Err((x, "constructor image"));
@@ -198,10 +213,66 @@ pub fn compare_exact_structure_equality<'a>(
         return Err("comparison theorem shape".into());
     };
     let evaluator = crate::policy::ProofPolicyEvaluator::new(policy.clone());
-    for row in prefix {
-        if row.kind != DefinitionRole::Structure || row.symbol.module() != theorem.module() {
-            return Ok(Some((goal, "unsupported declaration")));
+    let (structures, law) = match prefix.split_last() {
+        Some((law, rows)) if law.kind == DefinitionRole::Theorem => (rows, Some(law)),
+        _ => (prefix, None),
+    };
+    if structures
+        .iter()
+        .any(|row| row.kind != DefinitionRole::Structure || row.symbol.module() != theorem.module())
+    {
+        return Ok(Some((goal, "unsupported declaration")));
+    }
+    if let Some(law) = law {
+        let [(E::True, original)] = law.cases.as_slice() else {
+            return Ok(Some((goal, "equality shape")));
+        };
+        if law.symbol.module() != theorem.module()
+            || !law.citations.is_empty()
+            || !item.citations.is_empty()
+            || sequence.proof(structures.len()).is_some()
+            || sequence.proof(prefix.len()).is_some()
+        {
+            return Ok(Some((original, "equality source")));
         }
+        // Kernel checks the earlier equation against its own prefix, without
+        // the target. Its public result additionally requires the target.
+        let Ok((schema, basis)) = mizar_kernel::checker::check_definitions(sequence) else {
+            return Ok(Some((original, "unverified equality")));
+        };
+        if evaluator.consume_guarded_tg(schema, &basis).is_err() {
+            return Ok(Some((original, "equality policy")));
+        }
+        let (mut equation, mut target) = (original, goal);
+        let mut binders = BTreeMap::new();
+        while let (E::All(from, p), E::All(to, q)) = (equation, target) {
+            binders.insert(*from, *to);
+            (equation, target) = (p, q);
+        }
+        let (E::Eq(a, b), E::Eq(..)) = (equation, target) else {
+            return Ok(Some((original, "unconditional equality")));
+        };
+        let (mut receiver, mut constructor) = match (a.as_ref(), b.as_ref()) {
+            (r @ E::Select(..), c @ E::Constructor(..))
+            | (c @ E::Constructor(..), r @ E::Select(..)) => (r.clone(), c.clone()),
+            _ => return Ok(Some((equation, "constructor equality"))),
+        };
+        // Rename only free occurrences of the corresponding outer binders.
+        let mut terms = vec![&mut receiver, &mut constructor];
+        while let Some(term) = terms.pop() {
+            match term {
+                E::Var(v) if binders.contains_key(v) => *v = binders[v],
+                E::Constructor(_, args, fields) => terms.extend(args.iter_mut().chain(fields)),
+                E::Select(_, args, _, base) => {
+                    terms.extend(args);
+                    terms.push(base);
+                }
+                _ => return Ok(Some((equation, "equality operand"))),
+            }
+        }
+        return Ok(compare(sequence, goal, Some((receiver, constructor))).err());
+    }
+    for row in structures {
         // This lowering refuses non-fields, including unproved properties.
         let Ok(core) = mizar_core::elaborator::SourceStructureCoreNormalizer::lower_declaration(
             sequence,
@@ -219,7 +290,7 @@ pub fn compare_exact_structure_equality<'a>(
             return Ok(Some((goal, "declaration policy")));
         }
     }
-    Ok(compare(sequence, goal).err())
+    Ok(compare(sequence, goal, None).err())
 }
 
 /// Rebuilds and checks every local definition and theorem in source order.

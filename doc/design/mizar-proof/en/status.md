@@ -1218,9 +1218,16 @@ declaration under the current policy and replays every index and ordered field
 guard before using a constructor projection. Both receivers must reduce to
 constructors of the same declaration and complete actuals at each depth.
 Set fields compare by reflexivity after projection. A broad guard, even with
-all parent projections, leaves the image obligation open. Other terms, required
-properties and independent image proofs are outside this fragment. The result
-reports a remaining term and reason or an empty remainder, without admission.
+all parent projections, leaves the image obligation open.
+
+One intervening local equality may transport image evidence between a selector
+and the opposite guarded constructor. Require uncited, unconditional equations
+without proof blocks. [Kernel](../../mizar-kernel/en/checker.md#local-definitions)
+checks the earlier equation before the target. Its result covers the entire
+sequence, so the target must also pass independently under the current policy.
+Align universal binders in order and require both complete operands and the
+same resolved instance. Check nested images separately. Failure leaves a term
+and reason open. No result admits a theorem or supplies reusable evidence.
 
 ## Individual Algorithm assertions
 
