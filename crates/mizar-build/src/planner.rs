@@ -726,7 +726,9 @@ impl DependencyPolicy {
             let root = path.split('.').next().unwrap_or_default();
             path.split('.')
                 .all(crate::module_index::is_language_identifier)
-                && dependencies.get(root).is_none_or(|key| key.name == root)
+                // A rename can also spell another dependency's canonical root.
+                && (!dependencies.contains_key(root)
+                    || dependencies.values().any(|key| key.name == root))
         };
         if policy.deny.iter().any(|r| !valid(&r.from) || !valid(&r.to))
             || policy
