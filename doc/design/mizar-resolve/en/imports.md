@@ -17,12 +17,13 @@ turns parsed import/export directive shapes and the phase-0 module index into a
 deterministic import graph, `ResolvedImport` entries, `ResolvedExport` entries,
 and recoverable unresolved-import records.
 
-The resolver does not pre-scan source text, tokenize, parse, discover packages,
+Ordinary resolution does not pre-scan, tokenize, parse, discover packages,
 load source files, or construct the build-side module index. Frontend
 preprocessing may shallowly pre-scan candidate import stubs so tokenization can
 load provisional lexical summaries, but those stubs are not authoritative.
 Semantic import resolution revalidates every import from `SurfaceAst` before it
-publishes resolver output.
+publishes resolver output. Only the separate [original module comparison](#original-module-comparison)
+invokes the lexer and frontend parser directly on caller-supplied text.
 
 ## Provisional Frontend Candidates
 
@@ -77,6 +78,21 @@ recovered-directive representation, public diagnostics or resolver publication.
 Existing branch/alias/recovery source fixtures retain their intent; focused
 producer tests cover empty/mixed preludes, relative forms, top-level boundaries,
 malformed structure and source/range mismatch without new language assertions.
+
+## Original module comparison
+
+`compare_original_predicate_owner` checks `ComparisonModule` metadata against
+caller-pinned originals (§§12.3–6). The caller establishes the Git tree and
+byte SHA-256 inventory. Check the tree, full repository path, session text
+hash and distinct source IDs. Compare every ordered relative import and
+explicit alias with its parsed UTF-8 range. Derive the target from the
+importer's directory and reject missing paths, conflicting qualifiers and
+cycles before inspecting declarations. Support only a unique public prefix
+predicate, local or directly imported, with exact unqualified statement or
+definiens sites. Refuse unsupported visibility and forwarding.
+Pass only matched public lexical shapes to direct users in memory.
+This source comparison creates no package, locked resolver, published
+summary, proof or citation and checks neither argument domains nor guards.
 
 ## Inputs
 

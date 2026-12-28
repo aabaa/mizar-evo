@@ -2116,3 +2116,303 @@ fn range(start: usize, end: usize) -> SourceRange {
         end,
     }
 }
+
+mod original_metadata {
+    use super::*;
+    use mizar_session::{TextRange, hash_text};
+
+    const TREE: &str = "abcdef0123456789abcdef0123456789abcdef01";
+    const OWNER: &str = "archive/cape/beacons.miz";
+    const CLIENT: &str = "archive/bay/trip.miz";
+    const LAW: &str =
+        ":: 灯台\ndefinition let x,y be set; public pred Glint: glows(x,y) means x = y; end;";
+    const USE: &str = ":: 港\nimport ..cape.beacons as Shore;\ntheorem Pier: for a,b being set st glows(a,b) holds b = a by Unknown;";
+
+    fn span(text: &str, needle: &str) -> TextRange {
+        let start = text.find(needle).unwrap();
+        TextRange::new(start, start + needle.len())
+    }
+
+    fn originals<'a>(files: &[(&'a str, &'a str)]) -> BTreeMap<&'a str, (SourceId, &'a str)> {
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{}",
+            hash_text(TREE).to_lower_hex()
+        ))
+        .unwrap();
+        let ids = InMemorySessionIdAllocator::new();
+        files
+            .iter()
+            .map(|&(path, text)| (path, (ids.next_source_id(snapshot).unwrap(), text)))
+            .collect()
+    }
+
+    #[test]
+    fn direct_public_owner() {
+        let files = originals(&[(OWNER, LAW), (CLIENT, USE)]);
+        let edges = [(
+            span(USE, "..cape.beacons as Shore"),
+            "..cape.beacons",
+            Some("Shore"),
+            OWNER,
+        )];
+        let modules = [module(OWNER, LAW, &[]), module(CLIENT, USE, &edges)];
+        compare_original_predicate_owner(
+            TREE,
+            &files,
+            &modules,
+            (OWNER, "Glint", span(LAW, "glows(x,y)")),
+            &[(CLIENT, span(USE, "glows(a,b)"))],
+        )
+        .unwrap();
+    }
+
+    fn module<'a>(
+        path: &'a str,
+        text: &str,
+        imports: &'a [(TextRange, &'a str, Option<&'a str>, &'a str)],
+    ) -> ComparisonModule<'a> {
+        ComparisonModule {
+            tree: TREE,
+            path,
+            text_hash: hash_text(text),
+            imports,
+        }
+    }
+
+    #[test]
+    fn provenance_and_import_mismatches() {
+        let user = ":: 海\nimport ..cape.beacons as Bay;";
+        let clause = span(user, "..cape.beacons as Bay");
+        let real = (clause, "..cape.beacons", Some("Bay"), OWNER);
+        let files = originals(&[(OWNER, LAW), (CLIENT, user)]);
+        let check = |modules: &[ComparisonModule<'_>]| {
+            compare_original_predicate_owner(
+                TREE,
+                &files,
+                modules,
+                (OWNER, "Glint", span(LAW, "glows(x,y)")),
+                &[],
+            )
+            .unwrap_err()
+        };
+        for change in [
+            (TextRange::new(3, clause.end), real.1, real.2, OWNER),
+            (clause, ".beacons", real.2, OWNER),
+            (clause, real.1, Some("Sea"), OWNER),
+            (clause, real.1, None, OWNER),
+            (clause, real.1, real.2, "archive/bay/beacons.miz"),
+        ] {
+            let err = check(&[module(OWNER, LAW, &[]), module(CLIENT, user, &[change])]);
+            assert_eq!(
+                err,
+                format!(
+                    "{CLIENT}[{}..{}]: inconsistent import",
+                    clause.start, clause.end
+                )
+            );
+        }
+        assert!(
+            check(&[module(OWNER, LAW, &[]), module(CLIENT, user, &[])])
+                .ends_with("missing metadata")
+        );
+        let edge = [real];
+        for bad in [
+            ComparisonModule {
+                tree: "0123456789abcdef0123456789abcdef01234567",
+                ..module(OWNER, LAW, &[])
+            },
+            module(OWNER, "stale", &[]),
+            module(CLIENT, user, &edge),
+        ] {
+            assert!(check(&[bad, module(CLIENT, user, &edge)]).ends_with("inconsistent original"));
+        }
+    }
+
+    #[test]
+    fn both_collision_sites_before_declarations() {
+        let other = "archive/bay/beacons.miz";
+        let text = ":: 波\nimport ..cape.beacons, .beacons;\ndefinition";
+        let a = span(text, "..cape.beacons");
+        let b = span(text, ".beacons;");
+        let b = TextRange::new(b.start, b.end - 1);
+        let files = originals(&[(OWNER, LAW), (other, ""), (CLIENT, text)]);
+        let edges = [
+            (a, "..cape.beacons", None, OWNER),
+            (b, ".beacons", None, other),
+        ];
+        let modules = [
+            module(CLIENT, text, &edges),
+            module(OWNER, LAW, &[]),
+            module(other, "", &[]),
+        ];
+        let err = compare_original_predicate_owner(
+            TREE,
+            &files,
+            &modules,
+            (OWNER, "Glint", span(LAW, "glows(x,y)")),
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            format!(
+                "{CLIENT}[{}..{}] -> {OWNER}, {CLIENT}[{}..{}] -> {other}: conflicting qualifier beacons",
+                a.start, a.end, b.start, b.end
+            )
+        );
+    }
+
+    #[test]
+    fn private_competing_and_unreachable() {
+        let user = "import ..cape.beacons;";
+        let edges = [(span(user, "..cape.beacons"), "..cape.beacons", None, OWNER)];
+        for (law, reason) in [
+            (LAW.replace("public", "private"), "non-public"),
+            (
+                format!("{LAW}\ntheorem Glint: for a being set holds a = a by Absent;"),
+                "competing label",
+            ),
+            (
+                format!(
+                    "{LAW}\ndefinition let u,v be set; pred Flash: glows(v,u) means u = v; end;"
+                ),
+                "competing predicate",
+            ),
+        ] {
+            let files = originals(&[(OWNER, &law), (CLIENT, user)]);
+            let err = compare_original_predicate_owner(
+                TREE,
+                &files,
+                &[module(OWNER, &law, &[]), module(CLIENT, user, &edges)],
+                (OWNER, "Glint", span(&law, "glows(x,y)")),
+                &[],
+            )
+            .unwrap_err();
+            assert!(err.starts_with(OWNER) && err.ends_with(reason), "{err}");
+        }
+        let caller = "theorem Dim: for a,b being set st glows(b,a) holds a = b by Absent;";
+        let files = originals(&[(OWNER, LAW), (CLIENT, caller)]);
+        let err = compare_original_predicate_owner(
+            TREE,
+            &files,
+            &[module(CLIENT, caller, &[]), module(OWNER, LAW, &[])],
+            (OWNER, "Glint", span(LAW, "glows(x,y)")),
+            &[(CLIENT, span(caller, "glows(b,a)"))],
+        )
+        .unwrap_err();
+        assert!(err.ends_with("invisible owner"));
+    }
+
+    #[test]
+    fn cycle_and_reserved_qualifier() {
+        for (path, clause, target, alias, reason) in [
+            (
+                "archive/cape/looping.miz",
+                ".looping",
+                "archive/cape/looping.miz",
+                None,
+                "import cycle",
+            ),
+            (
+                "archive/cape/sand.miz",
+                ".beacons as core",
+                OWNER,
+                Some("core"),
+                "reserved qualifier core",
+            ),
+        ] {
+            let text = format!("import {clause};");
+            let files = originals(&[(OWNER, LAW), (path, &text)]);
+            let edges = [(
+                span(&text, clause),
+                clause.split_whitespace().next().unwrap(),
+                alias,
+                target,
+            )];
+            let err = compare_original_predicate_owner(
+                TREE,
+                &files,
+                &[module(OWNER, LAW, &[]), module(path, &text, &edges)],
+                (OWNER, "Glint", span(LAW, "glows(x,y)")),
+                &[],
+            )
+            .unwrap_err();
+            assert!(err.starts_with(path) && err.ends_with(reason), "{err}");
+        }
+    }
+
+    #[test]
+    fn shadowed_import_is_not_a_public_call() {
+        let caller = "import ..cape.beacons; definition let glows,x,y be set;
+            pred Other: other(x,y) means glows(x,y); end;";
+        let files = originals(&[(OWNER, LAW), (CLIENT, caller)]);
+        let edges = [(
+            span(caller, "..cape.beacons"),
+            "..cape.beacons",
+            None,
+            OWNER,
+        )];
+        let at = span(caller, "glows(x,y)");
+        let err = compare_original_predicate_owner(
+            TREE,
+            &files,
+            &[module(OWNER, LAW, &[]), module(CLIENT, caller, &edges)],
+            (OWNER, "Glint", span(LAW, "glows(x,y)")),
+            &[(CLIENT, at)],
+        )
+        .unwrap_err();
+        // Either the binder is rejected during parsing or the shadowed head
+        // cannot supply a resolved predicate application at the selected site.
+        assert!(
+            err == format!("{CLIENT}: invalid source")
+                || err == format!("{CLIENT}[{}..{}]: missing application", at.start, at.end),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn exact_local_and_imported_sites_only() {
+        let law = format!(
+            "{LAW}\ndefinition let p,q be set; pred Beam: beams(p,q) means glows(q,p); end;"
+        );
+        let other = "archive/bay/beacons.miz";
+        let user = ":: 船\nimport .beacons as East, ..cape.beacons as West;\ntheorem Far: for a,b being set st glows(b,a) holds a = b proof let a,b be set; assume glows(a,b); thus a = b by Absent; end;";
+        let files = originals(&[(OWNER, &law), (CLIENT, user), (other, "")]);
+        let edges = [
+            (
+                span(user, ".beacons as East"),
+                ".beacons",
+                Some("East"),
+                other,
+            ),
+            (
+                span(user, "..cape.beacons as West"),
+                "..cape.beacons",
+                Some("West"),
+                OWNER,
+            ),
+        ];
+        let modules = [
+            module(CLIENT, user, &edges),
+            module(OWNER, &law, &[]),
+            module(other, "", &[]),
+        ];
+        let check = |call| {
+            compare_original_predicate_owner(
+                TREE,
+                &files,
+                &modules,
+                (OWNER, "Glint", span(&law, "glows(x,y)")),
+                &[(OWNER, span(&law, "glows(q,p)")), (CLIENT, call)],
+            )
+        };
+        check(span(user, "glows(b,a)")).unwrap();
+        for bad in ["glows(a,b)", "glows(b,a"] {
+            let r = span(user, bad);
+            assert_eq!(
+                check(r).unwrap_err(),
+                format!("{CLIENT}[{}..{}]: missing application", r.start, r.end)
+            );
+        }
+    }
+}

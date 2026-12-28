@@ -16,12 +16,13 @@ recovery を graph layer へ供給する resolver-owned source-shaped path candi
 から、決定的な import graph、`ResolvedImport` entry、`ResolvedExport` entry、
 および回復可能な unresolved-import record を作る。
 
-resolver は source text の pre-scan、tokenize、parse、package discovery、
+通常の名前解決では source text の pre-scan、tokenize、parse、package discovery、
 source file loading、build-side module index construction を行わない。frontend
 preprocessing は、tokenization が暫定 lexical summary を読み込めるように、
 candidate import stub を浅く pre-scan できるが、それらの stub は正本ではない。
 semantic import resolution は resolver output を公開する前に、`SurfaceAst` から
-すべての import を再検証する。
+すべての import を再検証する。独立した[原本モジュールの比較](#原本モジュールの比較)
+だけが、呼出側のテキストに対して lexer と frontend parser を直接呼び出す。
 
 ## 暫定 frontend 候補
 
@@ -67,6 +68,20 @@ AST と同じ SourceId、順序が正しく親の範囲内にある範囲、実�
 公開診断、resolver 出力公開は実装しない。既存の分岐・別名・回復ソース fixture の
 意図は保ち、空・混合 prelude、相対形、最上位境界、不正構造、source/range 不一致を
 言語仕様に新しい主張を加えず producer テストで確認する。
+
+## 原本モジュールの比較
+
+`compare_original_predicate_owner` は呼出側が固定した原本と
+`ComparisonModule` の情報を照合する（§§12.3–6）。呼出側が Git ツリーと
+各原本の SHA-256 を確定する。ツリー、リポジトリ内の完全パス、セッションの
+テキストハッシュ、ソース ID の一意性を確認する。相対 import と明示的な別名を
+出現順に構文木の UTF-8 範囲と照合する。取込元のディレクトリから対象を導出し、
+パスの欠落、修飾名の衝突、循環は宣言を調べる前に拒否する。同一モジュール内
+または直接 import した一意な公開前置述語と、命題または定義式中の無修飾の
+適用箇所だけを扱う。未対応の可視性や再公開は拒否する。照合済みの公開字句情報だけを
+メモリ上で直接の利用側に渡す。パッケージ、ロック済み resolver、公開要約、
+証明、引用を生成せず、引数の型や
+ガードも検査しない。
 
 ## 入力
 
