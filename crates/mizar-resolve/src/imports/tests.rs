@@ -2352,6 +2352,310 @@ mod original_metadata {
         )
     }
 
+    const STORE: &str = ":: 棚
+        definition struct Shelf where field top -> set; field bottom -> set; end; end;
+        definition func EmptyBin: emptyBin -> set equals {}; end;
+        definition let x,y be set; func Pack: pack(x,y) -> set equals {x,y}; end;
+        definition let x be set; let s be Shelf;
+          pred Kept: kept(s,x) means
+            ex z being set st z in pack(x,emptyBin) &
+              (for k being set holds (k in z iff k in x or k in s.top)); end;";
+    const STOCK: &str = "import .depot;
+        open theorem Stock: for s being Shelf, x being set st kept(s,x) holds
+            (for k being set st k in x holds k in s.top) &
+            (for k being set st k in x holds k in s.bottom);";
+
+    fn inventory_formulas(store: &str, stock: &str) -> Result<Vec<LocatedExpression>, String> {
+        let files = originals(&[(BASE, store), (STATION, stock)]);
+        let edge = [(span(stock, ".depot"), ".depot", None, BASE)];
+        let start = store.find("pred Kept").unwrap();
+        let end = start + store[start..].find(';').unwrap() + 1;
+        compare_original_formulas(
+            TREE,
+            &files,
+            &[module(BASE, store, &[]), module(STATION, stock, &edge)],
+            &[
+                (
+                    STATION,
+                    "Stock",
+                    span(stock, &stock[stock.find("open theorem").unwrap()..]),
+                ),
+                (BASE, "Kept", TextRange::new(start, end)),
+            ],
+        )
+    }
+
+    #[test]
+    fn formula_collection_scoped_statement_and_body() {
+        use OriginalExpression as E;
+        let formulas = inventory_formulas(STORE, STOCK).unwrap();
+        let [
+            (_, E::OpenStatement { body, .. }),
+            (
+                _,
+                E::PredicateBody {
+                    written,
+                    parameters,
+                    symbol,
+                    ..
+                },
+            ),
+        ] = formulas.as_slice()
+        else {
+            panic!()
+        };
+        let E::Quantified {
+            bindings,
+            condition: Some(guard),
+            ..
+        } = &body.1
+        else {
+            panic!()
+        };
+        let E::Apply {
+            symbol: called,
+            arguments,
+            ..
+        } = &guard.1
+        else {
+            panic!()
+        };
+        assert_eq!(called, symbol);
+        assert_eq!(written, &[1, 0]);
+        assert_eq!(arguments.len(), 2);
+        for (i, (slot, formal, actual)) in arguments.iter().enumerate() {
+            assert_eq!(*slot, written[i]);
+            assert_eq!(formal, &parameters[*slot]);
+            assert!(matches!(&actual.1, E::Bound(b) if b == &bindings[i]));
+        }
+    }
+
+    #[test]
+    fn formula_collection_witness_and_whole_equivalence() {
+        use OriginalExpression as E;
+        use mizar_syntax::{SurfaceFormulaConnective as C, SurfaceQuantifierKind as Q};
+        let formulas = inventory_formulas(STORE, STOCK).unwrap();
+        let E::PredicateBody {
+            body, parameters, ..
+        } = &formulas[1].1
+        else {
+            panic!()
+        };
+        let E::Quantified {
+            kind: Q::Existential,
+            bindings,
+            condition: None,
+            body,
+        } = &body.1
+        else {
+            panic!()
+        };
+        let E::Binary((_, C::And), first, rest) = &body.1 else {
+            panic!()
+        };
+        let E::Member(witness, op, pack) = &first.1 else {
+            panic!()
+        };
+        assert_eq!(&STORE[op.start..op.end], "in");
+        assert!(matches!(&witness.1, E::Bound(b) if b == &bindings[0]));
+        let E::Apply {
+            arguments,
+            result: Some((_, None)),
+            ..
+        } = &pack.1
+        else {
+            panic!()
+        };
+        assert!(matches!(&arguments[0].2.1, E::Bound(b) if b == &parameters[0]));
+        assert!(
+            matches!(&arguments[1].2.1, E::Apply {arguments, result:Some((_,None)), ..} if arguments.is_empty())
+        );
+        let E::Group(all) = &rest.1 else { panic!() };
+        let E::Quantified {
+            kind: Q::Universal,
+            condition: None,
+            body,
+            ..
+        } = &all.1
+        else {
+            panic!()
+        };
+        let E::Group(iff) = &body.1 else { panic!() };
+        let E::Binary((_, C::Iff), lhs, rhs) = &iff.1 else {
+            panic!()
+        };
+        let E::Member(_, _, z) = &lhs.1 else { panic!() };
+        assert!(matches!(&z.1, E::Bound(b) if b == &bindings[0]));
+        assert!(matches!(rhs.1, E::Binary((_, C::Or), ..)));
+    }
+
+    #[test]
+    fn formula_collection_distinct_scopes_and_projection_identity() {
+        use OriginalExpression as E;
+        use mizar_syntax::{SurfaceFormulaConnective as C, SurfaceQuantifierKind as Q};
+        let stock = STOCK.replace(
+            "k being set st k in x holds k",
+            "x being set st x in x holds x",
+        );
+        let formulas = inventory_formulas(STORE, &stock).unwrap();
+        let E::OpenStatement { body, .. } = &formulas[0].1 else {
+            panic!()
+        };
+        let E::Quantified {
+            bindings: outer,
+            body,
+            ..
+        } = &body.1
+        else {
+            panic!()
+        };
+        let E::Binary((_, C::And), a, b) = &body.1 else {
+            panic!()
+        };
+        let mut starts = Vec::new();
+        for (index, part) in [a, b].iter().enumerate() {
+            let E::Group(all) = &part.1 else { panic!() };
+            let E::Quantified {
+                kind: Q::Universal,
+                bindings,
+                condition: Some(guard),
+                body,
+            } = &all.1
+            else {
+                panic!()
+            };
+            let E::Member(_, _, rhs) = &guard.1 else {
+                panic!()
+            };
+            assert_ne!(outer[1].0, bindings[0].0);
+            starts.push(bindings[0].0.start);
+            assert!(matches!(&rhs.1, E::Bound(b) if b == &bindings[0]));
+            let E::Member(x, _, field) = &body.1 else {
+                panic!()
+            };
+            assert!(matches!(&x.1, E::Bound(b) if b == &bindings[0]));
+            let E::Field(base, sel) = &field.1 else {
+                panic!()
+            };
+            assert!(matches!(&base.1, E::Bound(b) if b == &outer[0]));
+            assert_eq!(Some(&sel.owner), outer[0].1.1.as_ref());
+            assert_eq!(sel.ordinal, index);
+            assert_eq!(sel.declaration.source_id, formulas[1].0.source_id);
+            assert_eq!(
+                &stock[sel.selector.start..sel.selector.end],
+                ["top", "bottom"][index]
+            );
+        }
+        assert!(starts[0] < starts[1]);
+    }
+
+    #[test]
+    fn formula_collection_rejects_capture_domains_and_incomplete_bodies() {
+        for (from, to, reason) in [
+            ("kept(s,x)", "kept(x,s)", "operand type mismatch"),
+            ("kept(s,x)", "kept(s,s)", "operand type mismatch"),
+            ("k in s.bottom", "k in s", "membership requires set"),
+            ("k in s.bottom", "k in s.unknown", "unknown field"),
+            ("k in s.bottom", "k in x.top", "selector on set"),
+            ("k in s.bottom", "z in s.bottom", "unknown application"),
+            (
+                "x being set",
+                "x being Other",
+                "unknown or ambiguous Structure",
+            ),
+            ("x being set", "x,x being set", "duplicate binder"),
+            ("x being set", "x", "untyped quantifier"),
+        ] {
+            let err = inventory_formulas(STORE, &STOCK.replace(from, to)).unwrap_err();
+            assert!(
+                err.starts_with(STATION) && err.ends_with(reason),
+                "{to}: {err}"
+            );
+        }
+        for (from, to, reason) in [
+            (
+                "k in x or k in s.top",
+                "k in x or k in missing",
+                "unknown application",
+            ),
+            (
+                "k in x or k in s.top",
+                "k in x or k = x",
+                "unsupported expression",
+            ),
+            (
+                "pack(x,emptyBin)",
+                "pack(s,emptyBin)",
+                "operand type mismatch",
+            ),
+            ("func Pack", "private func Pack", "inaccessible application"),
+            (
+                "ex z being set",
+                "ex z being Shelf",
+                "membership requires set",
+            ),
+        ] {
+            let err = inventory_formulas(&STORE.replace(from, to), STOCK).unwrap_err();
+            assert!(
+                err.starts_with(BASE) && err.ends_with(reason),
+                "{to}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn formula_collection_no_proof_or_private_leakage() {
+        use OriginalExpression as E;
+        let proof = "proof let secret be Shelf; thus secret.top in secret.bottom; end;";
+        let stock = format!("{} {proof}", STOCK.trim_end_matches(';'));
+        let formulas = inventory_formulas(STORE, &stock).unwrap();
+        let E::OpenStatement { body, .. } = &formulas[0].1 else {
+            panic!()
+        };
+        assert_eq!(body.0.end, stock.find(" proof").unwrap());
+        assert!(
+            inventory_formulas(STORE, &stock.replace("k in s.top", "k in secret.top")).is_err()
+        );
+        assert!(
+            inventory_formulas(&STORE.replace("pred Kept", "private pred Kept"), STOCK).is_err()
+        );
+        let ordinary = "theorem Stock: for x being set holds x in x;";
+        let private = "definition let x be set; private pred Kept: kept(x) means x in x; end;";
+        for (text, label, site, reason) in [
+            (
+                ordinary,
+                "Stock",
+                span(ordinary, ordinary),
+                "missing formula Stock",
+            ),
+            (
+                private,
+                "Kept",
+                span(private, "pred Kept: kept(x) means x in x;"),
+                "non-public",
+            ),
+            (
+                stock.as_str(),
+                "Stock",
+                span(&stock, proof),
+                "missing formula Stock",
+            ),
+        ] {
+            let base = if text == stock { STORE } else { "" };
+            let files = originals(&[(BASE, base), (STATION, text)]);
+            let edge = [(span(&stock, ".depot"), ".depot", None, BASE)];
+            let edges = if text == stock { &edge[..] } else { &[] };
+            let err = compare_original_formulas(
+                TREE,
+                &files,
+                &[module(BASE, base, &[]), module(STATION, text, edges)],
+                &[(STATION, label, site)],
+            )
+            .unwrap_err();
+            assert!(err.ends_with(reason), "{err}");
+        }
+    }
+
     const LEAF: &str = ":: 果実
         definition struct KernelBox where field seed -> set; end; end;";
     const BRANCH: &str = "import .depot;

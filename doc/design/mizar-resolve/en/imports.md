@@ -120,6 +120,28 @@ unknown fields, selection from set and Structure-to-set conversion. This
 comparison grants no proof, fact, citation, artifact, cache or execution
 authority and leaves locked graph checking unchanged.
 
+For #299, `compare_original_formulas` selects public open statements and
+predicate bodies by original path, label and declaration range (§§9.9,
+14.3–5, 14.7, 16.7.1). Preserve the whole selected expression, including
+grouping, universal conditions, existential scopes, typed binding sites,
+primitive membership, projections and each call's written-to-formal map.
+Resolve calls against earlier local and direct public declarations. Reject
+private roots, missing types, unsupported subexpressions and non-set
+membership targets. Other bodies and proof tails supply no evidence.
+
+At Formal `fd43b57`, the guard of `TrDefinitionDeclarationBoundary` maps
+to `TrDefinitionIntroductionDef` slots 0,2,3,1,4 through 14 (`goals` to
+`M`). Inside its existential, `TrSupportDef` takes `O,static_keys,stat`
+for `O,D,K`. The first goal needs the right-to-left implication of its
+final equivalence to put each static key in `stat`, then the introduction
+condition on `stat` to reach `L.declaration_event`. The second matches
+the final condition on the introduction's own `K` and `L.extension_event`.
+These are unresolved obligations. The checker's locked definition replay
+requires an ordinary theorem header and excludes Structure parameters on
+functors such as `tr_declaration_stamp`. Its body also passes Structures
+to set-only `fol_pair` (staged_origins.miz 85–86). Keep the comparison
+outside replay, admission, citations, artifacts, caches and qualification.
+
 ## Inputs
 
 - `SurfaceAst` import and export directive nodes, including source ranges,
