@@ -2763,6 +2763,139 @@ fn definition_structure_indexed_use_refusals() {
     }
 }
 
+// EN 5.8.4–5. Keep the original source alive through comparison. No theorem
+// admission, citations or assumed field equations participate in these cases.
+fn em_compare(
+    claim: &str,
+    inspect: impl FnOnce(&mizar_checker::source_sequent::DefinitionSequence<'_>),
+) {
+    let text = format!(
+        "definition let i be set; let j be set;
+        struct Vane[i,j] where field hue -> set; field rim -> set; end; end;
+        definition let k be set;
+        struct RackUnit[k] where field pin -> set; field tile -> Vane[pin,k]; end; end;
+        theorem Inspect: for a,b,c being set holds {claim};"
+    );
+    let output = local_source_frontend("em_image", &text);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence =
+        mizar_checker::source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    assert_eq!(sequence.source().source_id(), source.source_id());
+    assert_eq!(sequence.items().len(), 3);
+    inspect(&sequence);
+}
+
+#[test]
+fn em_exact_projected_constructor() {
+    use mizar_checker::source_sequent::DefinitionExpr::{All, Eq, True};
+    use mizar_proof::status::compare_exact_structure_equality as compare;
+    em_compare(
+        "RackUnit[b](tile:RackUnit[b](pin:a,tile:Vane[a,b](rim:c,hue:b)).tile,pin:a)
+         = RackUnit[b](pin:a,tile:Vane[a,b](hue:b,rim:c))",
+        |sequence| {
+            let theorem = &sequence.items()[2];
+            let [(True, original)] = theorem.cases.as_slice() else {
+                panic!("goal")
+            };
+            let mut goal = original;
+            while let All(_, body) = goal {
+                goal = body;
+            }
+            assert!(matches!(goal, Eq(x,y) if x != y));
+            let policy = VerifierPolicy::development();
+            assert_eq!(compare(sequence, &theorem.symbol, &policy), Ok(None));
+            assert_eq!(
+                compare(sequence, &sequence.items()[0].symbol, &policy).unwrap_err(),
+                "comparison theorem owner"
+            );
+            let wrong = policy.with_checker_schema_version(99);
+            assert_eq!(
+                compare(sequence, &theorem.symbol, &wrong),
+                Ok(Some((original, "declaration policy")))
+            );
+        },
+    );
+}
+
+#[test]
+fn em_exact_parent_view() {
+    use mizar_checker::source_sequent::DefinitionExpr::Var;
+    use mizar_proof::status::compare_exact_structure_equality as compare;
+    // A guarded parent may have more fields. Even reconstruction from all
+    // visible projections cannot identify it with the parent aggregate.
+    em_compare(
+        "for p being Vane[a,b] holds p = Vane[a,b](rim:p.rim,hue:p.hue)",
+        |sequence| {
+            let open = compare(
+                sequence,
+                &sequence.items()[2].symbol,
+                &VerifierPolicy::development(),
+            )
+            .unwrap();
+            assert!(
+                matches!(open, Some((Var(_), "constructor image"))),
+                "{open:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn em_exact_missing_nested_image() {
+    use mizar_checker::source_sequent::DefinitionExpr::Var;
+    use mizar_proof::status::compare_exact_structure_equality as compare;
+    em_compare(
+        "for p being Vane[a,b] holds RackUnit[b](pin:a,tile:Vane[a,b](hue:p.hue,rim:p.rim))
+         = RackUnit[b](pin:a,tile:p)",
+        |sequence| {
+            let open = compare(
+                sequence,
+                &sequence.items()[2].symbol,
+                &VerifierPolicy::development(),
+            )
+            .unwrap();
+            assert!(
+                matches!(open, Some((Var(_), "constructor image"))),
+                "{open:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn em_exact_instance_and_field_mismatches() {
+    use mizar_proof::status::compare_exact_structure_equality as compare;
+    for (claim, missing) in [
+        (
+            "Vane[a,b](hue:a,rim:c) = Vane[b,a](hue:a,rim:c)",
+            "same structure instance",
+        ),
+        (
+            "Vane[a,b](hue:a,rim:c) = Vane[a,b](hue:a,rim:b)",
+            "field equality",
+        ),
+        (
+            "Vane[a,b](hue:a,rim:c) <> Vane[b,a](hue:a,rim:c)",
+            "unsupported goal",
+        ),
+        (
+            "Vane[a,b](hue:Vane[a,b](hue:a,rim:{}).hue,rim:b) = Vane[a,b](hue:a,rim:b)",
+            "unsupported term",
+        ),
+    ] {
+        em_compare(claim, |sequence| {
+            let open = compare(
+                sequence,
+                &sequence.items()[2].symbol,
+                &VerifierPolicy::development(),
+            )
+            .unwrap();
+            assert_eq!(open.map(|(_, reason)| reason), Some(missing), "{claim}");
+        });
+    }
+}
+
 const DEPENDENT: &str = "definition let i be set; let j be set;
     struct Entry[i,j] where field item -> set; end; end;
     definition struct Frame where field first -> set; field second -> set;

@@ -1183,6 +1183,15 @@ source mainArtifact、実書込み、manifest commit、opaque Proof publication 
 
 `check_source_definitions` は edition を照合した source と symbol を Checker と [TG 規則](../../mizar-kernel/ja/checker.md) で検査する。同一の policy 検査に成功すると、証明済みの登録を一時的なデータベースで元の symbol に結び付ける。[静的ビューの再生](../../mizar-checker/ja/source_sequent.md)後に限りローカル symbol を順に返す。登録は永続化せず、呼出側の証明データも受け付けない。
 
+[§§5.8.4–5](../../../spec/en/05.structures.md#584-constructor-axioms) の
+`compare_exact_structure_equality` は、格納フィールドだけの Structure 宣言に続く、
+封印済みローカル列の末尾の定理を symbol で指定して比較する。現行 policy の下で
+各有限レコード宣言を検査し、全添字と宣言順の全フィールドのガードを確認してから
+構成子の射影を使う。各階層で両方の対象が同じ宣言と全実引数を持つ構成子に
+帰着する必要がある。集合フィールドは射影後の反射律で比較する。親の全射影が
+揃っても広いガードだけでは構成子像の義務が残る。他の項、必須プロパティ、
+独立した像の証明は対象外。残る項と理由または残件なしを返し、定理を承認しない。
+
 ## Algorithm 内の個別の表明
 
 `check_assertion_instance` はロック済みグラフ、スナップショット、policy、入口の assert ノードを受け取る。
