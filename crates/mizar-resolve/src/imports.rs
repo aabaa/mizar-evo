@@ -480,7 +480,7 @@ fn comparison_error(path: &str, r: SourceRange, reason: &str) -> String {
 }
 
 /// One exact source projection, ordered from the bound receiver outwards.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct OriginalSelection {
     pub owner: mizar_lexer::SymbolId,
     pub ordinal: usize,
@@ -1210,11 +1210,12 @@ fn compare_original(
 
 type OriginalBinding = (SourceRange, OriginalDomain);
 type LocatedExpression = (SourceRange, OriginalExpression);
+type OriginalOperand = (usize, OriginalBinding, LocatedExpression);
 
 /// Source comparison only. Each child carries its original UTF-8 range.
 /// A binding identifies the declaration token and its written type site.
 /// Neither statements nor definientia are admitted or unfolded.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum OriginalExpression {
     OpenStatement {
         label: SourceRange,
@@ -1246,7 +1247,7 @@ pub enum OriginalExpression {
         declaration: SourceRange,
         head: SourceRange,
         /// Actuals in written order, with declaration slot and typed formal.
-        arguments: Vec<(usize, OriginalBinding, LocatedExpression)>,
+        arguments: Vec<OriginalOperand>,
         /// Predicates have no result domain. Functors retain their written result type.
         result: Option<OriginalDomain>,
     },
@@ -1558,6 +1559,183 @@ pub fn compare_original_formulas(
         formulas.push((row.range, expression));
     }
     Ok(formulas)
+}
+
+/// Compare one unresolved obligation. Select the open statement, its guard
+/// predicate and the support predicate called under the guard's existential.
+/// Inspect the original roots, outer/witness/goal bindings, the two local
+/// universal conditions, whole guard and support instances, and the goal.
+/// The instances are hypothetical syntax, never facts or a discharged guard.
+pub fn compare_original_obligation(
+    tree: &str,
+    originals: &BTreeMap<&str, (SourceId, &str)>,
+    modules: &[ComparisonModule<'_>],
+    selected: [(&str, &str, mizar_session::TextRange); 3],
+    inspect: impl FnOnce(
+        &[LocatedExpression],
+        [&[OriginalBinding]; 3],
+        [&LocatedExpression; 2],
+        [&LocatedExpression; 2],
+        &LocatedExpression,
+    ),
+) -> Result<(), String> {
+    use OriginalExpression as E;
+    use mizar_syntax::{SurfaceFormulaConnective as C, SurfaceQuantifierKind as Q};
+
+    // The collector assigns distinct source sites to every binder, including
+    // shadowing declarations. Replace only formal identities, simultaneously:
+    // never visit a replacement again or rename an unrelated local binding.
+    fn substitute(
+        node: &mut LocatedExpression,
+        arguments: &[OriginalOperand],
+        allowed_call: Option<SourceRange>,
+    ) -> Result<(), (SourceRange, &'static str)> {
+        let visit = |child: &mut LocatedExpression| substitute(child, arguments, allowed_call);
+        match &mut node.1 {
+            E::Bound(binding) => {
+                if let Some((_, _, actual)) = arguments.iter().find(|(_, b, _)| b == binding) {
+                    *node = actual.clone();
+                }
+            }
+            E::Group(inner) | E::Field(inner, _) => visit(inner)?,
+            E::Member(a, _, b) | E::Binary(_, a, b) => {
+                visit(a)?;
+                visit(b)?;
+            }
+            E::Quantified {
+                condition, body, ..
+            } => {
+                if let Some(condition) = condition {
+                    visit(condition)?;
+                }
+                visit(body)?;
+            }
+            E::Apply {
+                arguments, result, ..
+            } => {
+                if result.is_some() {
+                    return Err((node.0, "unverified functor or named code"));
+                }
+                if Some(node.0) != allowed_call {
+                    return Err((node.0, "unselected predicate call"));
+                }
+                for (_, _, actual) in arguments {
+                    visit(actual)?;
+                }
+            }
+            _ => return Err((node.0, "unexpected declaration")),
+        }
+        Ok(())
+    }
+
+    let roots = compare_original_formulas(tree, originals, modules, &selected)?;
+    let error = |(r, reason): (SourceRange, &str)| {
+        let path = originals
+            .iter()
+            .find(|(_, (id, _))| *id == r.source_id)
+            .unwrap()
+            .0;
+        comparison_error(path, r, reason)
+    };
+    let [statement, guard_def, support_def] = roots.as_slice() else {
+        unreachable!()
+    };
+    let E::OpenStatement { body, .. } = &statement.1 else {
+        return Err(error((statement.0, "expected open statement")));
+    };
+    let mut body = body.clone();
+    let E::Quantified {
+        kind: Q::Universal,
+        bindings: outer,
+        condition: Some(guard),
+        body: target,
+    } = &mut body.1
+    else {
+        return Err(error((body.0, "missing universal guard")));
+    };
+    let guard_site = guard.0;
+    substitute(guard, &[], Some(guard_site)).map_err(error)?;
+    substitute(target, &[], None).map_err(error)?;
+    let E::Quantified {
+        kind: Q::Universal,
+        bindings: locals,
+        condition: Some(condition),
+        body: goal,
+    } = &target.1
+    else {
+        return Err(error((target.0, "missing local guard")));
+    };
+    fn instance<'a>(
+        call: &'a LocatedExpression,
+        def: &LocatedExpression,
+    ) -> Result<(Box<LocatedExpression>, &'a [OriginalOperand]), (SourceRange, &'static str)> {
+        let mismatch = || (call.0, "predicate definition mismatch");
+        let E::Apply {
+            symbol,
+            declaration,
+            arguments,
+            result: None,
+            ..
+        } = &call.1
+        else {
+            return Err(mismatch());
+        };
+        let E::PredicateBody {
+            symbol: owner,
+            parameters,
+            written,
+            body,
+            ..
+        } = &def.1
+        else {
+            return Err(mismatch());
+        };
+        if symbol != owner
+            || declaration != &def.0
+            || arguments.len() != parameters.len()
+            || !arguments.iter().map(|a| a.0).eq(written.iter().copied())
+            || arguments.iter().any(|(slot, formal, actual)| {
+                parameters.get(*slot) != Some(formal) || actual.1.term_domain() != Some(&formal.1.1)
+            })
+        {
+            return Err(mismatch());
+        }
+        Ok((body.clone(), arguments))
+    }
+    let (mut exists, arguments) = instance(guard, guard_def).map_err(error)?;
+    let E::Quantified {
+        kind: Q::Existential,
+        bindings: witnesses,
+        condition: None,
+        body: conjunction,
+    } = &mut exists.1
+    else {
+        return Err(error((exists.0, "expected existential guard body")));
+    };
+    let E::Binary((_, C::And), support, rest) = &mut conjunction.1 else {
+        return Err(error((conjunction.0, "expected support conjunction")));
+    };
+    let support_site = support.0;
+    substitute(support, arguments, Some(support_site)).map_err(error)?;
+    substitute(rest, arguments, None).map_err(error)?;
+    let (mut support_body, actuals) = instance(support, support_def).map_err(error)?;
+    if !witnesses.iter().all(|w| {
+        actuals
+            .iter()
+            .any(|(_, _, term)| matches!(&term.1, E::Bound(b) if b == w))
+    }) {
+        return Err(error((support.0, "missing existential witness")));
+    }
+    substitute(&mut support_body, actuals, None).map_err(error)?;
+    let witnesses = witnesses.clone();
+    inspect(
+        &roots,
+        [outer, &witnesses, locals],
+        [guard, condition],
+        [&exists, &support_body],
+        goal,
+    );
+    Ok(())
 }
 
 fn import_child<'a>(
