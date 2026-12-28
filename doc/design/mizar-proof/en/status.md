@@ -1211,6 +1211,24 @@ The direct `mizar-syntax` dependency supplies only the immutable original AST fo
 
 `check_source_definitions` checks the current edition-bound source and symbols through Checker and the [native TG rule](../../mizar-kernel/en/checker.md#local-definitions). After the same policy gate succeeds, it binds the proved registration rows to their original symbols in a temporary database. It returns the ordered local symbols only after [static view replay](../../mizar-checker/en/source_sequent.md#signed-registration-views) succeeds. It neither persists registrations nor accepts caller proof payloads.
 
+For [§§5.8.4–5](../../../spec/en/05.structures.md#584-constructor-axioms),
+`compare_exact_structure_equality` inspects only the named final theorem of a
+sealed local sequence after field-only Structures. It checks each finite record
+declaration under the current policy and replays every index and ordered field
+guard before using a constructor projection. Both receivers must reduce to
+constructors of the same declaration and complete actuals at each depth.
+Set fields compare by reflexivity after projection. A broad guard, even with
+all parent projections, leaves the image obligation open.
+
+One intervening local equality may transport image evidence between a selector
+and the opposite guarded constructor. Require uncited, unconditional equations
+without proof blocks. [Kernel](../../mizar-kernel/en/checker.md#local-definitions)
+checks the earlier equation before the target. Its result covers the entire
+sequence, so the target must also pass independently under the current policy.
+Align universal binders in order and require both complete operands and the
+same resolved instance. Check nested images separately. Failure leaves a term
+and reason open. No result admits a theorem or supplies reusable evidence.
+
 ## Individual Algorithm assertions
 
 `check_assertion_instance` takes a locked graph, snapshot, policy and the entry's
