@@ -1445,6 +1445,76 @@ impl ModuleResolver {
         Ok((table, inferred))
     }
 
+    /// Source-only navigation. Authenticate the resolved symbol against the replayed
+    /// public leaf at the original access path, never against a forwarding declaration.
+    pub fn imported_theorem_definitions(
+        &self,
+    ) -> Option<Vec<(SourceRange, SymbolId, SourceRange)>> {
+        let entry = self.sources.get(self.entry())?;
+        let nodes = entry.arena.arena();
+        let imports = self.source_leaf_imports()?;
+        let visible = imports.visible_symbols()?;
+        let mut definitions = Vec::new();
+        for (_, reference) in self.references().ok()?.iter() {
+            let NameResolution::Resolved(target) = reference.resolution() else {
+                continue;
+            };
+            let symbol = target.symbol();
+            let id = reference.site().node();
+            if symbol.module() == self.entry()
+                || !matches!(nodes.node(id)?.kind(), K::Reference | K::QualifiedReference)
+            {
+                continue;
+            }
+            let list = entry.parents.get(&id)?;
+            let clause = nodes.node(*entry.parents.get(list)?)?;
+            if !std::iter::successors(entry.parents.get(list), |node| entry.parents.get(node)).any(
+                |&parent| {
+                    matches!(
+                        nodes.node(parent).map(|n| n.kind()),
+                        Some(K::TheoremItem | K::LemmaItem)
+                    )
+                },
+            ) || nodes.node(*list)?.kind() != &K::ReferenceList
+                || clause.kind() != &K::JustificationClause
+                || !matches!(nodes.node(*clause.children().first()?)?.kind(), K::Token(t) if t.text.as_ref() == "by")
+            {
+                continue;
+            }
+            let (arena, env) = self.source(symbol.module())?;
+            let owner = env.symbols().get(symbol)?;
+            let kind = match owner.kind() {
+                SymbolKind::Theorem => "theorem",
+                SymbolKind::Lemma => "lemma",
+                _ => continue,
+            };
+            let declaration = arena.arena().node(self.declaration(symbol).ok()?)?;
+            let range = source_range(declaration.origin()).ok()?;
+            let path = tokens(&entry.arena, id)
+                .ok()?
+                .into_iter()
+                .step_by(2)
+                .collect::<Vec<_>>();
+            if owner.visibility() != Visibility::Public
+                || range != source_range(owner.origin()).ok()?
+                || !visible.iter().any(|(_, module, export, access)| {
+                    summary_module(module) == *symbol.module()
+                        && export.origin_id == symbol.fqn().as_str()
+                        && export.declaration_kind == kind
+                        && export.visibility == "public"
+                        && export.proof_status.is_none()
+                        && export.source_range.start_byte == range.start as u64
+                        && export.source_range.end_byte == range.end as u64
+                        && (access == &path || (path.len() == 1 && access.last() == path.last()))
+                })
+            {
+                return None;
+            }
+            definitions.push((reference.site().range(), symbol.clone(), range));
+        }
+        Some(definitions)
+    }
+
     /// Only a citation to an exported terminating label can bind a contract.
     pub fn imported_algorithm_label(&self, site: Id) -> Result<&SymbolEntry, String> {
         let invalid = || "name.algorithm-label".to_owned();

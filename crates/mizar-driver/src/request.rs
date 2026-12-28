@@ -17,9 +17,230 @@ use mizar_session::{
     BuildRequestId, BuildSessionId, BuildSnapshot, BuildSnapshotId, DependencyArtifactRef,
     DiskSourceLoader, Hash, IdError, LoadedSource, ModulePath, NormalizedPath, PackageId,
     SessionIdAllocator, SnapshotError, SnapshotInput, SnapshotLease, SnapshotRegistry, SourceId,
-    SourceInput, SourceLoadError, SourceLoader, SourceOriginInput, SourceVersion, ToolchainInfo,
-    WorkspaceRoot,
+    SourceInput, SourceLoadError, SourceLoader, SourceOriginInput, SourceRange, SourceVersion,
+    ToolchainInfo, WorkspaceRoot,
 };
+
+/// Immutable editor locations, independent of verified artifacts and proof inputs.
+pub struct ImportedDefinitions {
+    buffers: Vec<(LoadedSource, SourceInput)>,
+    definitions: Vec<(
+        SourceRange,
+        mizar_resolve::resolved_ast::SymbolId,
+        SourceRange,
+    )>,
+    manifests: Vec<(std::path::PathBuf, Hash)>,
+    dependencies: HashMap<std::path::PathBuf, Arc<str>>,
+}
+
+impl ImportedDefinitions {
+    /// Capture exact open files from the locked Cargo inventory. The locked Resolver
+    /// witnesses disk sources, so an unsaved overlay cannot stand in for its input.
+    pub fn publish(
+        workspace: WorkspaceRoot,
+        buffers: impl Iterator<Item = SourceOriginInput>,
+    ) -> Option<Self> {
+        use mizar_build::planner::default_runtime_hash;
+        use mizar_resolve::{
+            imports::{LockedWorkspace, ModuleResolver},
+            resolved_ast::ModuleId,
+        };
+        use mizar_session::{InMemorySessionIdAllocator, hash_text};
+        use std::{collections::BTreeMap, path::Path};
+
+        let locked = LockedWorkspace::read(&workspace, None).ok()?;
+        let root = Path::new(workspace.as_str());
+        let mut manifests = Vec::new();
+        let mut inventory = HashMap::new();
+        for package in locked.packages().values() {
+            if !package.root.starts_with(root) {
+                return None;
+            }
+            manifests.push((
+                package.root.clone(),
+                default_runtime_hash(&package.root, None)?,
+            ));
+            for file in &package.files {
+                let path = package.root.join(&file.normalized_path);
+                if inventory.insert(path, (package, file)).is_some() {
+                    return None;
+                }
+            }
+        }
+        let mut sources = Vec::new();
+        for origin in buffers {
+            let SourceOriginInput::OpenBuffer { uri, .. } = &origin else {
+                return None;
+            };
+            let path = mizar_session::source::file_path_from_document_uri(uri)?;
+            let (package, file) = inventory.remove(&path)?;
+            let loader = DiskSourceLoader::new(&package.root);
+            let input = SourceInput {
+                package_id: package.package_id.clone(),
+                module_path: ModulePath::new(crate::cli::module_path_from_source_relative(file)?),
+                normalized_path: loader.normalize_open_buffer_uri(uri).ok()?,
+                edition: package.edition.clone(),
+                origin,
+            };
+            sources.push((loader, input));
+        }
+        let ids = InMemorySessionIdAllocator::new();
+        let registry = SnapshotRegistry::new();
+        let (snapshot, _lease, buffers) = registry
+            .load_snapshot(
+                ids.next_request_id().ok()?,
+                (
+                    workspace.clone(),
+                    vec![],
+                    hash_text(&std::fs::read_to_string(root.join("Cargo.lock")).ok()?),
+                    ToolchainInfo::new(env!("CARGO_PKG_VERSION")),
+                    default_runtime_hash(root, None)?,
+                ),
+                sources,
+            )
+            .ok()?;
+        let mut definitions = Vec::new();
+        let mut dependencies = HashMap::new();
+        for (source, _) in &buffers {
+            let entry = ModuleId::new(source.package_id.clone(), source.module_path.clone());
+            let Ok(graph) = ModuleResolver::load(
+                &workspace,
+                &entry,
+                source.source_hash,
+                snapshot.id,
+                &ids,
+                &BTreeMap::new(),
+            ) else {
+                continue;
+            };
+            let Some(rows) = graph.imported_theorem_definitions() else {
+                continue;
+            };
+            if rows.is_empty() {
+                continue;
+            }
+            // Rebind ranges only across identical raw inputs, including every
+            // forwarding module. A disk-only source can never be a jump endpoint.
+            let mut captured = HashMap::new();
+            for view in graph.import_views() {
+                let module = view.module();
+                let unit = graph.source(module)?.0.source_context()?;
+                let (key, package) = locked
+                    .packages()
+                    .iter()
+                    .find(|(_, p)| &p.package_id == module.package())?;
+                let summary = if module == &entry {
+                    graph.summary()
+                } else {
+                    graph.imports().summaries().iter().find(|s| {
+                        s.module.package_id == module.package().as_str()
+                            && s.module.module_path == module.path().as_str()
+                    })?
+                };
+                if summary.module.package_version.as_deref() != Some(&key.version.to_string())
+                    || summary.source_hash != unit.source_hash
+                    || unit.edition != package.edition
+                    || package.root.join(unit.normalized_path.as_str()) != unit.file_path
+                    || unit.loading_map.is_some()
+                {
+                    return None;
+                }
+                if let Some((loaded, input)) = buffers.iter().find(|(loaded, _)| {
+                    loaded.package_id == unit.package_id && loaded.module_path == unit.module_path
+                }) {
+                    let SourceOriginInput::OpenBuffer { text, .. } = &input.origin else {
+                        return None;
+                    };
+                    if text != &unit.source_text
+                        || loaded.source_hash != unit.source_hash
+                        || loaded.normalized_path != unit.normalized_path
+                    {
+                        return None;
+                    }
+                    captured.insert(unit.source_id, loaded.source_id);
+                } else if dependencies
+                    .insert(unit.file_path.clone(), unit.source_text.clone())
+                    .is_some_and(|previous| previous != unit.source_text)
+                {
+                    return None;
+                }
+            }
+            for (mut site, owner, mut target) in rows {
+                site.source_id = *captured.get(&site.source_id)?;
+                if let Some(id) = captured.get(&target.source_id) {
+                    target.source_id = *id;
+                    definitions.push((site, owner, target));
+                }
+            }
+        }
+        if definitions.is_empty()
+            || LockedWorkspace::read(&workspace, None).ok()?.packages() != locked.packages()
+        {
+            return None;
+        }
+        let publication = Self {
+            buffers,
+            definitions,
+            manifests,
+            dependencies,
+        };
+        publication.current().then_some(publication)
+    }
+
+    /// Revalidate non-editor inputs. Open document changes invalidate the whole
+    /// publication in the host, including changes to an intermediate re-export.
+    fn current(&self) -> bool {
+        self.manifests.iter().all(|(root, digest)| {
+            mizar_build::planner::default_runtime_hash(root, None) == Some(*digest)
+        }) && self.dependencies.iter().all(|(path, text)| {
+            path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+                && path.canonicalize().ok().as_ref() == Some(path)
+                && std::fs::read(path).ok().as_deref() == Some(text.as_bytes())
+        })
+    }
+
+    /// Select one half-open citation in the original saved text. Return only
+    /// the associated OpenBuffer and its range, never a compiler symbol table.
+    pub fn definition(
+        &self,
+        uri: &str,
+        byte: usize,
+        is_current: impl Fn(&str, i64, &str) -> bool,
+    ) -> Option<(&LoadedSource, &SourceOriginInput, SourceRange)> {
+        let mut source_id = None;
+        for (loaded, input) in &self.buffers {
+            let SourceOriginInput::OpenBuffer {
+                uri: original,
+                actual_version,
+                text,
+                ..
+            } = &input.origin
+            else {
+                return None;
+            };
+            if !is_current(original, *actual_version, text) {
+                return None;
+            }
+            if original == uri {
+                source_id = Some(loaded.source_id);
+            }
+        }
+        let source_id = source_id?;
+        let mut hits = self.definitions.iter().filter(|(site, _, _)| {
+            site.source_id == source_id && (site.start..site.end).contains(&byte)
+        });
+        let (_, owner, target) = hits.next()?;
+        if hits.next().is_some() || !self.current() {
+            return None;
+        }
+        let (source, input) = self.buffers.iter().find(|(source, _)| {
+            source.source_id == target.source_id
+                && &source.package_id == owner.module().package()
+                && &source.module_path == owner.module().path()
+        })?;
+        Some((source, &input.origin, *target))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildRequestDraft {

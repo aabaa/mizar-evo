@@ -18,6 +18,31 @@ impl Server {
         uri: &str,
         position: LspPosition,
     ) -> Option<Value> {
+        if let Some(publication) = &self.imported_definitions {
+            if self.shutdown || self.exit_code.is_some() {
+                return None;
+            }
+            let byte = super::completion::byte_offset(self.document(uri)?.1, position)?;
+            let (loaded, origin, target) =
+                publication.definition(uri, byte, |uri, version, text| {
+                    self.document(uri)
+                        .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
+                })?;
+            let SourceOriginInput::OpenBuffer { uri, .. } = origin else {
+                return None;
+            };
+            let range = lsp_range_from_open_buffer(
+                &loaded.line_map,
+                loaded.loading_map.as_ref(),
+                origin,
+                target,
+            )
+            .ok()?;
+            return Some(json!({"uri":uri,"range":{
+                "start":{"line":range.start.line,"character":range.start.character},
+                "end":{"line":range.end.line,"character":range.end.character}
+            }}));
+        }
         let (snapshot, freshness) = self.lsp_snapshot(driver, snapshots)?;
         if freshness != LspSnapshotFreshness::Current {
             return None;

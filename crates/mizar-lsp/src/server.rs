@@ -47,6 +47,7 @@ pub struct Server {
     native_open_buffers: Option<std::sync::Arc<NativeOpenBufferSnapshot>>,
     diagnostic_overlays: BTreeMap<(String, i32), std::sync::Arc<LspDiagnosticOverlay>>,
     lsp_snapshot: Option<std::sync::Arc<LspSnapshot>>,
+    imported_definitions: Option<mizar_driver::request::ImportedDefinitions>,
     ranged_diagnostics: Option<std::sync::Arc<RangedDiagnosticPublication>>,
     pending_non_range_clear: std::sync::Mutex<Option<String>>,
     build_bridge: Option<build_bridge::BuildBridge>,

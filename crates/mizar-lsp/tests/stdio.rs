@@ -1482,3 +1482,187 @@ fn offline_doc_rechecks_unimported_dependency_source_before_publish() {
     assert!(page.is_file() && !stage.exists());
     assert_eq!(fs::read(sibling).unwrap(), original);
 }
+
+#[cfg(target_os = "linux")]
+fn navigation_workspace() -> (Process, String, String, String) {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("atlas");
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let client = "import past.portal as Early, future.portal as Late;\ntheorem Trace: 0 = 0 by Early.Bearing, Late.Bearing;\n";
+    let mut documents = vec![(uri("src/chart.miz"), client)];
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "atlas",
+            "0.3.0",
+            "[workspace]\nexclude=['one','two']\n[dependencies]\npast={package='compass',path='one'}\nfuture={package='compass',path='two'}",
+        ),
+        ("one", "compass", "1.0.0", ""),
+        ("two", "compass", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if dir.is_empty() {
+            fs::write(package.join("src/chart.miz"), client).unwrap();
+            continue;
+        }
+        fs::write(
+            package.join("src/portal.miz"),
+            "import .relay as Gate; export Gate;",
+        )
+        .unwrap();
+        fs::write(
+            package.join("src/relay.miz"),
+            "import .pole as P, .other as O; export P;",
+        )
+        .unwrap();
+        fs::write(
+            package.join("src/other.miz"),
+            "theorem Omitted: 0 = 0 proof thus 0 = 0; end;",
+        )
+        .unwrap();
+        let owner = if dir == "one" {
+            ":: north 🌐\nprivate theorem Hidden: 0 = 0 proof thus 0 = 0; end;\nlemma Bearing: 0 = 0 proof thus 0 = 0 by Hidden; end;\n"
+        } else {
+            "theorem Bearing: 0 = 0 proof thus 0 = 0; end;\n"
+        };
+        fs::write(package.join("src/pole.miz"), owner).unwrap();
+        documents.push((uri(&format!("{dir}/src/pole.miz")), owner));
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='atlas'\nversion='0.3.0'\ndependencies=['compass 1.0.0','compass 2.0.0']\n[[package]]\nname='compass'\nversion='1.0.0'\n[[package]]\nname='compass'\nversion='2.0.0'\n").unwrap();
+    editor.initialize(json!(format!("file://{}", root.display())));
+    for (uri, text) in &documents {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri,"languageId":"mizar","version":4,"text":text}
+            }}),
+        ));
+    }
+    editor.assert_silent();
+    (
+        editor,
+        documents[0].0.clone(),
+        documents[1].0.clone(),
+        documents[2].0.clone(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn imported_location(editor: &mut Process, uri: &str, character: u32) -> Value {
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","id":23,"method":"textDocument/definition","params":{
+            "textDocument":{"uri":uri},"position":{"line":1,"character":character}
+        }}),
+    ));
+    let response = editor.response();
+    assert_eq!(response["id"], 23);
+    response.get("result").unwrap().clone()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_definition_forwarded_lemma() {
+    let (mut editor, client, early, _) = navigation_workspace();
+    assert_eq!(
+        imported_location(&mut editor, &client, 30),
+        json!({"uri":early,"range":{
+            "start":{"line":2,"character":0},"end":{"line":2,"character":53}
+        }})
+    );
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_definition_versions_and_stale_owner() {
+    let (mut editor, client, early, late) = navigation_workspace();
+    let location = imported_location(&mut editor, &client, 24);
+    assert_eq!(location["uri"], early);
+    assert_eq!(location["range"]["end"], json!({"line":2,"character":53}));
+    assert_eq!(imported_location(&mut editor, &client, 37), Value::Null);
+    assert_eq!(
+        imported_location(&mut editor, &client, 50),
+        json!({"uri":late,"range":{
+            "start":{"line":0,"character":0},"end":{"line":0,"character":45}
+        }})
+    );
+    assert_eq!(imported_location(&mut editor, &client, 51), Value::Null);
+
+    editor.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+        "textDocument":{"uri":late,"version":5},"contentChanges":[{"text":":: moved\ntheorem Bearing: 0 = 0 proof thus 0 = 0; end;\n"}]
+    }})));
+    assert_eq!(imported_location(&mut editor, &client, 44), Value::Null);
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, &client, 44), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_definition_visibility_and_caller_edits() {
+    let (mut editor, client, early, _) = navigation_workspace();
+    let root = editor.root.join("atlas");
+    let omitted = root.join("one/src/other.miz");
+    editor.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":format!("file://{}",omitted.display()),"languageId":"mizar","version":2,"text":fs::read_to_string(&omitted).unwrap()}
+    }})));
+    for (i, label) in [
+        "Early.Hidden",
+        "Early.Omitted",
+        "Bearing",
+        "Gate.Bearing",
+        "Early.Bearing",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let text = format!(
+            "import past.portal as Early, future.portal as Late;\ntheorem Route: 0 = 0 by {label};\n"
+        );
+        fs::write(root.join("src/chart.miz"), &text).unwrap();
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":5+i},"contentChanges":[{"text":text}]
+            }}),
+        ));
+        editor.assert_silent();
+        let result = imported_location(&mut editor, &client, 29);
+        if *label == "Early.Bearing" {
+            assert_eq!(result["uri"], early);
+        } else {
+            assert_eq!(result, Value::Null, "{label}");
+        }
+    }
+    editor.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+        "textDocument":{"uri":client,"version":10},"contentChanges":[{"text":":: no citation\n"}]
+    }})));
+    assert_eq!(imported_location(&mut editor, &client, 29), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_definition_requires_current_forwarding_and_open_target() {
+    let (mut editor, client, early, late) = navigation_workspace();
+    assert_eq!(imported_location(&mut editor, &client, 31)["uri"], early);
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":early}
+        }}),
+    ));
+    assert_eq!(imported_location(&mut editor, &client, 31), Value::Null);
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, &client, 31), Value::Null);
+    assert_eq!(imported_location(&mut editor, &client, 46)["uri"], late);
+    fs::write(
+        editor.root.join("atlas/two/src/relay.miz"),
+        "import .pole as P, .other as O; export O;",
+    )
+    .unwrap();
+    assert_eq!(imported_location(&mut editor, &client, 46), Value::Null);
+    editor.shutdown();
+}
