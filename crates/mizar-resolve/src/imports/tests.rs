@@ -2133,6 +2133,347 @@ mod original_metadata {
         TextRange::new(start, start + needle.len())
     }
 
+    const BASE: &str = "isles/depot.miz";
+    const DEPOT: &str = ":: 倉庫\n\
+        definition public struct CrateBox where field cargo -> set; end; end;
+        definition let b be CrateBox;
+          private func Keep: hideBox(b) -> CrateBox equals b;
+          public func Unpack: unpackBox(b) -> set equals b.cargo;
+        end;
+        private theorem Inside: for v being CrateBox holds v = v by Unchecked;";
+
+    #[test]
+    fn collection_lexical_locations() {
+        use mizar_lexer::UserSymbolKind::{Functor, Structure};
+        let files = originals(&[(BASE, DEPOT)]);
+        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[])).unwrap();
+        assert_eq!(locals.len(), 3);
+        for (rank, (name, kind, arity)) in [
+            ("CrateBox", Structure, 0),
+            ("hideBox", Functor, 1),
+            ("unpackBox", Functor, 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = span(DEPOT, name);
+            let shape = &locals[&at.start];
+            assert_eq!(shape.spelling, name);
+            assert_eq!(shape.source_module.as_str(), BASE);
+            assert_eq!(
+                shape.symbol_id.as_str(),
+                format!("{BASE}#local:{rank}:{name}")
+            );
+            assert_eq!(shape.kind, kind);
+            assert_eq!(shape.arity, mizar_lexer::UserSymbolArity::exact(arity));
+            assert!(ast.token_views().any(|v| v.range()
+                == SourceRange {
+                    source_id: files[BASE].0,
+                    start: at.start,
+                    end: at.end
+                }));
+        }
+    }
+
+    #[test]
+    fn intake_metadata_has_original_sites_and_distinct_result_domains() {
+        let files = originals(&[(BASE, DEPOT)]);
+        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[])).unwrap();
+        let rows = comparison_declarations(BASE, DEPOT, &ast, locals, &[]).unwrap();
+        let [layout, keep, unpack, inside] = rows.as_slice() else {
+            panic!("expected a Structure, two functions and one theorem");
+        };
+        let at = |needle: &str| {
+            let r = span(DEPOT, needle);
+            SourceRange {
+                source_id: files[BASE].0,
+                start: r.start,
+                end: r.end,
+            }
+        };
+        assert_eq!(layout.name, at("CrateBox"));
+        assert_eq!(
+            layout.range,
+            at("struct CrateBox where field cargo -> set; end;")
+        );
+        let owner = &layout.symbol.as_ref().unwrap().1.symbol_id;
+        assert_eq!(owner.as_str(), "isles/depot.miz#local:0:CrateBox");
+        assert_eq!(keep.name, at("Keep"));
+        assert_eq!(keep.private, Some(at("private")));
+        assert_eq!(keep.symbol.as_ref().unwrap().0, at("hideBox(b)"));
+        assert_eq!(
+            keep.range,
+            at("func Keep: hideBox(b) -> CrateBox equals b;")
+        );
+        let parameter = at("be CrateBox");
+        let result = at("-> CrateBox");
+        let arg = (
+            SourceRange {
+                start: parameter.start + 3,
+                ..parameter
+            },
+            Some(owner.clone()),
+        );
+        assert_eq!(
+            keep.domains,
+            [
+                arg.clone(),
+                (
+                    SourceRange {
+                        start: result.start + 3,
+                        ..result
+                    },
+                    Some(owner.clone())
+                )
+            ]
+        );
+        assert_eq!(unpack.name, at("Unpack"));
+        assert_eq!(unpack.private, None);
+        assert_eq!(unpack.symbol.as_ref().unwrap().0, at("unpackBox(b)"));
+        let value = at("set equals");
+        assert_eq!(
+            unpack.domains,
+            [
+                arg,
+                (
+                    SourceRange {
+                        end: value.start + 3,
+                        ..value
+                    },
+                    None
+                )
+            ]
+        );
+        assert_eq!(inside.name, at("Inside"));
+        assert_eq!(
+            inside.range,
+            at("theorem Inside: for v being CrateBox holds v = v by Unchecked;")
+        );
+        assert!(inside.symbol.is_none() && inside.private.is_some());
+        assert_eq!(inside.formula, Some(at("for v being CrateBox holds v = v")));
+    }
+
+    #[test]
+    fn nullary_functor_retains_head_and_structure_result() {
+        let text = ":: 原点\ndefinition struct Point where field coord -> set; end; end;
+            definition func Origin: origin -> Point means it.coord = {}; end;";
+        let files = originals(&[(BASE, text)]);
+        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[])).unwrap();
+        let rows = comparison_declarations(BASE, text, &ast, locals, &[]).unwrap();
+        let [point, origin] = rows.as_slice() else {
+            panic!("expected Point and Origin");
+        };
+        let (head, shape) = origin.symbol.as_ref().unwrap();
+        assert_eq!(&text[head.start..head.end], "origin");
+        assert_eq!(shape.symbol_id.as_str(), "isles/depot.miz#local:1:origin");
+        assert_eq!(shape.arity, mizar_lexer::UserSymbolArity::exact(0));
+        let [(result, domain)] = origin.domains.as_slice() else {
+            panic!("expected only the result");
+        };
+        assert_eq!(result.start, text.rfind("Point").unwrap());
+        assert_eq!(
+            domain.as_ref(),
+            Some(&point.symbol.as_ref().unwrap().1.symbol_id)
+        );
+    }
+
+    #[test]
+    fn nullary_functor_does_not_hide_invalid_declarations() {
+        let law = "definition let t be set; pred Blank: blank(t) means t = emptyMark; end;";
+        let constant = "definition func EmptyMark: emptyMark -> set equals {}; end;";
+        let check = |text: &str| {
+            compare_original_predicate_owner(
+                TREE,
+                &originals(&[(BASE, text)]),
+                &[module(BASE, text, &[])],
+                (BASE, "Blank", span(text, "blank(t)")),
+                &[],
+            )
+        };
+        check(&format!("{constant} {law}")).unwrap();
+        let omitted = "func Lost: lostMark -> set equals s;";
+        let unknown = "attr Yellow: s is yellow means s = s;";
+        for decl in [omitted, unknown] {
+            let text = format!("{constant} definition let s be set; {decl} end; {law}");
+            let r = span(&text, decl);
+            assert_eq!(
+                check(&text).unwrap_err(),
+                format!("{BASE}[{}..{}]: unsupported declaration", r.start, r.end)
+            );
+        }
+        let text = format!(
+            "definition private struct Seal where field tag -> set; end; end;
+            definition func Stamp: stamp -> Seal means it.tag = {{}}; end; {constant} {law}"
+        );
+        let start = text.rfind("Seal").unwrap();
+        assert_eq!(
+            check(&text).unwrap_err(),
+            format!(
+                "{BASE}[{start}..{}]: private Structure in public signature",
+                start + 4
+            )
+        );
+    }
+
+    const STATION: &str = "isles/bay.miz";
+    const BAY: &str = ":: 荷物\nimport .depot as Store;
+        definition let c be CrateBox; let x be set;
+          pred LoadLaw: loadedBox(c,x) means unpackBox(c) = x;
+        end;";
+    const TRIP: &str = "isles/arrival.miz";
+    const ARRIVAL: &str = ":: 着港\nimport .bay as Port, .depot as Stock;
+        definition let b be CrateBox; private func Keep: hideBox(b) -> CrateBox equals b; end;
+        public theorem Inside: for w being CrateBox, y being set st loadedBox(w,y)
+        holds w.cargo = y proof let t be CrateBox; let z be set;
+        assume loadedBox(t,z); thus t.cargo = z by Unchecked; end;";
+
+    fn intake(depot: &str, bay: &str, call: &str) -> Result<(), String> {
+        let files = originals(&[(TRIP, ARRIVAL), (STATION, bay), (BASE, depot)]);
+        let imports = [
+            (span(ARRIVAL, ".bay as Port"), ".bay", Some("Port"), STATION),
+            (
+                span(ARRIVAL, ".depot as Stock"),
+                ".depot",
+                Some("Stock"),
+                BASE,
+            ),
+        ];
+        let from = [(span(bay, ".depot as Store"), ".depot", Some("Store"), BASE)];
+        compare_original_predicate_owner(
+            TREE,
+            &files,
+            &[
+                module(TRIP, ARRIVAL, &imports),
+                module(STATION, bay, &from),
+                module(BASE, depot, &[]),
+            ],
+            (STATION, "LoadLaw", span(bay, "loadedBox(c,x)")),
+            &[(TRIP, span(ARRIVAL, call))],
+        )
+    }
+
+    #[test]
+    fn intake_direct_public_shapes_and_private_names_in_dependency_order() {
+        intake(DEPOT, BAY, "loadedBox(w,y)").unwrap();
+        let r = span(ARRIVAL, "loadedBox(t,z)");
+        assert_eq!(
+            intake(DEPOT, BAY, "loadedBox(t,z)").unwrap_err(),
+            format!("{TRIP}[{}..{}]: missing application", r.start, r.end)
+        );
+    }
+
+    #[test]
+    fn intake_refuses_private_structure_outside_owner() {
+        let depot =
+            ":: 非公開\ndefinition private struct CrateBox where field cargo -> set; end; end;
+            definition let b be CrateBox; private func Hold: holdBox(b) -> CrateBox equals b; end;";
+        let r = span(BAY, "CrateBox");
+        assert_eq!(
+            intake(depot, BAY, "loadedBox(w,y)").unwrap_err(),
+            format!(
+                "{STATION}[{}..{}]: unknown or ambiguous Structure",
+                r.start, r.end
+            )
+        );
+    }
+
+    #[test]
+    fn intake_refuses_private_result_in_public_signature() {
+        let depot = ":: 内部\ndefinition private struct Hidden where field slot -> set; end; end;
+            definition let x be set; public func Pack: packBox(x) -> Hidden means it.slot = x; end;";
+        let r = span(depot, "-> Hidden");
+        assert_eq!(
+            intake(depot, BAY, "loadedBox(w,y)").unwrap_err(),
+            format!(
+                "{BASE}[{}..{}]: private Structure in public signature",
+                r.start + 3,
+                r.end
+            )
+        );
+    }
+
+    #[test]
+    fn intake_refuses_nested_field_at_type() {
+        let depot = format!(
+            "{DEPOT}\n:: 容器\ndefinition struct Pallet where field inner -> CrateBox; end; end;"
+        );
+        let start = depot.rfind("CrateBox").unwrap();
+        assert_eq!(
+            intake(&depot, BAY, "loadedBox(w,y)").unwrap_err(),
+            format!("{BASE}[{start}..{}]: unsupported field type", start + 8)
+        );
+    }
+
+    #[test]
+    fn intake_refuses_unhandled_declarations_at_original_bytes() {
+        for (extra, decl) in [
+            (
+                "lemma Other: for k being set holds k = k;",
+                "lemma Other: for k being set holds k = k;",
+            ),
+            (
+                "definition let z be set; attr Full: z is stocked means z = z; end;",
+                "attr Full: z is stocked means z = z;",
+            ),
+        ] {
+            let depot = format!("{DEPOT}\n:: 未対応\n{extra}");
+            let r = span(&depot, decl);
+            assert_eq!(
+                intake(&depot, BAY, "loadedBox(w,y)").unwrap_err(),
+                format!("{BASE}[{}..{}]: unsupported declaration", r.start, r.end)
+            );
+        }
+    }
+
+    #[test]
+    fn collection_boundary_unknown_head_is_never_an_empty_module() {
+        let law = "definition let k be set; pred Mark: marked(k) means k = k; end;";
+        for text in [
+            ":: 風\nmystery;",
+            ":: 雨\nmystery; theorem Rain: for i being set holds i = i;",
+        ] {
+            let files = originals(&[(BASE, law), (TRIP, text)]);
+            let r = span(text, "mystery");
+            assert_eq!(
+                compare_original_predicate_owner(
+                    TREE,
+                    &files,
+                    &[module(BASE, law, &[]), module(TRIP, text, &[])],
+                    (BASE, "Mark", span(law, "marked(k)")),
+                    &[]
+                )
+                .unwrap_err(),
+                format!("{TRIP}[{}..{}]: unsupported declaration", r.start, r.end)
+            );
+        }
+    }
+
+    #[test]
+    fn collection_boundary_shadowed_header_preserves_source_refusal() {
+        let law = ":: 標識\ndefinition let k be set; func Tag: tagOf(k) -> set equals k;
+            pred Tagged: hasTag(k) means tagOf(k) = k; end;";
+        let clause = ".depot as Signs";
+        let check = |client: &str| {
+            let files = originals(&[(BASE, law), (TRIP, client)]);
+            let imports = [(span(client, clause), ".depot", Some("Signs"), BASE)];
+            compare_original_predicate_owner(
+                TREE,
+                &files,
+                &[module(TRIP, client, &imports), module(BASE, law, &[])],
+                (BASE, "Tagged", span(law, "hasTag(k)")),
+                &[(TRIP, span(client, "hasTag(v)"))],
+            )
+        };
+        check("import .depot as Signs; private theorem CheckTag: for v being set holds hasTag(v);")
+            .unwrap();
+        let shadow = "import .depot as Signs; definition let hasTag,v be set;
+            pred Marked: isMarked(v) means hasTag(v); end;";
+        assert_eq!(
+            check(shadow).unwrap_err(),
+            format!("{TRIP}: invalid source")
+        );
+    }
+
     fn originals<'a>(files: &[(&'a str, &'a str)]) -> BTreeMap<&'a str, (SourceId, &'a str)> {
         let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
             "mizar-session-build-snapshot-v1:{}",

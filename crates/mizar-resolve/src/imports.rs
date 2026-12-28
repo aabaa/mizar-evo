@@ -321,38 +321,45 @@ fn comparison_syntax(
     path: &str,
     (source_id, text): (SourceId, &str),
     dependencies: Option<&[mizar_lexer::ModuleLexicalSummary]>,
-) -> Option<(
-    SurfaceAst,
-    BTreeMap<usize, mizar_lexer::ExportedSymbolShape>,
-)> {
+) -> Result<
+    (
+        SurfaceAst,
+        BTreeMap<usize, mizar_lexer::ExportedSymbolShape>,
+    ),
+    String,
+> {
     use mizar_frontend::lexing::{TokenizeRequest, tokenize};
     use mizar_frontend::parsing::{MizarParserSeam, ParseRequest, ParserInputs, ParserSeam};
     use mizar_frontend::preprocess::{
         LexicalSourceMap, LexicalText, PreprocessedSource, lexical_hash,
     };
     use mizar_frontend::span_bridge::SpanBridge;
+    let invalid = || format!("{path}: invalid source");
     let mut raw = mizar_lexer::preprocess_source_for_lexing(text);
     if !raw.diagnostics.is_empty() {
-        return None;
+        return Err(invalid());
     }
     if dependencies.is_none() {
-        let scan =
-            mizar_lexer::scan_import_prelude(&mizar_lexer::scan_raw(&raw.lexical_text).ok()?);
+        let scan = mizar_lexer::scan_import_prelude(
+            &mizar_lexer::scan_raw(&raw.lexical_text).map_err(|_| invalid())?,
+        );
         if !scan.diagnostics.is_empty() {
-            return None;
+            return Err(invalid());
         }
         let end = if scan.imports.is_empty() {
             0
         } else {
             raw.preprocess_map
                 .source_ranges_for_lexical(mizar_lexer::SourceSpan::new(
-                    scan.end.checked_sub(1)?,
+                    scan.end.checked_sub(1).ok_or_else(invalid)?,
                     scan.end,
-                ))?
-                .last()?
+                ))
+                .ok_or_else(invalid)?
+                .last()
+                .ok_or_else(invalid)?
                 .end
         };
-        raw = mizar_lexer::preprocess_source_for_lexing(text.get(..end)?);
+        raw = mizar_lexer::preprocess_source_for_lexing(text.get(..end).ok_or_else(invalid)?);
     }
     let mut bridge = SpanBridge::new();
     bridge
@@ -361,10 +368,10 @@ fn comparison_syntax(
             mizar_session::LineMap::new(source_id, text),
             None,
         )
-        .ok()?;
+        .map_err(|_| invalid())?;
     bridge
         .register_preprocess_map(source_id, &raw.lexical_text, raw.preprocess_map.clone())
-        .ok()?;
+        .map_err(|_| invalid())?;
     let lexical_text = LexicalText {
         text: raw.lexical_text.into(),
     };
@@ -389,40 +396,59 @@ fn comparison_syntax(
             module_id: s.module_id.clone(),
         })
         .collect::<Vec<_>>();
-    let env = mizar_lexer::build_lexical_environment(&imports, inputs).ok()?;
+    let env = mizar_lexer::build_lexical_environment(&imports, inputs).map_err(|_| invalid())?;
     let policy = ParserInputs::from_active_environment(mizar_session::Edition::new("2026"), &env);
     let plan = policy
         .string_required_positions
         .parser_lexing_plan(input.lexical_text.as_str());
     let request = TokenizeRequest::with_plan(&input, &env, plan)
         .with_current_module(mizar_lexer::ModuleId::new(path));
-    let tokens = tokenize(request, &bridge).ok()?;
+    let tokens = tokenize(request, &bridge).map_err(|_| invalid())?;
     let output = MizarParserSeam.parse(ParseRequest::new(&tokens, policy));
-    let ast = output.ast?;
-    if !(tokens.diagnostics.is_empty()
-        && output.diagnostics.is_empty()
-        && !ast
+    if let Some(d) = output.diagnostics.first()
+        && d.code == mizar_syntax::SyntaxDiagnosticCode::UnexpectedTopLevelToken
+    {
+        return Err(comparison_error(path, d.primary, "unsupported declaration"));
+    }
+    let ast = output.ast.ok_or_else(invalid)?;
+    // With no recognized item start the parser can produce an expression
+    // and an empty item list. Only a genuinely tokenless module is empty.
+    if let Some(first) = tokens.tokens.first()
+        && ast
+            .node_views()
+            .find_map(|v| v.as_item_list())
+            .is_none_or(|v| v.children().is_empty())
+    {
+        return Err(comparison_error(
+            path,
+            first.span,
+            "unsupported declaration",
+        ));
+    }
+    if !tokens.diagnostics.is_empty()
+        || !output.diagnostics.is_empty()
+        || ast
             .node_views()
             .any(|n| n.is_recovered() || n.as_recovery().is_some())
-        && ast.token_views().all(|n| {
+        || !ast.token_views().all(|n| {
             let r = n.range();
             text.get(r.start..r.end) == n.as_token().map(|t| t.text.as_ref())
-        }))
+        })
     {
-        return None;
+        return Err(invalid());
     }
     let mut locals = BTreeMap::new();
     for local in tokens.local_declarations.user_symbols {
         let mapped = bridge
             .lexical_span(source_id, local.declared_at.into())
-            .ok()?;
+            .map_err(|_| invalid())?;
         let r = mapped.primary;
         if mapped.kind != mizar_session::MappedSourceRangeKind::Exact
-            || local.kind != mizar_lexer::UserSymbolKind::Predicate
+            || local.source_module.as_str() != path
             || text.get(r.start..r.end) != Some(&local.spelling)
             || locals.contains_key(&r.start)
         {
-            return None;
+            return Err(comparison_error(path, r, "invalid lexical declaration"));
         }
         locals.insert(
             r.start,
@@ -437,7 +463,237 @@ fn comparison_syntax(
             },
         );
     }
-    Some((ast, locals))
+    Ok((ast, locals))
+}
+
+fn comparison_error(path: &str, r: SourceRange, reason: &str) -> String {
+    format!("{path}[{}..{}]: {reason}", r.start, r.end)
+}
+
+// Keep original declaration identities separate from the public lexical input.
+// Theorems have a statement site, never a lexical symbol or a justification.
+struct OriginalDeclaration {
+    range: SourceRange,
+    name: SourceRange,
+    private: Option<SourceRange>,
+    symbol: Option<(SourceRange, mizar_lexer::ExportedSymbolShape)>,
+    formula: Option<SourceRange>,
+    // Parameter type sites in declaration order, then the functor result.
+    // None denotes precisely the built-in set.
+    domains: Vec<(SourceRange, Option<mizar_lexer::SymbolId>)>,
+}
+
+fn comparison_declarations(
+    path: &str,
+    text: &str,
+    ast: &SurfaceAst,
+    mut locals: BTreeMap<usize, mizar_lexer::ExportedSymbolShape>,
+    inputs: &[mizar_lexer::ModuleLexicalSummary],
+) -> Result<Vec<OriginalDeclaration>, String> {
+    use mizar_lexer::UserSymbolKind as S;
+    use mizar_syntax::SurfaceNodeKind as K;
+    let error = |r, reason: &str| comparison_error(path, r, reason);
+    let node = |id: &SurfaceNodeId| ast.node(*id).unwrap();
+    let spelling = |r: SourceRange| &text[r.start..r.end];
+    let mut structures = BTreeMap::new();
+    let mut private_types = BTreeSet::new();
+    let mut heads = BTreeSet::new();
+    for shape in inputs.iter().flat_map(|i| &i.exported_symbols) {
+        if shape.kind == S::Structure {
+            structures
+                .entry(shape.spelling.as_str())
+                .or_insert_with(BTreeSet::new)
+                .insert(shape.symbol_id.clone());
+        }
+        heads.insert(shape.spelling.clone());
+    }
+    let domain = |ty: &SurfaceNodeId,
+                  structures: &BTreeMap<&str, BTreeSet<mizar_lexer::SymbolId>>| {
+        let r = node(ty).range;
+        match spelling(r) {
+            "set" => Ok((r, None)),
+            name => structures
+                .get(name)
+                .filter(|ids| ids.len() == 1)
+                .map(|ids| (r, ids.first().cloned()))
+                .ok_or_else(|| error(r, "unknown or ambiguous Structure")),
+        }
+    };
+    let items = ast
+        .node_views()
+        .find_map(|v| v.as_item_list())
+        .ok_or_else(|| format!("{path}: no items"))?;
+    let mut rows = Vec::new();
+    let mut names = BTreeSet::new();
+    for item in items.child_views() {
+        let id = item.id();
+        let children = match (item.kind(), item.children()) {
+            (K::ImportItem, _) => continue,
+            (K::DefinitionBlockItem, [start, body @ .., end, semi])
+                if node(start).token_text() == Some("definition")
+                    && node(end).token_text() == Some("end")
+                    && node(semi).token_text() == Some(";") =>
+            {
+                body
+            }
+            _ => std::slice::from_ref(&id),
+        };
+        let mut parameters = Vec::new();
+        let mut binders = BTreeSet::new();
+        for child in children {
+            let mut decl = node(child);
+            let mut private = None;
+            if let (K::VisibleItem, [marker, inner]) = (&decl.kind, decl.children.as_slice()) {
+                match spelling(node(marker).range) {
+                    "public" => (),
+                    "private" => private = Some(node(marker).range),
+                    _ => return Err(error(decl.range, "unsupported visibility")),
+                }
+                decl = node(inner);
+            }
+            let range = decl.range;
+            let unsupported = || error(range, "unsupported declaration");
+            let mut result = None;
+            let (name, pattern, formula) = match (&decl.kind, decl.children.as_slice()) {
+                (K::DefinitionParameter, [_, segment, _]) => {
+                    let [vars @ .., be, ty] = node(segment).children.as_slice() else {
+                        return Err(unsupported());
+                    };
+                    if node(be).token_text() != Some("be") || vars.is_empty() {
+                        return Err(unsupported());
+                    }
+                    let ty = domain(ty, &structures)?;
+                    for var in vars.iter().step_by(2) {
+                        if !binders.insert(node(var).token_text().ok_or_else(unsupported)?) {
+                            return Err(error(node(var).range, "duplicate binder"));
+                        }
+                        parameters.push(ty.clone());
+                    }
+                    continue;
+                }
+                (K::TheoremItem, [role, name, colon, formula, ..])
+                    if node(role).token_text() == Some("theorem")
+                        && node(colon).token_text() == Some(":") =>
+                {
+                    (name, None, Some(node(formula).range))
+                }
+                (K::PredicateDefinition, [_, name, _, pat, _, formula, _]) => {
+                    (name, Some((pat, S::Predicate)), Some(node(formula).range))
+                }
+                (K::FunctorDefinition, [_, name, _, pat, _, ty, _, _, _]) => {
+                    result = Some(domain(ty, &structures)?);
+                    (name, Some((pat, S::Functor)), None)
+                }
+                (K::StructureDefinition, [_, pat, _, fields @ .., _, _])
+                    if parameters.is_empty()
+                        && node(pat).children.len() == 1
+                        && !fields.is_empty() =>
+                {
+                    let mut seen = BTreeSet::new();
+                    for field in fields {
+                        let field = node(field);
+                        let (K::StructureField, [_, name, _, ty, _]) =
+                            (&field.kind, field.children.as_slice())
+                        else {
+                            return Err(error(field.range, "unsupported member"));
+                        };
+                        if !seen.insert(node(name).token_text()) {
+                            return Err(error(node(name).range, "duplicate field"));
+                        }
+                        if spelling(node(ty).range) != "set" {
+                            return Err(error(node(ty).range, "unsupported field type"));
+                        }
+                    }
+                    (pat, Some((pat, S::Structure)), None)
+                }
+                _ => return Err(unsupported()),
+            };
+            let name = node(name).range;
+            if !names.insert(spelling(name)) {
+                return Err(error(name, "competing label"));
+            }
+            let mut row = OriginalDeclaration {
+                range,
+                name,
+                private,
+                symbol: None,
+                formula,
+                domains: parameters.iter().cloned().chain(result).collect(),
+            };
+            if let Some((pat, kind)) = pattern {
+                let pat = node(pat);
+                let r = pat.range;
+                let shape = locals
+                    .remove(&r.start)
+                    .ok_or_else(|| error(r, "missing lexical owner"))?;
+                if shape.kind != kind || !mizar_lexer::is_identifier(&shape.spelling) {
+                    return Err(error(r, "unsupported lexical head"));
+                }
+                if !heads.insert(shape.spelling.clone()) {
+                    let reason = if kind == S::Predicate {
+                        "competing predicate"
+                    } else {
+                        "competing declaration"
+                    };
+                    return Err(error(r, reason));
+                }
+                if kind == S::Structure {
+                    structures.insert(spelling(r), BTreeSet::from([shape.symbol_id.clone()]));
+                    if private.is_some() {
+                        private_types.insert(shape.symbol_id.clone());
+                    }
+                } else if kind == S::Functor
+                    && let [head] = pat.children.as_slice()
+                {
+                    if !binders.is_empty()
+                        || node(head).token_text() != Some(&shape.spelling)
+                        || shape.arity != mizar_lexer::UserSymbolArity::exact(0)
+                    {
+                        return Err(unsupported());
+                    }
+                } else {
+                    let [head, open, loci @ .., close] = pat.children.as_slice() else {
+                        return Err(unsupported());
+                    };
+                    let mut remaining = binders.clone();
+                    if node(head).token_text() != Some(&shape.spelling)
+                        || node(open).token_text() != Some("(")
+                        || node(close).token_text() != Some(")")
+                        || loci.len() + 1 != binders.len() * 2
+                        || usize::from(shape.arity.minimum) != binders.len()
+                        || shape.arity.maximum != Some(shape.arity.minimum)
+                        || loci.iter().enumerate().any(|(i, id)| {
+                            let word = node(id).token_text().unwrap_or_default();
+                            if i % 2 == 0 {
+                                !remaining.remove(word)
+                            } else {
+                                word != ","
+                            }
+                        })
+                    {
+                        return Err(format!("{path}: invalid source"));
+                    }
+                }
+                row.symbol = Some((r, shape));
+            }
+            if private.is_none()
+                && let Some((r, _)) = row
+                    .domains
+                    .iter()
+                    .find(|(_, ty)| ty.as_ref().is_some_and(|id| private_types.contains(id)))
+            {
+                return Err(error(*r, "private Structure in public signature"));
+            }
+            rows.push(row);
+        }
+    }
+    if let Some((&start, shape)) = locals.first_key_value() {
+        return Err(format!(
+            "{path}[{start}..{}]: unmatched lexical declaration",
+            start + shape.spelling.len()
+        ));
+    }
+    Ok(rows)
 }
 
 /// Compare a public prefix predicate (full path, label, pattern range) and
@@ -483,6 +739,7 @@ pub fn compare_original_predicate_owner(
     for module in modules {
         let path = module.path;
         let parsed = comparison_syntax(path, originals[path], None)
+            .ok()
             .and_then(|(ast, _)| ImportPathCandidate::from_surface_ast(&ast))
             .ok_or_else(|| format!("{path}: invalid prelude"))?;
         let mut aliases = BTreeMap::new();
@@ -568,87 +825,36 @@ pub fn compare_original_predicate_owner(
             .iter()
             .map(|p| lexical[p].clone())
             .collect::<Vec<_>>();
-        let (ast, mut locals) = comparison_syntax(path, originals[path], Some(&inputs))
-            .ok_or_else(|| format!("{path}: invalid source"))?;
+        let (ast, locals) = comparison_syntax(path, originals[path], Some(&inputs))?;
         if ImportPathCandidate::from_surface_ast(&ast).as_ref() != Some(&preludes[path]) {
             return Err(format!("{path}: inconsistent prelude"));
         }
         let mut public = Vec::new();
         let mut formulas = Vec::new();
         let text = originals[path].1;
-        let items = ast
-            .node_views()
-            .find_map(|v| v.as_item_list())
-            .ok_or_else(|| format!("{path}: no items"))?;
-        for item in items.child_views() {
-            match item.kind() {
-                K::ImportItem => continue,
-                K::TheoremItem => {
-                    let [role, name, _, formula, ..] = item.children() else {
-                        return Err(format!("{path}: unsupported theorem"));
-                    };
-                    if ast.node(*role).unwrap().token_text() != Some("theorem")
-                        || ast.node(*name).unwrap().token_text() == Some(label)
-                    {
-                        return Err(format!(
-                            "{path}[{}]: unsupported theorem or competing label",
-                            item.range().start
-                        ));
-                    }
-                    formulas.push(ast.node(*formula).unwrap().range);
-                    continue;
+        for row in comparison_declarations(path, text, &ast, locals, &inputs)? {
+            formulas.extend(row.formula);
+            let matches_label = &text[row.name.start..row.name.end] == label;
+            if let Some(marker) = row.private {
+                if matches_label && path == owner {
+                    return Err(comparison_error(path, marker, "non-public"));
                 }
-                K::DefinitionBlockItem => (),
-                _ => {
-                    return Err(format!("{path}[{}]: unsupported item", item.range().start));
-                }
+                continue;
             }
-            for mut node in item.child_views() {
-                if matches!(node.kind(), K::Token(_) | K::DefinitionParameter) {
-                    continue;
+            if let Some((r, shape)) = row.symbol {
+                let predicate = shape.kind == mizar_lexer::UserSymbolKind::Predicate;
+                if predicate && !heads.insert(shape.spelling.clone()) {
+                    return Err(comparison_error(path, r, "competing predicate"));
                 }
-                if let [marker, inner] = node.children()
-                    && node.kind() == &K::VisibleItem
-                {
-                    let r = ast.node(*marker).unwrap().range;
-                    if text.get(r.start..r.end) != Some("public") {
-                        return Err(format!("{path}[{}..{}]: non-public", r.start, r.end));
-                    }
-                    node = ast.node_view(*inner).unwrap();
+                if matches_label && predicate && r == selected {
+                    declared = Some((row.range.end, shape.spelling.clone()));
+                } else if matches_label {
+                    return Err(comparison_error(path, row.name, "competing label"));
                 }
-                let [_, name, _, pat, _, formula, _] = node.children() else {
-                    return Err(format!("{path}: unsupported definition"));
-                };
-                let pat = ast.node_view(*pat).unwrap();
-                if node.kind() != &K::PredicateDefinition || pat.kind() != &K::PredicatePattern {
-                    return Err(format!("{path}: unsupported declaration"));
-                }
-                let at = pat.range().start;
-                let Some(shape) = locals.remove(&at) else {
-                    return Err(format!("{path}[{at}]: missing lexical owner"));
-                };
-                if !mizar_lexer::is_identifier(&shape.spelling)
-                    || pat
-                        .child_views()
-                        .nth(1)
-                        .and_then(|v| v.as_token())
-                        .is_none_or(|t| t.text.as_ref() != "(")
-                    || !heads.insert(shape.spelling.clone())
-                {
-                    return Err(format!("{path}[{at}]: unsupported or competing predicate"));
-                }
-                if ast.node(*name).unwrap().token_text() == Some(label) {
-                    if pat.range() != selected {
-                        return Err(format!("{path}[{at}]: competing label"));
-                    }
-                    declared = Some((node.range().end, shape.spelling.clone()));
-                }
-                formulas.push(ast.node(*formula).unwrap().range);
                 public.push(shape);
+            } else if matches_label {
+                return Err(comparison_error(path, row.name, "competing label"));
             }
-        }
-        if !locals.is_empty() {
-            return Err(format!("{path}: unmatched lexical declaration"));
         }
         let input = mizar_lexer::ModuleLexicalSummary::from_exported_symbols(
             mizar_lexer::ModuleId::new(path),

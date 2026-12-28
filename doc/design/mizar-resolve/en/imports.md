@@ -87,10 +87,22 @@ byte SHA-256 inventory. Check the tree, full repository path, session text
 hash and distinct source IDs. Compare every ordered relative import and
 explicit alias with its parsed UTF-8 range. Derive the target from the
 importer's directory and reject missing paths, conflicting qualifiers and
-cycles before inspecting declarations. Support only a unique public prefix
-predicate, local or directly imported, with exact unqualified statement or
-definiens sites. Refuse unsupported visibility and forwarding.
-Pass only matched public lexical shapes to direct users in memory.
+cycles before inspecting declarations.
+
+In dependency order collect labeled prefix predicates and mathematical
+functors, plain Structures with distinct stored `set` fields, and ordinary
+theorem declarations (§§5.2, 9.1, 10.1, 16.2). Retain original name,
+declaration and pattern or statement ranges. Resolve bare parameter and
+result types to `set` or a unique earlier local or directly imported
+Structure identity. Keep private shapes local and refuse private Structure
+types in public signatures. Pass only matched public lexical shapes to
+direct users in memory. Reject unsupported declarations and nested fields
+at their original byte ranges.
+
+Select only a unique public prefix predicate, local or directly imported,
+with exact unqualified sites in theorem statements or predicate definientia.
+Exclude proof tails and forwarding. The checker owns
+[operand comparison](../../mizar-checker/en/source_sequent.md).
 This source comparison creates no package, locked resolver, published
 summary, proof or citation and checks neither argument domains nor guards.
 
