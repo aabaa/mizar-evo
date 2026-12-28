@@ -2352,6 +2352,251 @@ mod original_metadata {
         )
     }
 
+    const CHANNELS: &str = ":: 流路
+        definition struct Basin where field inlet -> set; field outlet -> set; end; end;
+        definition let y,w be set;
+          pred FlowLaw: flowTrace(w,y) means for k being set holds (k in w iff k in y); end;
+        definition let x be set; let p be Basin;
+          pred GateLaw: gateTrace(p,x) means ex w being set st flowTrace(w,x) &
+            (for k being set st k in w holds k in p.outlet); end;";
+    const ROUTE: &str = "import .depot;
+        open theorem RouteLaw: for w being Basin st gateTrace(w,w.inlet) holds
+          for k being set st k in w.inlet holds k in w.outlet;";
+
+    fn route_obligation(
+        channels: &str,
+        route: &str,
+        inspect: impl FnOnce(
+            &[LocatedExpression],
+            [&[OriginalBinding]; 3],
+            [&LocatedExpression; 2],
+            [&LocatedExpression; 2],
+            &LocatedExpression,
+        ),
+    ) -> Result<(), String> {
+        let files = originals(&[(BASE, channels), (STATION, route)]);
+        let edge = [(span(route, ".depot"), ".depot", None, BASE)];
+        let decl = |text: &str, prefix: &str| {
+            let start = text.find(prefix).unwrap();
+            TextRange::new(start, start + text[start..].find(';').unwrap() + 1)
+        };
+        compare_original_obligation(
+            TREE,
+            &files,
+            &[module(BASE, channels, &[]), module(STATION, route, &edge)],
+            [
+                (STATION, "RouteLaw", decl(route, "open theorem")),
+                (BASE, "GateLaw", decl(channels, "pred GateLaw")),
+                (BASE, "FlowLaw", decl(channels, "pred FlowLaw")),
+            ],
+            inspect,
+        )
+    }
+
+    #[test]
+    fn dg_route_obligation() {
+        use OriginalExpression as E;
+        let mut inspected = false;
+        route_obligation(
+            CHANNELS,
+            ROUTE,
+            |roots, [outer, witnesses, locals], [guard, condition], [exists, support], goal| {
+                inspected = true;
+                assert_eq!(roots.len(), 3);
+                assert_eq!((outer.len(), witnesses.len(), locals.len()), (1, 1, 1));
+                assert_ne!(outer[0].0.source_id, witnesses[0].0.source_id);
+                assert!(matches!(guard.1, E::Apply { .. }));
+                assert!(matches!(condition.1, E::Member(..)));
+                assert!(matches!(exists.1, E::Quantified { .. }));
+                assert!(matches!(support.1, E::Quantified { .. }));
+                assert!(matches!(goal.1, E::Member(..)));
+            },
+        )
+        .unwrap();
+        assert!(inspected);
+    }
+
+    #[test]
+    fn dg_scoped_projections() {
+        use OriginalExpression as E;
+        use mizar_syntax::{SurfaceFormulaConnective as C, SurfaceQuantifierKind as Q};
+        let channels = format!(
+            "{CHANNELS}
+            definition struct Canal where field pool -> Basin; end; end;"
+        );
+        let route = ROUTE
+            .replace("being Basin", "being Canal")
+            .replace("gateTrace(w,", "gateTrace(w.pool,")
+            .replace("w.inlet", "w.pool.inlet")
+            .replace("w.outlet", "w.pool.outlet");
+        let mut inspected = false;
+        route_obligation(
+            &channels,
+            &route,
+            |roots, [outer, witnesses, locals], [guard, local], [exists, support], goal| {
+                inspected = true;
+                let E::Apply {
+                    arguments,
+                    declaration,
+                    ..
+                } = &guard.1
+                else {
+                    panic!()
+                };
+                assert_eq!(declaration, &roots[1].0);
+                assert_eq!((arguments[0].0, arguments[1].0), (1, 0));
+                let E::Quantified {
+                    kind: Q::Existential,
+                    bindings,
+                    body,
+                    ..
+                } = &exists.1
+                else {
+                    panic!()
+                };
+                assert_eq!(bindings, witnesses);
+                let E::Binary((_, C::And), call, rest) = &body.1 else {
+                    panic!()
+                };
+                let E::Apply {
+                    arguments: nested,
+                    declaration,
+                    ..
+                } = &call.1
+                else {
+                    panic!()
+                };
+                assert_eq!(declaration, &roots[2].0);
+                assert_eq!((nested[0].0, nested[1].0), (1, 0));
+                assert!(matches!(&nested[0].2.1, E::Bound(b) if b == &witnesses[0]));
+                assert_eq!(nested[1].2.0, arguments[1].2.0);
+
+                let E::Group(all) = &rest.1 else { panic!() };
+                let E::Quantified {
+                    kind: Q::Universal,
+                    bindings: keys,
+                    condition: Some(test),
+                    body: out,
+                } = &all.1
+                else {
+                    panic!()
+                };
+                let E::Quantified {
+                    kind: Q::Universal,
+                    bindings: other,
+                    condition: None,
+                    body: group,
+                } = &support.1
+                else {
+                    panic!()
+                };
+                let E::Group(iff) = &group.1 else { panic!() };
+                let E::Binary((_, C::Iff), lhs, rhs) = &iff.1 else {
+                    panic!()
+                };
+                assert_ne!(keys, other);
+                assert_ne!(keys, locals);
+                for (expr, binder) in [(test, keys), (lhs, other)] {
+                    let E::Member(a, _, b) = &expr.1 else {
+                        panic!()
+                    };
+                    assert!(matches!(&a.1, E::Bound(x) if x == &binder[0]));
+                    assert!(matches!(&b.1, E::Bound(x) if x == &witnesses[0]));
+                }
+                for (expr, binder, ordinal, name) in [
+                    (out.as_ref(), keys.as_slice(), 1, "outlet"),
+                    (rhs, other, 0, "inlet"),
+                    (local, locals, 0, "inlet"),
+                    (goal, locals, 1, "outlet"),
+                ] {
+                    let E::Member(a, _, b) = &expr.1 else {
+                        panic!()
+                    };
+                    assert!(matches!(&a.1, E::Bound(x) if x == &binder[0]));
+                    let E::Field(receiver, field) = &b.1 else {
+                        panic!()
+                    };
+                    let E::Field(base, pool) = &receiver.1 else {
+                        panic!()
+                    };
+                    assert!(matches!(&base.1, E::Bound(x) if x == &outer[0]));
+                    assert_eq!(Some(&pool.owner), outer[0].1.1.as_ref());
+                    assert_eq!(pool.result.as_ref(), Some(&field.owner));
+                    assert_eq!((field.ordinal, &field.result), (ordinal, &None));
+                    assert_eq!(
+                        &channels[field.declaration.start..field.declaration.end],
+                        format!("field {name} -> set;")
+                    );
+                    assert_eq!(&channels[field.type_site.start..field.type_site.end], "set");
+                    assert_eq!(field.declaration.source_id, roots[1].0.source_id);
+                    let source = if field.selector.source_id == roots[0].0.source_id {
+                        &route
+                    } else {
+                        &channels
+                    };
+                    assert_eq!(&source[field.selector.start..field.selector.end], name);
+                }
+            },
+        )
+        .unwrap();
+        assert!(inspected);
+    }
+
+    #[test]
+    fn dg_missing_scope() {
+        let refuse = |path: &str, channels: &str, route: &str, reason: &str| {
+            let err = route_obligation(channels, route, |_, _, _, _, _| panic!()).unwrap_err();
+            assert!(err.starts_with(path) && err.ends_with(reason), "{err}");
+        };
+        for (missing, reason) in [
+            (" st gateTrace(w,w.inlet)", "missing universal guard"),
+            (" st k in w.inlet", "missing local guard"),
+        ] {
+            refuse(STATION, CHANNELS, &ROUTE.replace(missing, ""), reason);
+        }
+        for (from, to, reason) in [
+            (
+                "flowTrace(w,x) &",
+                "flowTrace(w,x) or",
+                "expected support conjunction",
+            ),
+            (
+                "flowTrace(w,x)",
+                "flowTrace(x,x)",
+                "missing existential witness",
+            ),
+            (
+                "k in p.outlet",
+                "flowTrace(x,w)",
+                "unselected predicate call",
+            ),
+        ] {
+            refuse(BASE, &CHANNELS.replace(from, to), ROUTE, reason);
+        }
+        let other = "definition let a,b be set; pred OtherLaw: extraTrace(a,b) means a in b; end;";
+        let channels = format!("{other} {CHANNELS}").replace("flowTrace(w,x)", "extraTrace(w,x)");
+        refuse(BASE, &channels, ROUTE, "predicate definition mismatch");
+    }
+
+    #[test]
+    fn dg_unverified_operands() {
+        let channels = format!(
+            "{CHANNELS}
+            definition let b be Basin; func DrainLaw: drainValue(b) -> set equals b.inlet; end;"
+        );
+        for (term, reason) in [
+            ("w", "operand type mismatch"),
+            ("drainValue(w)", "unverified functor or named code"),
+        ] {
+            let route = ROUTE.replacen("w.inlet", term, 1);
+            let start = route.find("gateTrace(w,").unwrap() + "gateTrace(w,".len();
+            assert_eq!(
+                route_obligation(&channels, &route, |_, _, _, _, _| panic!()).unwrap_err(),
+                format!("{STATION}[{start}..{}]: {reason}", start + term.len())
+            );
+        }
+    }
+
     const STORE: &str = ":: 棚
         definition struct Shelf where field top -> set; field bottom -> set; end; end;
         definition func EmptyBin: emptyBin -> set equals {}; end;

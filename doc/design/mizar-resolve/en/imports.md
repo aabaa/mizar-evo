@@ -129,6 +129,21 @@ Resolve calls against earlier local and direct public declarations. Reject
 private roots, missing types, unsupported subexpressions and non-set
 membership targets. Other bodies and proof tails supply no evidence.
 
+DG’s opt-in `compare_original_obligation` consumes three such roots in one
+inventory (§§4.5, 9.9, 14.4, 14.7). For a guarded universal with a second
+guarded universal goal, match the outer call to its predicate definition.
+Require an existential body whose first conjunct calls the selected support
+predicate with every witness. Apply the [typed substitution](../../mizar-checker/en/source_sequent.md#comparison-only-typed-instantiation-proposal)
+once per call, including under restrictions. Source binding sites distinguish
+shadowed names. Keep the original roots alongside the two whole instances so
+both replaced occurrences and actual operand ranges remain available.
+
+The callback receives the outer, witness and goal bindings, both local
+conditions, the hypothetical instances and the unresolved goal. Reject
+missing guards, extra calls and all functors, including named codes.
+The `dg_` synthetic tests cover crossed slots, nested projections and these
+refusals. No witness, definition equivalence or implication is verified.
+
 At Formal `fd43b57`, the guard of `TrDefinitionDeclarationBoundary` maps
 to `TrDefinitionIntroductionDef` slots 0,2,3,1,4 through 14 (`goals` to
 `M`). Inside its existential, `TrSupportDef` takes `O,static_keys,stat`
