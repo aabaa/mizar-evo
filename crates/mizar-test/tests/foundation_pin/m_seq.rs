@@ -3040,6 +3040,257 @@ fn em_transport_unrelated_or_incomplete() {
     );
 }
 
+const EM_DEPENDENT: &str = "definition let i be set; let j be set;
+    struct Stamp[i,j] where field ink -> set; end; end;
+    definition let j be set;
+    struct Page[j] where field key -> set; field mark -> Stamp[key,j]; end; end;
+    definition let j be set;
+    struct Book[j] where field page -> Page[j]; end; end;
+    definition let i be set; let j be set;
+    struct Seal[i,j] where field mark -> Stamp[i,j]; end; end;";
+
+fn em_dependent_claim(key: &str) -> String {
+    let page = format!("Book[b](page:Page[b](mark:Stamp[{key},b](ink:c),key:{key})).page");
+    let seal = format!("Seal[{page}.key,b]");
+    format!("{seal}(mark:{page}.mark) = {seal}(mark:Stamp[{page}.key,b](ink:c))")
+}
+
+#[test]
+fn em_dependent_nested_image() {
+    use mizar_proof::status::compare_exact_structure_equality as compare;
+
+    let page = "Book[v](page:Page[v](key:u,mark:Stamp[u,v](ink:w))).page";
+    let text = format!(
+        "{EM_DEPENDENT}
+         theorem Supply: for u,v,w being set holds {page}.mark = Stamp[{page}.key,v](ink:w);
+         theorem Inspect: for a,b,c being set holds {};",
+        em_dependent_claim("a")
+    );
+    let output = local_source_frontend("em_dependent", &text);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    let sequence =
+        mizar_checker::source_sequent::check_source_definitions(&source, symbols.env()).unwrap();
+    assert_eq!(sequence.items().len(), 6);
+    mizar_kernel::checker::check_definitions(&sequence).unwrap();
+    assert_eq!(
+        compare(
+            &sequence,
+            &sequence.items()[5].symbol,
+            &VerifierPolicy::development()
+        ),
+        Ok(None)
+    );
+}
+
+#[test]
+fn em_dependent_transport_limits() {
+    use mizar_checker::source_sequent::{DefinitionExpr::Select, check_source_definitions};
+    use mizar_proof::status::compare_exact_structure_equality as compare;
+
+    let page = "Book[v](page:Page[v](key:u,mark:Stamp[u,v](ink:w))).page";
+    let supply = format!(
+        "theorem Supply: for u,v,w being set holds {page}.mark = Stamp[{page}.key,v](ink:w)"
+    );
+    let goal = em_dependent_claim("a");
+    let nested = format!(
+        "{supply} proof let u,v,w be set;
+         Witness: (ex z being Stamp[{page}.key,v] st z = {page}.mark)
+         proof take Stamp[{page}.key,v](ink:w); thus thesis; end;
+         thus thesis; end;"
+    );
+    for (law, claim, reason) in [
+        // Both equalities are independently true. Changing the earlier
+        // field changes the actual of mark, even with the same ink.
+        (
+            format!("{supply};"),
+            em_dependent_claim("c"),
+            "projection equation",
+        ),
+        (String::new(), goal.clone(), "projection equation"),
+        (nested, goal, "equality source"),
+    ] {
+        let text =
+            format!("{EM_DEPENDENT} {law} theorem Inspect: for a,b,c being set holds {claim};");
+        let output = local_source_frontend("em_dependent", &text);
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let (source, symbols) = resolve_local(&output).unwrap();
+        let sequence = check_source_definitions(&source, symbols.env()).unwrap();
+        mizar_kernel::checker::check_definitions(&sequence).unwrap();
+        let target = &sequence.items().last().unwrap().symbol;
+        let (term, why) = compare(&sequence, target, &VerifierPolicy::development())
+            .unwrap()
+            .unwrap();
+        assert_eq!(why, reason);
+        if reason == "equality source" {
+            assert!(sequence.proof(4).is_some());
+            assert_eq!(term, &sequence.items()[4].cases[0].1);
+        } else {
+            assert!(matches!(term, Select(2, _, 0, _)));
+        }
+    }
+    let swapped = em_dependent_claim("a").replace("Stamp[a,b]", "Stamp[b,a]");
+    let text = format!("{EM_DEPENDENT} theorem Inspect: for a,b,c being set holds {swapped};");
+    let output = local_source_frontend("em_dependent", &text);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let (source, symbols) = resolve_local(&output).unwrap();
+    assert_eq!(
+        check_source_definitions(&source, symbols.env()).unwrap_err(),
+        "checker.definition.operand_type"
+    );
+}
+
+const EM_TABLET: &str = "definition
+    struct Tablet where field face -> set; field edge -> set; property stamp -> set; end;
+    struct Tray where field tile -> Tablet; end;
+    end;";
+const EM_BODY: &str = "definition let t be Tablet; property t.stamp equals t.face; end;";
+
+fn em_tablet(law: &str, image: &str) -> String {
+    format!(
+        "{EM_TABLET} {EM_BODY}
+         theorem MarkLaw: for x,y being set holds {law}
+         proof let x,y be set; thus {law}; end;
+         theorem Image: for a,b being set holds {image}
+         proof let a,b be set; thus {image}; end;"
+    )
+}
+
+#[test]
+fn em_complete_property_image() {
+    use mizar_checker::source_structure_semantics::SourceStructureSemanticsChecker;
+    use mizar_core::{
+        core_ir::{CoreSourceRef, ObligationSeedKind as K},
+        elaborator::SourceStructureCoreNormalizer,
+    };
+    use mizar_proof::status::check_source_structure_views;
+
+    let text = em_tablet(
+        "Tablet(face:x,edge:y).stamp = x",
+        "Tray(tile:Tablet(edge:b,face:a)).tile = Tablet(face:a,edge:b)",
+    );
+    let output = local_source_frontend("em_tablet", &text);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let (_, symbols) = resolve_local(&output).unwrap();
+    let ast = output.ast.as_ref().unwrap();
+    let checked = SourceStructureSemanticsChecker::check_source(ast, symbols.env()).unwrap();
+    let tablet = &checked.structures()[0];
+    let (field, body) = tablet.members()[2].implementation().unwrap();
+    assert_eq!(field, tablet.members()[0].symbol());
+    let core = SourceStructureCoreNormalizer::lower_views(&checked).unwrap();
+    let policy = VerifierPolicy::development();
+    let goals = check_source_structure_views(ast, symbols.env(), &core, &policy).unwrap();
+    assert!(
+        goals
+            .iter()
+            .copied()
+            .eq(core.obligation_seeds().iter().map(|(id, _)| id))
+    );
+
+    // One implementation law, then the guards of each operand and both
+    // equalities (statements and conclusions). These IDs stay local.
+    assert_eq!(checked.terms().len(), 8);
+    let mut seeds = core
+        .obligation_seeds()
+        .iter()
+        .map(|(_, seed)| (seed.kind.clone(), seed.source.clone()));
+    assert_eq!(
+        seeds.next(),
+        Some((K::DefinitionCorrectness, CoreSourceRef::direct(body)))
+    );
+    for term in checked.terms() {
+        assert_eq!(
+            seeds.next(),
+            Some((
+                K::CheckerInitial,
+                CoreSourceRef::direct(term.source_range())
+            ))
+        );
+    }
+    assert_eq!(checked.claims().len(), 2);
+    for claim in checked.claims() {
+        assert!(claim.premises().is_empty());
+        assert_eq!(claim.conclusions().len(), 1);
+        for goal in [claim.proposition(), &claim.conclusions()[0]] {
+            assert_eq!(
+                seeds.next(),
+                Some((K::TheoremProof, CoreSourceRef::direct(goal.source_range())))
+            );
+        }
+    }
+    assert_eq!(seeds.next(), None);
+    assert_eq!(
+        check_source_structure_views(
+            ast,
+            symbols.env(),
+            &core,
+            &policy.with_checker_schema_version(99)
+        ),
+        Err("structures.proof.native_policy_rejected".into())
+    );
+}
+
+#[test]
+fn em_property_image_limits() {
+    use mizar_checker::source_structure_semantics::{
+        SourceStructurePayloadError as Error, SourceStructureSemanticsChecker,
+    };
+    use mizar_core::elaborator::SourceStructureCoreNormalizer;
+    use mizar_proof::status::check_source_structure_views;
+
+    let law = "Tablet(face:x,edge:y).stamp = x";
+    let image = "Tray(tile:Tablet(edge:b,face:a)).tile = Tablet(face:a,edge:b)";
+    let broad = "z = Tablet(face:z.face,edge:z.edge)";
+    for text in [
+        // A false property law, then equal property results but unequal stored edges.
+        em_tablet("Tablet(face:x,edge:y).stamp = y", image),
+        em_tablet(
+            law,
+            "Tray(tile:Tablet(edge:b,face:a)).tile = Tablet(face:a,edge:a)",
+        ),
+        format!(
+            "{EM_TABLET} {EM_BODY}
+             theorem Rebuild: for z being Tablet holds {broad}
+             proof let z be Tablet; thus {broad}; end;"
+        ),
+    ] {
+        let output = local_source_frontend("em_tablet", &text);
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let (_, symbols) = resolve_local(&output).unwrap();
+        let ast = output.ast.as_ref().unwrap();
+        let checked = SourceStructureSemanticsChecker::check_source(ast, symbols.env()).unwrap();
+        let core = SourceStructureCoreNormalizer::lower_views(&checked).unwrap();
+        assert_eq!(
+            check_source_structure_views(ast, symbols.env(), &core, &VerifierPolicy::development()),
+            Err("structures.proof.finite_derivation_refused".into()),
+            "{text}"
+        );
+    }
+
+    // Isolate the constructor, without any property access in the theorem.
+    for (body, fields, reason) in [
+        ("", "face:a,edge:b", Error::UnsupportedShape),
+        (EM_BODY, "face:a,edge:b,stamp:a", Error::InvalidIdentity),
+    ] {
+        let claim = format!("Tablet({fields}) = Tablet(edge:b,face:a)");
+        let text = format!(
+            "{EM_TABLET} {body} theorem Build: for a,b being set holds {claim}
+             proof let a,b be set; thus {claim}; end;"
+        );
+        let output = local_source_frontend("em_tablet", &text);
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let (_, symbols) = resolve_local(&output).unwrap();
+        assert_eq!(
+            SourceStructureSemanticsChecker::check_source(
+                output.ast.as_ref().unwrap(),
+                symbols.env()
+            )
+            .unwrap_err(),
+            reason.to_string()
+        );
+    }
+}
+
 const DEPENDENT: &str = "definition let i be set; let j be set;
     struct Entry[i,j] where field item -> set; end; end;
     definition struct Frame where field first -> set; field second -> set;
