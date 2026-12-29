@@ -1576,7 +1576,9 @@ impl Server {
                             text: text.into(),
                         };
                         mizar_driver::BufferOutline::parse(&origin)
-                            .and_then(|outline| document_symbols(&outline, outline.declarations()))
+                            .and_then(|outline| {
+                                document_symbols(&outline, outline.declarations(), &mut None)
+                            })
                             .unwrap_or(Value::Null)
                     }
                     "textDocument/semanticTokens/full" => {
@@ -2258,21 +2260,13 @@ impl Server {
     }
 }
 
-fn document_symbols(
-    outline: &mizar_driver::BufferOutline<'_>,
+fn document_symbols<'a>(
+    outline: &'a mizar_driver::BufferOutline<'_>,
     declarations: &[mizar_driver::OutlineDeclaration],
+    ranges: &mut Option<crate::range_mapper::OpenBufferRanges<'a>>,
 ) -> Option<Value> {
     use mizar_driver::OutlineKind::*;
 
-    let (lines, loading, origin) = outline.source();
-    let project = |span| {
-        let range =
-            crate::range_mapper::lsp_range_from_open_buffer(lines, loading, origin, span).ok()?;
-        Some(json!({
-            "start": {"line":range.start.line, "character":range.start.character},
-            "end": {"line":range.end.line, "character":range.end.character}
-        }))
-    };
     let mut symbols = Vec::with_capacity(declarations.len());
     for item in declarations {
         // SymbolKind has no proof roles. Keep the parsed role in the standard detail.
@@ -2290,12 +2284,29 @@ fn document_symbols(
             Functor => (12, "func"),
             _ => continue,
         };
+        let mut project = |span| {
+            let range = match ranges {
+                Some(batch) => batch.project(span).ok()?,
+                None => {
+                    let (lines, loading, origin) = outline.source();
+                    let (batch, range) =
+                        crate::range_mapper::open_buffer_ranges(lines, loading, origin, span)
+                            .ok()?;
+                    *ranges = Some(batch);
+                    range
+                }
+            };
+            Some(json!({
+                "start": {"line":range.start.line, "character":range.start.character},
+                "end": {"line":range.end.line, "character":range.end.character}
+            }))
+        };
         let mut symbol = json!({
             "name":item.name, "kind":kind, "detail":detail,
             "range":project(item.range)?, "selectionRange":project(item.selection)?
         });
         if !item.children.is_empty() {
-            symbol["children"] = document_symbols(outline, &item.children)?;
+            symbol["children"] = document_symbols(outline, &item.children, ranges)?;
         }
         symbols.push(symbol);
     }
@@ -2455,6 +2466,59 @@ mod tests {
         );
         assert!(server.lsp_snapshot.is_none());
         assert!(server.native_open_buffer_snapshot().is_none());
+    }
+
+    #[test]
+    fn outline_batch_matches_single_ranges_and_rejects_foreign_child_selection() {
+        let source = |version| {
+            mizar_session::SourceOriginInput::OpenBuffer {
+                uri: "untitled:VesperTide.miz".into(),
+                expected_version: version,
+                actual_version: version,
+                text: "\u{feff}definition\r\n  struct Lantern where\r\n    ::= 🪸 =:: field flare -> set;\r\n  end;\r\nend;\r\n".into(),
+            }
+        };
+        let current = source(42);
+        let prior = source(41);
+        let outline = mizar_driver::BufferOutline::parse(&current).unwrap();
+        let old = mizar_driver::BufferOutline::parse(&prior).unwrap();
+        let parent = &outline.declarations()[0];
+        let child = &parent.children[0];
+        let foreign = old.declarations()[0].children[0].selection;
+        let mut ranges = None;
+        let symbols = document_symbols(&outline, outline.declarations(), &mut ranges).unwrap();
+        assert_eq!(symbols[0]["children"][0]["name"], "flare");
+        let batch = ranges.unwrap();
+        let (lines, loading, origin) = outline.source();
+        let single = |span| crate::lsp_range_from_open_buffer(lines, loading, origin, span);
+        for (item, symbol) in [(parent, &symbols[0]), (child, &symbols[0]["children"][0])] {
+            for (key, span) in [("range", item.range), ("selectionRange", item.selection)] {
+                let range = single(span).unwrap();
+                assert_eq!(
+                    symbol[key],
+                    json!({
+                        "start": {"line":range.start.line, "character":range.start.character},
+                        "end": {"line":range.end.line, "character":range.end.character}
+                    })
+                );
+            }
+        }
+        assert_eq!(batch.project(foreign), single(foreign));
+
+        let mixed = mizar_driver::OutlineDeclaration {
+            name: parent.name.clone(),
+            kind: parent.kind,
+            range: parent.range,
+            selection: parent.selection,
+            children: vec![mizar_driver::OutlineDeclaration {
+                name: child.name.clone(),
+                kind: child.kind,
+                range: child.range,
+                selection: foreign,
+                children: vec![],
+            }],
+        };
+        assert!(document_symbols(&outline, &[mixed], &mut None).is_none());
     }
 
     fn assert_error(server: &mut Server, message: Value, code: i32) -> Value {
