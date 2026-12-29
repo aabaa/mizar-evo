@@ -34,3 +34,7 @@ map's enclosing raw range. Empty and EOF
 ranges, including BOM-only text, follow the native map. No text or IDs are changed.
 These public inputs establish arithmetic consistency only. The snapshot bridge
 still binds actual source, URI/version and currentness, and validates edit applicability.
+
+Within one read, `open_buffer_projector` checks normalization once per bound
+OpenBuffer and map pair. Each call still validates the range against that
+LineMap. Equal loaded text does not permit sharing across sources or reads.

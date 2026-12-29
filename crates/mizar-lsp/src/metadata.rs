@@ -387,19 +387,20 @@ fn artifact_definition(
         || projection.captured_source()
             != &(loaded.source_id, loaded.origin.clone(), loaded.source_hash)
         || projection.loading_map() != loaded.loading_map.as_ref()
+        || projection.occurrences().is_empty()
     {
         return None;
     }
+    let project = crate::range_mapper::open_buffer_projector(
+        &loaded.line_map,
+        loaded.loading_map.as_ref(),
+        &input.origin,
+    )
+    .ok()?;
     let coordinate = |position: LspPosition| (position.line, position.character);
     let mut selected = None;
     for occurrence in projection.occurrences() {
-        let range = lsp_range_from_open_buffer(
-            &loaded.line_map,
-            loaded.loading_map.as_ref(),
-            &input.origin,
-            occurrence.target_range,
-        )
-        .ok()?;
+        let range = project(occurrence.target_range).ok()?;
         if coordinate(range.start) <= coordinate(position)
             && coordinate(position) < coordinate(range.end)
         {
@@ -668,21 +669,26 @@ fn artifact_hover(
     if matching.next().is_some() {
         return Err("Ambiguous metadata artifact association".into());
     }
+    if artifact.expressions.is_empty() {
+        return Ok(None);
+    }
+    let invalid_range = |error| format!("Invalid metadata source range: {error:?}");
+    let project = crate::range_mapper::open_buffer_projector(
+        &loaded.line_map,
+        loaded.loading_map.as_ref(),
+        &input.origin,
+    )
+    .map_err(invalid_range)?;
     let coordinate = |position: LspPosition| (position.line, position.character);
     let mut selected = None;
     for expression in &artifact.expressions {
         let native = expression.source_range;
-        let range = lsp_range_from_open_buffer(
-            &loaded.line_map,
-            loaded.loading_map.as_ref(),
-            &input.origin,
-            SourceRange {
-                source_id: loaded.source_id,
-                start: usize::try_from(native.start_byte).map_err(|error| error.to_string())?,
-                end: usize::try_from(native.end_byte).map_err(|error| error.to_string())?,
-            },
-        )
-        .map_err(|error| format!("Invalid metadata source range: {error:?}"))?;
+        let range = project(SourceRange {
+            source_id: loaded.source_id,
+            start: usize::try_from(native.start_byte).map_err(|error| error.to_string())?,
+            end: usize::try_from(native.end_byte).map_err(|error| error.to_string())?,
+        })
+        .map_err(invalid_range)?;
         if coordinate(range.start) <= coordinate(position)
             && coordinate(position) < coordinate(range.end)
         {
