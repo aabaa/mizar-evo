@@ -2245,6 +2245,103 @@ edition = "2026"
 }
 
 #[test]
+fn cargo_clean_rechecks_all_blobs_after_target_lookup() {
+    use mizar_cache::cache_store::CacheStoreRoot;
+    use std::{io::Write, os::unix::fs::OpenOptionsExt, process::Command};
+
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['math', 'client']\nresolver = '3'\n",
+    );
+    for name in ["math", "client"] {
+        fixture.write(
+            &format!("{name}/Cargo.toml"),
+            &format!(
+                "[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n[package.metadata.mizar]\nedition = '2026'\n"
+            ),
+        );
+        fixture.write(&format!("{name}/src/lib.rs"), "");
+        fixture.write(&format!("{name}/src/local.miz"), ":: source\n");
+    }
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let packages = mizar_build::planner::read_cargo_workspace(
+        &WorkspaceRoot::new(root.to_str().unwrap()),
+        &env!("CARGO_PKG_VERSION").parse().unwrap(),
+    )
+    .unwrap();
+    let target = root.join("output");
+    let cache = |name: &str| {
+        let (_, p) = packages.iter().find(|(k, _)| k.name == name).unwrap();
+        let id = mizar_session::hash_text(p.package_id.as_str()).to_lower_hex();
+        CacheStoreRoot::new(target.join("mizar").join(id))
+    };
+    let selected = cache("math");
+    let sibling = cache("client");
+    let keep = sibling.blob_path(&sibling.write_blob(b"sibling").unwrap());
+    let first = selected.blob_path(&selected.write_blob(b"first").unwrap());
+    let second = selected.blob_path(&selected.write_blob(b"second").unwrap());
+    fixture.write("output/debug/keep", "native");
+
+    // Forward real metadata, inserting or replacing an entry on the second target query.
+    let query = root.join("query");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&query)
+        .unwrap()
+        .write_all(
+            br#"#!/bin/sh
+set -eu
+case " $* " in
+    *" --no-deps "*)
+        if test -f queried; then
+            if test -f "$ENTRY"; then mv "$ENTRY" saved; fi
+            ln -s "$KEEP" "$ENTRY"
+        else
+            : > queried
+        fi;;
+esac
+exec "$REAL_CARGO" "$@"
+"#,
+        )
+        .unwrap();
+    let mut clean = Command::new(env!("CARGO_BIN_EXE_cargo-mizar"));
+    clean
+        .current_dir(root)
+        .args(["mizar", "clean", "--package", "math"])
+        .env("CARGO_TARGET_DIR", &target)
+        .env("REAL_CARGO", env!("CARGO"))
+        .env("KEEP", &keep)
+        .env("CARGO", &query);
+    for entry in [first.with_file_name("late"), second.clone()] {
+        let output = clean.env("ENTRY", &entry).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("stale cache entry"), "{stderr}");
+        assert_eq!(fs::read_link(&entry).unwrap(), keep);
+        assert_eq!(fs::read(&first).unwrap(), b"first");
+        fs::remove_file(root.join("queried")).unwrap();
+        fs::remove_file(&entry).unwrap();
+        if entry == second {
+            fs::rename(root.join("saved"), &second).unwrap();
+        }
+        assert_eq!(fs::read(&second).unwrap(), b"second");
+    }
+    let output = clean.env("CARGO", env!("CARGO")).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!first.exists() && !second.exists());
+    assert_eq!(fs::read(keep).unwrap(), b"sibling");
+    assert_eq!(fs::read(target.join("debug/keep")).unwrap(), b"native");
+    assert_eq!(
+        fs::read(root.join("math/src/local.miz")).unwrap(),
+        b":: source\n"
+    );
+}
+
+#[test]
 fn cargo_workspace_dispatch_and_maintenance() {
     let fixture = SourcePathFixture::new();
     let root = fixture.root();
