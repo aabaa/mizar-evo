@@ -4116,13 +4116,24 @@ impl<'a> Definitions<'a> {
     }
 }
 
-/// Compare a closed builtin statement using the entry's locked type aliases.
+/// Compare a public theorem or lemma using the declaring entry's locked type aliases.
 /// Neither the statement nor the ignored proof tail supplies an admitted fact.
 pub fn check_public_statement(
     resolver: &mizar_resolve::imports::ModuleResolver,
     origin: &str,
 ) -> Result<(DefinitionExpr, Vec<String>), String> {
     let (source, symbols) = resolver.source(resolver.entry()).ok_or_else(invalid)?;
+    // Local origins can coincide across locked versions. Only this entry's
+    // export can identify the declaration whose formula we check below.
+    let mut exports = resolver
+        .summary()
+        .exported_symbols
+        .iter()
+        .filter(|row| row.origin_id == origin);
+    let export = exports.next().ok_or_else(invalid)?;
+    if exports.next().is_some() || export.visibility != "public" || export.proof_status.is_some() {
+        return Err(invalid());
+    }
     let r = Reader(source);
     let mut aliases = BTreeMap::new();
     let mut statement = None;
@@ -4155,19 +4166,31 @@ pub fn check_public_statement(
                 K::VisibleItem => reader.parts::<2>(id, &K::VisibleItem)?[1],
                 _ => id,
             };
-            if reader.kind(id)? != &K::TheoremItem {
-                return Err("unsupported theorem context".into());
-            }
+            let (kind, role) = match reader.kind(id)? {
+                K::TheoremItem => (SymbolKind::Theorem, "theorem"),
+                K::LemmaItem => (SymbolKind::Lemma, "lemma"),
+                _ => return Err("unsupported theorem context".into()),
+            };
             if &module != resolver.entry() {
                 continue;
             }
-            let symbol = declaration_at(symbols, r.range(id)?)?;
+            let range = r.range(id)?;
+            let symbol = declaration_at(symbols, range)?;
             if symbol.symbol().local().as_str() == origin {
-                let [_, _, _, formula, ..] = r.nodes(id)? else {
+                let [keyword, label, colon, formula, ..] = r.nodes(id)? else {
                     return Err(invalid());
                 };
-                if symbol.kind() != SymbolKind::Theorem
+                r.tokens(&[(*keyword, role), (*colon, ":")])?;
+                if symbol.kind() != kind
+                    || symbol.symbol().module() != resolver.entry()
+                    || resolver.declaration(symbol.symbol())? != id
                     || symbol.visibility() != mizar_resolve::env::Visibility::Public
+                    || symbol.export_status() != mizar_resolve::env::ExportStatus::Exported
+                    || r.identifier(*label)? != symbol.primary_spelling()
+                    || export.declaration_kind != role
+                    || export.source_range.start_byte != range.start as u64
+                    || export.source_range.end_byte != range.end as u64
+                    || r.kind(*formula)? != &K::FormulaExpression
                     || statement.replace(*formula).is_some()
                 {
                     return Err(invalid());
@@ -5872,6 +5895,56 @@ mod quantified_groups {
         let malformed = ROUTE.replace("being set st", "being set, st");
         let error = load(&malformed).unwrap_err();
         assert!(error.starts_with("frontend.") && error.contains("malformed_formula_expression"));
+    }
+
+    #[test]
+    fn public_lemma_checked_statement_eligibility() {
+        let graph = load(
+            "private type Pool = set;
+             private lemma Hidden: for x being set holds x = x;
+             theorem Law: for x being set holds x = x;
+             lemma Plain: for x being set holds x = x;
+             public lemma Inside: for x being object, y being Pool holds x in y
+               proof let x be object; let y be Pool; thus thesis; end;
+             open lemma Pending: for x being set holds x = x;",
+        )
+        .unwrap();
+        let (_, env) = graph.source(graph.entry()).unwrap();
+        let exports = graph.public_inventory().unwrap();
+        assert_eq!(exports.len(), 4);
+        let symbol = |name: &str| {
+            env.symbols()
+                .iter()
+                .find(|s| s.primary_spelling() == name)
+                .unwrap()
+                .symbol()
+        };
+        let check = |name| check_public_statement(&graph, symbol(name).local().as_str());
+        for (name, role) in [("Law", "theorem"), ("Plain", "lemma"), ("Inside", "lemma")] {
+            let owner = symbol(name);
+            assert_eq!(owner.module(), graph.entry());
+            assert!(exports.iter().any(|row| {
+                row.origin_id == owner.local().as_str()
+                    && row.visibility == "public"
+                    && row.declaration_kind == role
+            }));
+        }
+        for name in ["Law", "Plain"] {
+            let (body, domains) = check(name).unwrap();
+            assert_eq!(domains, ["set"]);
+            let All(x, body) = body else { panic!() };
+            assert_eq!(*body, Eq(Var(x).into(), Var(x).into()));
+        }
+        let (body, domains) = check("Inside").unwrap();
+        assert_eq!(domains, ["object", "set"]);
+        let All(x, body) = body else { panic!() };
+        let All(y, body) = *body else { panic!() };
+        assert_ne!(x, y);
+        assert_eq!(*body, Member(Var(x).into(), Var(y).into()));
+        assert!(!explicit_theorem(&graph, symbol("Inside")).unwrap());
+        assert!(check("Hidden").is_err());
+        assert!(check("Pending").is_err());
+        assert!(check_public_statement(&graph, "Inside").is_err());
     }
 
     #[test]
