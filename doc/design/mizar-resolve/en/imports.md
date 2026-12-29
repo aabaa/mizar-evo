@@ -408,6 +408,8 @@ Resolved imports expose source binding plus canonical public summaries through a
 
 ## Locked source interfaces
 
+`LockedWorkspace::theorem_references` projects one complete locked source selection for editor navigation. Check each graph against Session text, paths and loading segments. Resolve each module in its own import view once. Group simple and qualified citations by original SymbolId, preserving the Cargo package identity through aliases and forwarding. Bind the declaration to its parser label token. Withhold the whole projection for missing inputs, unsupported references or any citation without a unique symbol. These locations carry no proof status.
+
 `ModuleResolver` reads each importing package's
 own root and dependency names from locked Cargo metadata. It builds the reachable
 Session disk graph before parsing uses. `load_with_frontends` lets a caller
