@@ -66,6 +66,7 @@ impl Server {
     ) -> Option<Value> {
         let publication = self.imported_definitions.as_ref()?;
         let byte = super::completion::byte_offset(self.document(uri)?.1, position)?;
+        let indexes = std::cell::RefCell::new(std::collections::HashMap::new());
         let locations = publication.references(
             uri,
             byte,
@@ -80,7 +81,22 @@ impl Server {
                     SourceOriginInput::Disk { path } => self.saved_uri(path)?,
                     _ => return None,
                 };
-                let range = crate::range_mapper::raw_lsp_range(raw, span).ok()?;
+                // Driver borrows the same immutable origin (including version) and
+                // raw string per SourceId throughout this one synchronous call.
+                let key = (std::ptr::from_ref(origin), std::ptr::from_ref(raw));
+                let range = match indexes.borrow_mut().entry(key) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(None);
+                        crate::range_mapper::raw_lsp_range(raw, span)
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        let starts = slot.get_mut().get_or_insert_with(|| {
+                            crate::range_mapper::raw_line_starts(raw, raw.len()).collect::<Vec<_>>()
+                        });
+                        crate::range_mapper::indexed_raw_range(raw, span, starts)
+                    }
+                }
+                .ok()?;
                 Some(json!({"uri":uri,"range":{
                     "start":{"line":range.start.line,"character":range.start.character},
                     "end":{"line":range.end.line,"character":range.end.character}
