@@ -6,6 +6,7 @@ use std::{
 };
 
 use mizar_ir::publisher::OutputAuthorization;
+use mizar_lexer::{SourcePreprocessMap, SourceSpan};
 use serde_json::{Value, json};
 
 #[path = "build_bridge.rs"]
@@ -1594,6 +1595,7 @@ impl Server {
                         // view also terminates them at raw CR; output uses raw text.
                         let source =
                             mizar_lexer::preprocess_source_for_lexing(&text.replace('\r', "\n"));
+                        let mut project = semantic_token_projection(&source.preprocess_map);
                         let mut spans = source
                             .comments
                             .iter()
@@ -1645,13 +1647,11 @@ impl Server {
                                     mizar_lexer::TokenKind::Numeral => 2,
                                     _ => continue,
                                 };
-                                let span = mizar_lexer::SourceSpan::new(
+                                let span = SourceSpan::new(
                                     raw.span.start + token.span.start,
                                     raw.span.start + token.span.end,
                                 );
-                                let Some(ranges) =
-                                    source.preprocess_map.source_ranges_for_lexical(span)
-                                else {
+                                let Some(ranges) = project(span) else {
                                     return error(id.clone(), -32603, "Invalid token source map");
                                 };
                                 spans.extend(ranges.into_iter().map(|span| (span, kind)));
@@ -2255,6 +2255,51 @@ impl Server {
             }
             self.write_pending_non_range_clear(output)?;
         }
+    }
+}
+
+// One forward cursor per request. Only a contiguous lexical partition lets
+// us discard segments without changing the lexer's removed-comment anchors.
+fn semantic_token_projection(
+    map: &SourcePreprocessMap,
+) -> impl FnMut(SourceSpan) -> Option<Vec<SourceSpan>> + '_ {
+    use mizar_lexer::SourcePreprocessMapSegment::*;
+
+    let mut end = 0;
+    let ordered = map.segments.iter().all(|segment| match segment {
+        Original { lexical, .. } | SyntheticWhitespace { lexical, .. }
+            if lexical.start == end && lexical.start < lexical.end =>
+        {
+            end = lexical.end;
+            true
+        }
+        RemovedComment { .. } => true,
+        _ => false,
+    });
+    let mut first = 0;
+    let mut previous_start = 0;
+    let mut window = SourcePreprocessMap { segments: vec![] };
+    move |span| {
+        if !ordered || span.start < previous_start || span.start >= span.end || span.end > end {
+            return map.source_ranges_for_lexical(span);
+        }
+        previous_start = span.start;
+        for (i, segment) in map.segments.iter().enumerate().skip(first) {
+            let (Original { lexical, .. } | SyntheticWhitespace { lexical, .. }) = segment else {
+                continue;
+            };
+            if lexical.contains(span.start) {
+                first = i;
+            }
+            if lexical.end >= span.end {
+                // Only removals strictly inside the span lie between these
+                // segments. Keep the lexer's separator and containment rules.
+                window.segments.clear();
+                window.segments.extend_from_slice(&map.segments[first..=i]);
+                return window.source_ranges_for_lexical(span);
+            }
+        }
+        map.source_ranges_for_lexical(span)
     }
 }
 
