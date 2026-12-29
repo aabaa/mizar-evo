@@ -53,7 +53,7 @@ pub fn lsp_range_from_open_buffer(
 pub(crate) struct OpenBufferRanges<'a> {
     line_map: &'a LineMap,
     loading_map: Option<&'a LoadingMap>,
-    text: &'a str,
+    raw: RawLines<'a>,
 }
 
 /// Check the first range before admitting its source. Subsequent projections
@@ -95,7 +95,7 @@ pub(crate) fn open_buffer_ranges<'a>(
     let ranges = OpenBufferRanges {
         line_map,
         loading_map,
-        text,
+        raw: RawLines::new(text),
     };
     let mapped = ranges.project_validated(range)?;
     Ok((ranges, mapped))
@@ -119,44 +119,55 @@ impl OpenBufferRanges<'_> {
             }
             None => loaded,
         };
-        raw_lsp_range(self.text, original)
+        self.raw.range(original)
     }
 }
 
 pub(crate) fn raw_lsp_range(text: &str, original: TextRange) -> Result<LspRange, RangeMapError> {
-    let [start, end] = [original.start, original.end].map(|offset| {
-        let (mut line, mut line_start, mut content_end) = (0, 0, text.len());
-        let mut scalars = text.char_indices().peekable();
-        while let Some((start, scalar)) = scalars.next() {
-            if !matches!(scalar, '\r' | '\n') {
-                continue;
+    RawLines::new(text).range(original)
+}
+
+struct RawLines<'a> {
+    text: &'a str,
+    content: Vec<std::ops::Range<usize>>,
+}
+
+impl<'a> RawLines<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut content = Vec::new();
+        let mut start = 0;
+        let mut breaks = text.match_indices(['\r', '\n']).peekable();
+        while let Some((end, separator)) = breaks.next() {
+            content.push(start..end);
+            start = end + 1;
+            if separator == "\r" && breaks.next_if_eq(&(start, "\n")).is_some() {
+                start += 1;
             }
-            let mut end = start + 1;
-            if scalar == '\r' && scalars.peek().is_some_and(|(_, next)| *next == '\n') {
-                scalars.next();
-                end += 1;
-            }
-            if offset < end {
-                content_end = start;
-                break;
-            }
-            line += 1;
-            line_start = end;
         }
-        Ok::<_, RangeMapError>(LspPosition {
-            line: u32_lsp_coordinate(line, MAX_LSP_POSITION)?,
-            character: u32_lsp_coordinate(
-                text[line_start..offset.min(content_end)]
-                    .encode_utf16()
-                    .count(),
-                MAX_LSP_POSITION,
-            )?,
+        // Include the empty line at EOF after a trailing break or in an empty buffer.
+        content.push(start..text.len());
+        Self { text, content }
+    }
+
+    fn range(&self, original: TextRange) -> Result<LspRange, RangeMapError> {
+        let position = |offset: usize| -> Result<_, RangeMapError> {
+            let line = self.content.partition_point(|row| row.start <= offset) - 1;
+            let row = &self.content[line];
+            Ok(LspPosition {
+                line: u32_lsp_coordinate(line, MAX_LSP_POSITION)?,
+                character: u32_lsp_coordinate(
+                    self.text[row.start..offset.min(row.end)]
+                        .encode_utf16()
+                        .count(),
+                    MAX_LSP_POSITION,
+                )?,
+            })
+        };
+        Ok(LspRange {
+            start: position(original.start)?,
+            end: position(original.end)?,
         })
-    });
-    Ok(LspRange {
-        start: start?,
-        end: end?,
-    })
+    }
 }
 
 fn lsp_range_from_source_range_with_max_utf16_column(
@@ -233,6 +244,39 @@ mod tests {
         LspPosition, LspRange, RangeMapError, lsp_range_from_lexer_span,
         lsp_range_from_source_range, source_range_from_lexer_span,
     };
+
+    #[test]
+    fn indexed_raw_ranges_clamp_both_crlf_bytes_and_keep_empty_lines() {
+        let raw = super::RawLines::new("\u{feff}🪐\r\n\r\r\ne\u{301}\n星\r");
+        // Raw byte offsets include the CRLF interiors, absent from loaded text.
+        let points = [
+            (0, 0, 0),
+            (3, 0, 1),
+            (7, 0, 3),
+            (8, 0, 3),
+            (9, 1, 0),
+            (10, 2, 0),
+            (11, 2, 0),
+            (12, 3, 0),
+            (13, 3, 1),
+            (15, 3, 2),
+            (16, 4, 0),
+            (19, 4, 1),
+            (20, 5, 0),
+        ];
+        for (i, &(start, line, character)) in points.iter().enumerate() {
+            let from = LspPosition { line, character };
+            for &(end, line, character) in &points[i..] {
+                assert_eq!(
+                    raw.range(super::TextRange { start, end }),
+                    Ok(LspRange {
+                        start: from,
+                        end: LspPosition { line, character },
+                    })
+                );
+            }
+        }
+    }
 
     #[test]
     fn lsp_range_uses_zero_based_utf16_columns_at_lsp_boundary() {
