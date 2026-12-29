@@ -31,7 +31,9 @@ metadata reader は生の AST/IR を読み込まず、compiler storage reference
 
 ## Implementation boundary
 
-`Server::snapshot_hover` は保持された一つの publication の式 metadata を、元の OpenBuffer URI と UTF-16 位置で読む。位置を含む最小の半開区間を選び、同じ区間なら式 identity で決定する。plaintext hover は公開済みの surface、identity、および存在する型、symbol、coercion、thesis、overload summary を含み、欠けた field は再構成しない。
+ロック済み Cargo ソースでは、`Server::snapshot_hover` は[インポートした定義への移動](navigation.md#implementation-boundary)と同じ検索を使い、鮮度と移動先が閉じられたかを同様に検査する。引用の UTF-16 範囲に、一致した公開シグネチャ、宣言元のパッケージとバージョンとモジュール、呼び出し側のアクセス経路を表示する。該当なしまたは古い結果には null を返す。ヘッダーは証明状態を示さない。
+
+artifact では、`Server::snapshot_hover` は保持された一つの publication の式 metadata を、元の OpenBuffer URI と UTF-16 位置で読む。位置を含む最小の半開区間を選び、同じ区間なら式 identity で決定する。plaintext hover は公開済みの surface、identity、および存在する型、symbol、coercion、thesis、overload summary を含み、欠けた field は再構成しない。
 
 current hover は元の map で変換した LSP range を含む。stale hover は metadata を保持し、`stale_artifact` と元 source の URI/version、検索座標が保持された元 source に属することを明記して、current-buffer の LSP range を省く。不正な source association/range は明示的に失敗し、metadata がなければ hover を返さない。
 

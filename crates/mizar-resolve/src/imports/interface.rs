@@ -1562,11 +1562,14 @@ impl ModuleResolver {
         Ok((table, inferred))
     }
 
-    /// Source-only navigation. Authenticate the resolved symbol against the replayed
-    /// public leaf at the original access path, never against a forwarding declaration.
+    /// Source-only navigation and hover. Keep the caller's path and the signature
+    /// of the replayed public leaf that authenticated the resolved symbol.
+    // Rationale: carry the two rendered strings alongside the existing location
+    // tuple without introducing a parallel public symbol type.
+    #[allow(clippy::type_complexity)]
     pub fn imported_theorem_definitions(
         &self,
-    ) -> Option<Vec<(SourceRange, SymbolId, SourceRange)>> {
+    ) -> Option<Vec<(SourceRange, SymbolId, SourceRange, String, String)>> {
         let entry = self.sources.get(self.entry())?;
         let nodes = entry.arena.arena();
         let imports = self.source_leaf_imports()?;
@@ -1614,20 +1617,26 @@ impl ModuleResolver {
                 .collect::<Vec<_>>();
             if owner.visibility() != Visibility::Public
                 || range != source_range(owner.origin()).ok()?
-                || !visible.iter().any(|(_, module, export, access)| {
-                    summary_module(module) == *symbol.module()
-                        && export.origin_id == symbol.fqn().as_str()
-                        && export.declaration_kind == kind
-                        && export.visibility == "public"
-                        && export.proof_status.is_none()
-                        && export.source_range.start_byte == range.start as u64
-                        && export.source_range.end_byte == range.end as u64
-                        && (access == &path || (path.len() == 1 && access.last() == path.last()))
-                })
             {
                 return None;
             }
-            definitions.push((reference.site().range(), symbol.clone(), range));
+            let (_, _, export, _) = visible.iter().find(|(_, module, export, access)| {
+                summary_module(module) == *symbol.module()
+                    && export.origin_id == symbol.fqn().as_str()
+                    && export.declaration_kind == kind
+                    && export.visibility == "public"
+                    && export.proof_status.is_none()
+                    && export.source_range.start_byte == range.start as u64
+                    && export.source_range.end_byte == range.end as u64
+                    && (access == &path || (path.len() == 1 && access.last() == path.last()))
+            })?;
+            definitions.push((
+                reference.site().range(),
+                symbol.clone(),
+                range,
+                path.join("."),
+                export.rendered_signature.clone(),
+            ));
         }
         Some(definitions)
     }

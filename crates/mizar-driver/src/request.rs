@@ -21,13 +21,16 @@ use mizar_session::{
     ToolchainInfo, WorkspaceRoot,
 };
 
-/// Immutable editor locations, independent of verified artifacts and proof inputs.
+/// Immutable editor locations and public headers, independent of proof inputs.
 pub struct ImportedDefinitions {
     buffers: Vec<(LoadedSource, SourceInput)>,
     definitions: Vec<(
         SourceRange,
         mizar_resolve::resolved_ast::SymbolId,
         SourceRange,
+        String,
+        String,
+        String,
     )>,
     manifests: Vec<(std::path::PathBuf, Hash)>,
     dependencies: HashMap<std::path::PathBuf, mizar_frontend::source::SourceUnit>,
@@ -183,12 +186,19 @@ impl ImportedDefinitions {
                     }
                     saved.source_id
                 };
-                captured.insert(unit.source_id, id);
+                captured.insert(unit.source_id, (id, key));
             }
-            for (mut site, owner, mut target) in rows {
-                site.source_id = *captured.get(&site.source_id)?;
-                target.source_id = *captured.get(&target.source_id)?;
-                definitions.push((site, owner, target));
+            for (mut site, owner, mut target, access, signature) in rows {
+                site.source_id = captured.get(&site.source_id)?.0;
+                let &(id, key) = captured.get(&target.source_id)?;
+                target.source_id = id;
+                let module = format!(
+                    "{} {} · {}",
+                    key.name,
+                    key.version,
+                    owner.module().path().as_str()
+                );
+                definitions.push((site, owner, target, access, signature, module));
             }
         }
         if definitions.is_empty()
@@ -217,14 +227,22 @@ impl ImportedDefinitions {
         })
     }
 
-    /// Select one half-open citation in the original saved text. Return only
-    /// the captured map, origin and range, never a compiler symbol table.
+    /// Select one half-open citation. Return the target map, origin and range,
+    /// caller range and access path, public signature and versioned owner.
     pub fn definition(
         &self,
         uri: &str,
         byte: usize,
         is_current: impl Fn(&str, i64, &str) -> bool,
-    ) -> Option<(&mizar_session::LineMap, SourceOriginInput, SourceRange)> {
+    ) -> Option<(
+        &mizar_session::LineMap,
+        SourceOriginInput,
+        SourceRange,
+        SourceRange,
+        &str,
+        &str,
+        &str,
+    )> {
         let mut source_id = None;
         for (loaded, input) in &self.buffers {
             let SourceOriginInput::OpenBuffer {
@@ -244,29 +262,32 @@ impl ImportedDefinitions {
             }
         }
         let source_id = source_id?;
-        let mut hits = self.definitions.iter().filter(|(site, _, _)| {
+        let mut hits = self.definitions.iter().filter(|(site, ..)| {
             site.source_id == source_id && (site.start..site.end).contains(&byte)
         });
-        let (_, owner, target) = hits.next()?;
+        let (site, owner, target, access, signature, module) = hits.next()?;
         if hits.next().is_some() || !self.current() {
             return None;
         }
-        if let Some((source, input)) = self.buffers.iter().find(|(source, _)| {
-            source.source_id == target.source_id
-                && &source.package_id == owner.module().package()
-                && &source.module_path == owner.module().path()
-        }) {
-            return Some((&source.line_map, input.origin.clone(), *target));
-        }
-        let source = self.dependencies.values().find(|source| {
-            source.source_id == target.source_id
-                && &source.package_id == owner.module().package()
-                && &source.module_path == owner.module().path()
-        })?;
-        let origin = SourceOriginInput::Disk {
-            path: source.file_path.clone(),
+        let (map, origin) = if let Some((source, input)) =
+            self.buffers.iter().find(|(source, _)| {
+                source.source_id == target.source_id
+                    && &source.package_id == owner.module().package()
+                    && &source.module_path == owner.module().path()
+            }) {
+            (&source.line_map, input.origin.clone())
+        } else {
+            let source = self.dependencies.values().find(|source| {
+                source.source_id == target.source_id
+                    && &source.package_id == owner.module().package()
+                    && &source.module_path == owner.module().path()
+            })?;
+            let origin = SourceOriginInput::Disk {
+                path: source.file_path.clone(),
+            };
+            (&source.line_map, origin)
         };
-        Some((&source.line_map, origin, *target))
+        Some((map, origin, *target, *site, access, signature, module))
     }
 }
 

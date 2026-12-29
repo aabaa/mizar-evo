@@ -1973,3 +1973,112 @@ fn closing_workspace_alias_suppresses_transitive_disk_owner() {
     assert_eq!(imported_location(&mut editor, &client, 35), location);
     editor.shutdown();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_citation_hover_tracks_owner_and_access() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("harbor");
+    let uri = |path: &str| format!("file://{}", root.join(path).display());
+    let caller = "import northern.channel as Fjord, southern.channel as Delta;\n::= 🪶 =:: theorem Flight: 17 = 17 by Fjord.Wake, Delta.Wake;\n";
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "harbor",
+            "0.1.0",
+            "[workspace]\nexclude=['inlet','outlet']\n[dependencies]\nnorthern={package='tidemark',path='inlet'}\nsouthern={package='tidemark',path='outlet'}",
+        ),
+        ("inlet", "tidemark", "1.4.3", ""),
+        ("outlet", "tidemark", "2.5.1", ""),
+    ] {
+        let package = root.join(dir);
+        let src = package.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if dir.is_empty() {
+            fs::write(src.join("flight.miz"), caller).unwrap();
+            continue;
+        }
+        fs::write(src.join("channel.miz"), "import .reef as Rim; export Rim;").unwrap();
+        fs::write(src.join("reef.miz"), "import .tide as Deep; export Deep;").unwrap();
+        let (kind, n) = if dir == "inlet" {
+            ("lemma", 17)
+        } else {
+            ("theorem", 23)
+        };
+        fs::write(src.join("tide.miz"), format!(
+            "private lemma Foam: {n} = {n} proof thus {n} = {n}; end;\npublic {kind} Wake: {n} = {n} proof thus {n} = {n} by Foam; end;\n"
+        )).unwrap();
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='harbor'\nversion='0.1.0'\ndependencies=['tidemark 1.4.3','tidemark 2.5.1']\n[[package]]\nname='tidemark'\nversion='1.4.3'\n[[package]]\nname='tidemark'\nversion='2.5.1'\n").unwrap();
+    let client = uri("src/flight.miz");
+    editor.initialize(json!(uri("")));
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":client,"languageId":"mizar","version":1,"text":caller}
+        }}),
+    ));
+    editor.assert_silent();
+    let hover = |editor: &mut Process, column: u32| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","id":31,"method":"textDocument/hover","params":{
+                "textDocument":{"uri":client},"position":{"line":1,"character":column}
+            }}),
+        ));
+        let response = editor.response();
+        eprintln!("hover at {column}: {response}");
+        assert_eq!(response["id"], 31);
+        response.get("result").unwrap().clone()
+    };
+    // UTF-16 columns include two code units for the feather in the caller.
+    for (column, start, value) in [
+        (
+            38,
+            38,
+            "lemma Wake : 17 = 17\nDeclared in tidemark 1.4.3 · tide\nAccessed as Fjord.Wake",
+        ),
+        (
+            59,
+            50,
+            "theorem Wake : 23 = 23\nDeclared in tidemark 2.5.1 · tide\nAccessed as Delta.Wake",
+        ),
+    ] {
+        assert_eq!(
+            hover(&mut editor, column),
+            json!({
+                "contents":{"kind":"plaintext","value":value},
+                "range":{"start":{"line":1,"character":start},"end":{"line":1,"character":start+10}}
+            })
+        );
+    }
+    assert_eq!(hover(&mut editor, 48), Value::Null);
+    assert_eq!(
+        imported_location(&mut editor, &client, 45),
+        json!({
+            "uri":uri("inlet/src/tide.miz"),
+            "range":{"start":{"line":1,"character":7},"end":{"line":1,"character":59}}
+        })
+    );
+    fs::write(
+        root.join("inlet/src/reef.miz"),
+        "import .tide as Surf; export Surf;",
+    )
+    .unwrap();
+    assert_eq!(hover(&mut editor, 45), Value::Null);
+    assert_eq!(hover(&mut editor, 55), Value::Null);
+    for (version, citation) in [(2, "Fjord.Foam"), (3, "Wake")] {
+        let changed = caller.replace("Fjord.Wake, Delta.Wake", citation);
+        fs::write(root.join("src/flight.miz"), &changed).unwrap();
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":version},"contentChanges":[{"text":changed}]
+            }}),
+        ));
+        editor.assert_silent();
+        assert_eq!(hover(&mut editor, 38), Value::Null);
+    }
+    editor.shutdown();
+}

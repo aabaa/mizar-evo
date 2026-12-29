@@ -31,7 +31,9 @@ The metadata reader does not load raw AST/IR, follow compiler storage references
 
 ## Implementation boundary
 
-`Server::snapshot_hover` reads expression metadata from one retained publication using the original OpenBuffer URI and UTF-16 position. The smallest enclosing half-open expression range wins, with expression identity breaking equal-range ties. Plaintext hover includes published surface, identity and available type, symbol, coercion, thesis and overload summaries; missing fields are not reconstructed.
+For locked Cargo sources, `Server::snapshot_hover` shares the [imported definition](navigation.md#implementation-boundary) lookup and its freshness and closed-target checks. Show the matched public signature, declaring package, version and module, and the caller's access path over the citation's UTF-16 range. A missing or stale hit yields null. The header carries no proof status.
+
+For artifacts, `Server::snapshot_hover` reads expression metadata from one retained publication using the original OpenBuffer URI and UTF-16 position. The smallest enclosing half-open expression range wins, with expression identity breaking equal-range ties. Plaintext hover includes published surface, identity and available type, symbol, coercion, thesis and overload summaries; missing fields are not reconstructed.
 
 Current hover includes the original mapped LSP range. Stale hover preserves metadata, identifies `stale_artifact` and the original source URI/version, states that lookup coordinates belong to that retained source, and omits the current-buffer LSP range. Invalid source associations/ranges fail explicitly; absent metadata yields no hover.
 
