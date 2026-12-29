@@ -101,11 +101,11 @@ pub(super) struct RegistrySchedulerDispatcher<'a> {
         Option<(BuildSessionId, &'a mut Vec<NativeCheckpointObservation>)>,
 }
 
-// The queued job owns its inputs, including while a worker or dispatcher unwinds.
-struct CapturedTaskOwners {
-    publisher: Arc<PhaseOutputPublisher>,
-    owner: RetainOwner,
-    outputs: Vec<mizar_ir::identity::PhaseOutputId>,
+// A queued job or deferred execution owns its inputs, including during unwinding.
+pub(super) struct CapturedTaskOwners {
+    pub(super) publisher: Arc<PhaseOutputPublisher>,
+    pub(super) owner: RetainOwner,
+    pub(super) outputs: Vec<mizar_ir::identity::PhaseOutputId>,
 }
 
 impl Drop for CapturedTaskOwners {

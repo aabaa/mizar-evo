@@ -637,7 +637,7 @@ enum SubmissionMode {
 
 struct DriverExecution {
     scheduler: SchedulerExecution,
-    output_publisher: Option<Arc<PhaseOutputPublisher>>,
+    deferred_outputs: Option<scheduler::CapturedTaskOwners>,
     build_plan: BuildPlan,
     module_index: ModuleIndex,
     task_graph: TaskGraph,
@@ -1226,7 +1226,10 @@ impl CompilerDriver {
         let mut dispatcher = RegistrySchedulerDispatcher::new(
             &self.registry,
             execution.phase_inputs.as_deref(),
-            execution.output_publisher.as_ref(),
+            execution
+                .deferred_outputs
+                .as_ref()
+                .map(|held| &held.publisher),
             Some(crate::registry::SourceLoadInputs {
                 snapshot: &session_inputs.captured.snapshot,
                 captured: Some(&session_inputs.captured),
@@ -1240,9 +1243,30 @@ impl CompilerDriver {
             .as_mut()
             .map(|observations| (session, observations));
         dispatcher.phase_results = execution.phase_results;
+        let dispatched = execution
+            .scheduler
+            .pending_task()
+            .map(|task| task.id.clone());
         execution.scheduler.advance(&mut dispatcher);
         execution.phase_results = dispatcher.phase_results;
         if !execution.scheduler.is_finished() {
+            // Keep newly produced parents alive across yields, even if another
+            // execution of the same snapshot drains before the next dispatch.
+            if let Some(held) = &mut execution.deferred_outputs
+                && let Some(results) = dispatched.and_then(|id| execution.phase_results.get(&id))
+            {
+                for output in results.iter().flat_map(|result| &result.output_refs) {
+                    let id = output.output();
+                    if held
+                        .publisher
+                        .storage()
+                        .retain(id, held.owner.clone())
+                        .is_ok()
+                    {
+                        held.outputs.push(id);
+                    }
+                }
+            }
             self.executions.insert(session, execution);
             return Ok(None);
         }
@@ -2559,7 +2583,16 @@ impl CompilerDriver {
                 session.id,
                 DriverExecution {
                     scheduler: execution,
-                    output_publisher,
+                    deferred_outputs: output_publisher.map(|publisher| {
+                        scheduler::CapturedTaskOwners {
+                            owner: mizar_ir::storage::RetainOwner::new(format!(
+                                "driver-deferred:{:p}",
+                                Arc::as_ptr(&publisher)
+                            )),
+                            publisher,
+                            outputs: Vec::new(),
+                        }
+                    }),
                     build_plan: build_plan.clone(),
                     module_index: module_index.clone(),
                     task_graph: task_graph.clone(),
@@ -2606,7 +2639,7 @@ impl CompilerDriver {
             cancellation,
             DriverExecution {
                 scheduler: execution,
-                output_publisher,
+                deferred_outputs: None,
                 build_plan,
                 module_index,
                 task_graph,
