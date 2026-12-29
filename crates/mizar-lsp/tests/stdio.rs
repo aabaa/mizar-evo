@@ -655,6 +655,35 @@ fn interactive_stdio_preserves_lifecycle_and_silent_unicode_document_notificatio
     assert!(errors.is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn framed_semantic_tokens_keep_dense_comment_boundaries_and_raw_columns() {
+    let mut process = Process::new(&["lsp".into()], false);
+    process.initialize(Value::Null);
+    let uri = "untitled:FoxFerry.miz";
+    let text = "theorem::=🦊=::17 :: 星\r\n::=舟\r🌊=::for X\n".repeat(128);
+    for message in [
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":text}}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}}),
+    ] {
+        process.send(&frame(message));
+    }
+    // The inline comment occupies eight UTF-16 units. The block splits at
+    // lone CR and its closing line occupies five units before 'for'.
+    let mut data = Vec::new();
+    for i in 0..128 {
+        data.extend([i32::from(i != 0), 0, 7, 0, 0]);
+        data.extend([0, 7, 8, 3, 0, 0, 8, 2, 2, 0, 0, 3, 4, 3, 0]);
+        data.extend([1, 0, 4, 3, 0, 1, 0, 5, 3, 0, 0, 5, 3, 0, 0]);
+    }
+    assert_eq!(
+        process.response(),
+        json!({"jsonrpc":"2.0","id":2,"result":{"data":data}})
+    );
+    process.shutdown();
+}
+
 #[test]
 fn buffer_outline_stdio_reprojects_equal_text_and_survives_unsaved_recovery() {
     let mut process = Process::new(&["lsp".into()], false);
@@ -1068,6 +1097,114 @@ fn actual_output_failure_and_unwritable_stderr_exit_without_panicking() {
     process.send(&bytes);
     let (status, _, _) = process.finish();
     assert_eq!(status.code(), Some(1));
+}
+
+#[test]
+fn offline_doc_pairs_distinct_comments_with_wrapped_and_bare_items() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-marsh-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='reedmarsh'\nversion='2.1.3'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='reedmarsh'\nversion='2.1.3'\n",
+    )
+    .unwrap();
+    let mut source = String::from(
+        "::: Prefix only\ntheorem Silt: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Private note\nprivate lemma Reed: 1 = 1 proof thus 1 = 1; end;\n\
+         ::: Detached note\n\npublic theorem Pool: 2 = 2 proof thus 2 = 2; end;\n\
+         ::: Interrupted note\n:: Stop\ntheorem Bank: 3 = 3 proof thus 3 = 3; end;\n",
+    );
+    for i in 0..48 {
+        let kind = ["theorem", "public lemma", "public\ntheorem"][i % 3];
+        source.push_str(&format!(
+            "::: Sediment δ{i} [bed](Silt)\n{kind} Shoal{i}: 4 = 4 proof thus 4 = 4; end;\n"
+        ));
+    }
+    fs::write(root.join("src/wetland.miz"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(!page.contains("Reed") && !root.join("artifacts").exists());
+    assert_eq!(page.matches("<article ").count(), 51);
+    assert_eq!(page.matches("<blockquote>").count(), 48);
+    for i in 0..48 {
+        let (_, rest) = page.split_once(&format!(" Shoal{i}</h3>")).unwrap();
+        let (_, note) = rest.split_once("</article>\n").unwrap();
+        assert!(note.starts_with(&format!(
+            "<blockquote><p>Sediment δ{i} <a href=\"../src/wetland.miz\">bed</a></p>"
+        )));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_links_sibling_only_declaration_notes() {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-doc-siblings-{}-{}",
+        std::process::id(),
+        NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&root).unwrap();
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='atlas'\nversion='0.3.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"atlas\"\nversion = \"0.3.0\"\n",
+    )
+    .unwrap();
+    fs::write(src.join("lib.rs"), "").unwrap();
+    let shared = "public theorem Ridge: 0 = 0 proof thus 0 = 0; end;\n";
+    fs::write(
+        src.join("north.miz"),
+        format!("{shared}private theorem Cove: 0 = 0 proof thus 0 = 0; end;\n"),
+    )
+    .unwrap();
+    fs::write(src.join("south.miz"), shared).unwrap();
+    fs::write(
+        src.join("guide.miz"),
+        "import .north as N, .south as S;\n\
+         ::: Compare `N.Ridge` and [south](S.Ridge) with `Ridge` and `N.Cove`.\n\
+         public theorem Route: 0 = 0 proof thus 0 = 0; end;\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(
+        page.contains("with <code>Ridge</code> and <code>N.Cove</code>"),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            "Compare <a href=\"../src/north.miz\"><code>N.Ridge</code></a> and \
+             <a href=\"../src/south.miz\">south</a>"
+        ),
+        "{page}"
+    );
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
