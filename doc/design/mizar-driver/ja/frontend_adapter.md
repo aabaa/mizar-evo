@@ -4,6 +4,10 @@
 
 ## Private stage ownership
 
+### エディタの構文
+
+`BufferOutline::parse` は OpenBuffer を借用し、[対応するマップ](../../mizar-session/ja/source.md#metadata-only-openbuffer-uri) を結果と共に保持する。2026 パーサーにローカル宣言だけを渡す。`OutlineDeclaration` は明示された名前、拡張可能な `OutlineKind`（`#[non_exhaustive]`）、読み込み後の名前と宣言全体の範囲、構造体の直接のメンバーを保持する。完全な項目と定義内容を対象とし、構文回復、仮項目、終端欠落、内部診断、名前が特定できないパターンは除外する。ビルド、名前解決、証明、成果物の公開は行わない。
+
 ### Process-local native IR storage
 
 稼働中の theorem ModuleResolve pair、TypedAst、registration closure、metadata、Core、preparation、VC、

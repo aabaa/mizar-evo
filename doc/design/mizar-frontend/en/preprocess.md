@@ -25,6 +25,8 @@ See
 
 ## Public API
 
+`preprocess_loaded` applies the same preprocessing to registered loaded text and its SourceId. Syntax-only callers can use a SpanBridge without constructing a disk-backed SourceUnit.
+
 ```rust
 pub struct PreprocessedSource {
     pub source_id: SourceId,

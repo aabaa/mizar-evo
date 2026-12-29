@@ -37,6 +37,8 @@ parser and frontend migrate from the task-12 minimal tree shape.
 
 ## Public API
 
+`SurfaceNodeView::as_type_alias_declaration` selects only the existing TypeAliasDeclaration node kind.
+
 ### Storage Boundary
 
 `SurfaceAst` owns a rowan green tree. Rowan is the storage backend for syntax

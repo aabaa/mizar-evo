@@ -931,7 +931,9 @@ pub(crate) fn convert_code_actions_with_deferred(
     resolve_action: Option<&Value>,
     context: Option<&DeferredActionContext<'_>>,
 ) -> Result<Vec<Value>, String> {
-    let publications = convert_index(index, captured)?;
+    // Validate the whole selection, including source-load replacements. Only URI
+    // diagnostics below can supply actions. No notification is sent here.
+    let publications = convert_index_with_non_range(index, captured, Some(publication_identity))?;
     let Some(publication) = publications
         .iter()
         .find(|item| item["params"]["uri"] == uri)

@@ -13,6 +13,253 @@ use mizar_diagnostics::{
 };
 use mizar_session::{BuildSnapshotId, LoadedSource, SourceRange};
 
+/// One syntax-only read. Source ranges are valid only with these captured maps.
+pub struct BufferOutline<'a> {
+    origin: &'a SourceOriginInput,
+    lines: mizar_session::LineMap,
+    loading: Option<mizar_session::LoadingMap>,
+    declarations: Vec<OutlineDeclaration>,
+}
+
+/// An explicit declaration in loaded source coordinates.
+pub struct OutlineDeclaration {
+    pub name: String,
+    pub kind: OutlineKind,
+    pub range: SourceRange,
+    pub selection: SourceRange,
+    pub children: Vec<OutlineDeclaration>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OutlineKind {
+    Theorem,
+    Lemma,
+    TypeAlias,
+    Structure,
+    Field,
+    Property,
+    Algorithm,
+    Mode,
+    Attribute,
+    Predicate,
+    Functor,
+}
+
+impl<'a> BufferOutline<'a> {
+    pub fn source(
+        &self,
+    ) -> (
+        &mizar_session::LineMap,
+        Option<&mizar_session::LoadingMap>,
+        &SourceOriginInput,
+    ) {
+        (&self.lines, self.loading.as_ref(), self.origin)
+    }
+
+    pub fn declarations(&self) -> &[OutlineDeclaration] {
+        &self.declarations
+    }
+
+    /// Parse the supplied editor snapshot without resolving imports or running a build.
+    pub fn parse(origin: &'a SourceOriginInput) -> Option<Self> {
+        use OutlineKind::*;
+        use mizar_frontend::{
+            lexing::{TokenizeRequest, tokenize},
+            parsing::{ParseRequest, ParserInputs},
+            span_bridge::{LexerByteSpan, SpanBridge},
+        };
+
+        let (lines, loading) = mizar_session::source::open_buffer_maps(origin)?;
+        let source = lines.source_id();
+        let mut bridge = SpanBridge::new();
+        bridge
+            .register_source(source, lines.clone(), loading.clone())
+            .ok()?;
+        let input =
+            mizar_frontend::preprocess::preprocess_loaded(source, lines.source(), &mut bridge)
+                .ok()?;
+        let environment = mizar_lexer::build_lexical_environment(&[], &[]).ok()?;
+        let edition = mizar_session::Edition::new("2026");
+        let plan = ParserInputs::from_active_environment(edition.clone(), &environment)
+            .string_required_positions
+            .parser_lexing_plan(input.lexical_text.as_str());
+        let tokens = tokenize(
+            TokenizeRequest::with_plan(&input, &environment, plan),
+            &bridge,
+        )
+        .ok()?;
+        let inputs = ParserInputs::try_from_active_environment_and_local_declarations(
+            edition,
+            &environment,
+            tokens.local_declarations(),
+            |start| {
+                if start == 0 {
+                    return Ok(0);
+                }
+                bridge
+                    .lexical_span(source, LexerByteSpan { start, end: start })
+                    .map(|span| span.primary.start)
+            },
+        )
+        .ok()?;
+        let parsed = MizarParserSeam.parse(ParseRequest::new(&tokens, inputs));
+        let ast = parsed.ast?;
+        let items = ast
+            .root_view()?
+            .child_views()
+            .find_map(|n| n.as_compilation_unit())?
+            .child_views()
+            .find_map(|n| n.as_item_list())?;
+
+        let mut candidates = Vec::new();
+        for item in items.child_views() {
+            if item.as_definition_block_item().is_some() {
+                candidates.extend(item.child_views());
+            } else {
+                candidates.push(item);
+            }
+        }
+        let declarations = candidates
+            .into_iter()
+            .filter_map(|outer| {
+                let mut node = outer;
+                while node.as_visible_item().is_some()
+                    || node.as_annotated_definition_content().is_some()
+                    || node.as_statement_item().is_some()
+                    || node.as_annotated_statement().is_some()
+                {
+                    node = node.child_views().last()?;
+                }
+                // Only inspect the direct slots of a recognized declaration. In particular
+                // a pattern operand, proof label or identifier in a placeholder is never a name.
+                let children = node.child_views().collect::<Vec<_>>();
+                let token = |i: usize| children.get(i)?.as_token().map(|t| t.text.as_ref());
+                let after = |word: &str| {
+                    children
+                        .iter()
+                        .position(|c| c.as_token().is_some_and(|t| t.text.as_ref() == word))
+                        .map(|i| i + 1)
+                };
+                let named = |word: &str| children.get(after(word)?).copied();
+                let (kind, name) = if node.as_theorem_item().is_some() {
+                    (Theorem, named("theorem"))
+                } else if node.as_lemma_item().is_some() {
+                    (Lemma, named("lemma"))
+                } else if node.as_type_alias_declaration().is_some() {
+                    (TypeAlias, named("type"))
+                } else if node.as_algorithm_definition().is_some() {
+                    let i = after("algorithm")?;
+                    (
+                        Algorithm,
+                        children
+                            .get(if token(i + 1) == Some(":") { i + 2 } else { i })
+                            .copied(),
+                    )
+                } else if node.as_structure_definition().is_some() {
+                    (
+                        Structure,
+                        node.child_views()
+                            .find_map(|n| n.as_structure_pattern())?
+                            .child_views()
+                            .next(),
+                    )
+                } else if node.as_mode_definition().is_some() {
+                    (
+                        Mode,
+                        node.child_views()
+                            .find_map(|n| n.as_mode_pattern())?
+                            .child_views()
+                            .next(),
+                    )
+                } else if node.as_attribute_definition().is_some() {
+                    (
+                        Attribute,
+                        node.child_views()
+                            .find_map(|n| n.as_attribute_pattern())?
+                            .child_views()
+                            .last(),
+                    )
+                } else if node.as_inline_predicate_definition().is_some()
+                    || (node.as_predicate_definition().is_some() && token(2) == Some(":"))
+                {
+                    (Predicate, children.get(1).copied())
+                } else if node.as_inline_functor_definition().is_some()
+                    || (node.as_functor_definition().is_some() && token(2) == Some(":"))
+                {
+                    (Functor, children.get(1).copied())
+                } else {
+                    return None;
+                };
+                let range = outer.range();
+                // A missing terminator can be diagnosed on the next item's first token.
+                // Check our own terminator and reject interior diagnostics and recovery.
+                let last = *children.last()?;
+                let terminator = if last.as_mode_property().is_some() {
+                    last.child_views().last()?
+                } else {
+                    last
+                };
+                if terminator.as_token()?.text.as_ref() != ";"
+                    || input
+                        .diagnostics
+                        .iter()
+                        .map(|d| d.primary)
+                        .chain(tokens.diagnostics().iter().map(|d| d.primary))
+                        .chain(parsed.diagnostics.iter().map(|d| d.primary))
+                        .any(|d| range.start < d.start && d.start < range.end)
+                {
+                    return None;
+                }
+                let mut pending = vec![outer];
+                while let Some(n) = pending.pop() {
+                    if n.is_recovered()
+                        || n.as_recovery().is_some()
+                        || n.as_placeholder_item().is_some()
+                    {
+                        return None;
+                    }
+                    pending.extend(n.child_views());
+                }
+                let name = name?;
+                let mut declaration = OutlineDeclaration {
+                    name: name.as_token()?.text.to_string(),
+                    kind,
+                    range,
+                    selection: name.range(),
+                    children: Vec::new(),
+                };
+                if kind == Structure {
+                    for member in children {
+                        let kind = if member.as_structure_field().is_some() {
+                            Field
+                        } else if member.as_structure_property().is_some() {
+                            Property
+                        } else {
+                            continue;
+                        };
+                        let name = member.child_views().nth(1)?;
+                        declaration.children.push(OutlineDeclaration {
+                            name: name.as_token()?.text.to_string(),
+                            kind,
+                            range: member.range(),
+                            selection: name.range(),
+                            children: Vec::new(),
+                        });
+                    }
+                }
+                Some(declaration)
+            })
+            .collect();
+        Some(Self {
+            origin,
+            lines,
+            loading,
+            declarations,
+        })
+    }
+}
+
 /// Encoding of the bounded native export-terminator diagnostic context.
 pub const NATIVE_EXPORT_SEMICOLON_ENCODING: &str = "mizar-frontend/export-semicolon-context/v1";
 const EXPORT_INSERTION_DETAIL: &str = "frontend.export_semicolon_insertion";
@@ -1636,6 +1883,158 @@ mod tests {
     };
 
     static NEXT_SOURCE: AtomicUsize = AtomicUsize::new(0);
+
+    fn editor_input(text: &str) -> SourceOriginInput {
+        SourceOriginInput::OpenBuffer {
+            uri: "untitled:Prism".into(),
+            expected_version: 7,
+            actual_version: 7,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn buffer_outline_named_slots_and_only_structural_members() {
+        use OutlineKind::*;
+        let cases = [
+            ("public theorem Prism: thesis;", Theorem, "Prism"),
+            ("lemma Facet: thesis;", Lemma, "Facet"),
+            ("type CarrierAlias = set;", TypeAlias, "CarrierAlias"),
+            (
+                "struct PrismBox where field pane -> set; property tint -> set; end;",
+                Structure,
+                "PrismBox",
+            ),
+            (
+                "private algorithm prismStep() -> object do return 0; end;",
+                Algorithm,
+                "prismStep",
+            ),
+            ("mode ShadeLabel: Shade is set;", Mode, "Shade"),
+            (
+                "attr GlowLabel: X is glowing means X = X;",
+                Attribute,
+                "glowing",
+            ),
+            (
+                "pred HueLabel: X samehue Y means X = Y;",
+                Predicate,
+                "HueLabel",
+            ),
+            (
+                "func ToneLabel: tone -> set equals X;",
+                Functor,
+                "ToneLabel",
+            ),
+            (
+                "deffunc PrismValue() -> set equals 42;",
+                Functor,
+                "PrismValue",
+            ),
+            ("defpred PrismTest() means thesis;", Predicate, "PrismTest"),
+        ];
+        for (body, kind, name) in cases {
+            let text = if matches!(kind, Structure | Algorithm | Mode | Attribute)
+                || body.starts_with("pred ")
+                || body.starts_with("func ")
+            {
+                format!("definition\n  let X, Y be set;\n  {body}\nend;")
+            } else {
+                body.to_owned()
+            };
+            let input = editor_input(&text);
+            let outline = BufferOutline::parse(&input).unwrap();
+            let [item] = outline.declarations() else {
+                panic!("expected one declaration for {text}")
+            };
+            let slice = |range: SourceRange| {
+                outline.source().0.validate_range(range).unwrap();
+                &text[range.start..range.end]
+            };
+            assert_eq!(
+                (
+                    item.kind,
+                    item.name.as_str(),
+                    slice(item.selection),
+                    slice(item.range)
+                ),
+                (kind, name, name, body)
+            );
+            if kind == Structure {
+                let members: Vec<_> = item
+                    .children
+                    .iter()
+                    .map(|m| (m.kind, m.name.as_str(), slice(m.selection), slice(m.range)))
+                    .collect();
+                assert_eq!(
+                    members,
+                    [
+                        (Field, "pane", "pane", "field pane -> set;"),
+                        (Property, "tint", "tint", "property tint -> set;")
+                    ]
+                );
+            } else {
+                assert!(item.children.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn buffer_outline_binds_only_current_editor_sources() {
+        let input = editor_input("theorem Lens: thesis;");
+        let first = BufferOutline::parse(&input).unwrap();
+        let mut other = editor_input("\u{feff}theorem Lens: thesis;");
+        let SourceOriginInput::OpenBuffer {
+            uri,
+            expected_version,
+            actual_version,
+            ..
+        } = &mut other
+        else {
+            unreachable!()
+        };
+        *uri = "untitled:Other".into();
+        *expected_version = 8;
+        *actual_version = 8;
+        let second = BufferOutline::parse(&other).unwrap();
+        assert_eq!(first.source().2, &input);
+        assert_eq!(second.source().2, &other);
+        assert_eq!(first.source().0.source(), second.source().0.source());
+        assert!(first.source().1.is_none());
+        assert!(second.source().1.is_some());
+        for range in [
+            first.declarations()[0].selection,
+            first.declarations()[0].range,
+        ] {
+            assert!(second.source().0.validate_range(range).is_err());
+        }
+        if let SourceOriginInput::OpenBuffer { actual_version, .. } = &mut other {
+            *actual_version = 9;
+        }
+        assert!(BufferOutline::parse(&other).is_none());
+        assert!(
+            BufferOutline::parse(&SourceOriginInput::Disk {
+                path: "Lens.miz".into()
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn buffer_outline_keeps_complete_siblings_during_recovery() {
+        let input = editor_input(
+            ":: theorem Phantom: thesis;\ntheorem Amber: thesis;\ntheorem Broken: for z being holds thesis;\nlemma Copper: thesis by Amber;\ntheorem NoEnd: thesis\ntheorem Quartz: thesis;\nlemma Partial: ",
+        );
+        let outline = BufferOutline::parse(&input).unwrap();
+        assert_eq!(
+            outline
+                .declarations()
+                .iter()
+                .map(|d| d.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Amber", "Copper", "Quartz"]
+        );
+    }
 
     struct EmptyLexicalProvider;
     impl mizar_frontend::lexical_env::LexicalSummaryProvider for EmptyLexicalProvider {

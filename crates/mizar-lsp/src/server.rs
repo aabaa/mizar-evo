@@ -375,14 +375,17 @@ impl Server {
             .take()
             .expect("native capture session missing");
         capture.release_active = None;
-        let (submission, notifications) =
+        let submission =
             self.native_frontend_diagnostics(driver, session, allocator, snapshots, input)?;
         let source_load_failed = matches!(
             submission.status,
             mizar_driver::driver::DriverSubmissionStatus::SourceLoadFailed
         );
         if !eligible
-            || (notifications.is_none() && !source_load_failed)
+            || (!source_load_failed
+                && self
+                    .completed_native_diagnostics(driver, snapshots, &submission)
+                    .is_none())
             || self.initialized.is_none()
             || self.shutdown
             || self.exit_code.is_some()
@@ -591,8 +594,10 @@ impl Server {
             .take()
             .expect("native capture session missing");
         capture.release_active = None;
-        let (mut submission, notifications) =
+        let mut submission =
             self.native_frontend_diagnostics(driver, session, allocator, snapshots, input)?;
+        let notifications =
+            self.completed_native_frontend_diagnostics(driver, snapshots, &submission);
         let index = submission.diagnostic_index.take();
         let installed = eligible && notifications.is_some();
         if installed {
@@ -1154,8 +1159,10 @@ impl Server {
         (mizar_driver::driver::BuildSubmission, Option<Vec<Value>>),
         mizar_driver::driver::DriverSubmitError,
     > {
-        let (mut submission, notifications) =
+        let mut submission =
             self.native_frontend_diagnostics(driver, session, allocator, snapshots, input)?;
+        let notifications =
+            self.completed_native_frontend_diagnostics(driver, snapshots, &submission);
         submission.diagnostic_index = None;
         Ok((submission, notifications))
     }
@@ -1170,11 +1177,9 @@ impl Server {
         allocator: &A,
         snapshots: &mizar_session::SnapshotRegistry<A>,
         input: mizar_driver::driver::DriverSubmitInput<L>,
-    ) -> Result<
-        (mizar_driver::driver::BuildSubmission, Option<Vec<Value>>),
-        mizar_driver::driver::DriverSubmitError,
-    > {
-        let submission = driver.submit_captured(
+    ) -> Result<mizar_driver::driver::BuildSubmission, mizar_driver::driver::DriverSubmitError>
+    {
+        driver.submit_captured(
             session,
             allocator,
             snapshots,
@@ -1184,10 +1189,7 @@ impl Server {
                 diagnostic_index: Some(mizar_driver::driver::DiagnosticIndexMode::Native),
                 ..Default::default()
             },
-        )?;
-        let notifications =
-            self.completed_native_frontend_diagnostics(driver, snapshots, &submission);
-        Ok((submission, notifications))
+        )
     }
 
     fn completed_native_frontend_diagnostics<A: mizar_session::SessionIdAllocator>(
@@ -1196,11 +1198,32 @@ impl Server {
         snapshots: &mizar_session::SnapshotRegistry<A>,
         submission: &mizar_driver::driver::BuildSubmission,
     ) -> Option<Vec<Value>> {
+        // Lightweight notifications and overlays remain syntax-only.
+        if submission
+            .diagnostic_index
+            .as_ref()?
+            .records()
+            .iter()
+            .any(|record| {
+                record.phase() != mizar_diagnostics::failure_record::PipelinePhase::Frontend
+            })
+        {
+            return None;
+        }
+        self.completed_native_diagnostics(driver, snapshots, submission)
+    }
+
+    fn completed_native_diagnostics<A: mizar_session::SessionIdAllocator>(
+        &self,
+        driver: &mizar_driver::driver::CompilerDriver,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        submission: &mizar_driver::driver::BuildSubmission,
+    ) -> Option<Vec<Value>> {
         use mizar_build::task_graph::{PipelinePhase as BuildPhase, TaskKind, WorkUnit};
         use mizar_diagnostics::{
             failure_record::{
-                DiagnosticFreshness, DiagnosticPrimaryLocation, DiagnosticSpan, PipelinePhase,
-                SpanFreshness,
+                DiagnosticFreshness, DiagnosticPrimaryLocation, DiagnosticSpan, FailureCategory,
+                PipelinePhase, SpanFreshness,
             },
             registry::DiagnosticSeverity,
         };
@@ -1304,7 +1327,12 @@ impl Server {
                 ))
             };
             for record in index.records() {
-                if record.phase() != PipelinePhase::Frontend
+                // The failed Frontend task can also carry §22.3.5 import diagnostics.
+                let import = record.phase() == PipelinePhase::Resolver
+                    && record.category() == FailureCategory::ResolveError
+                    && record.severity() == DiagnosticSeverity::Error
+                    && matches!(record.code().number(), 220..=224);
+                if (record.phase() != PipelinePhase::Frontend && !import)
                     || record.freshness()
                         != &(DiagnosticFreshness::Current {
                             source_snapshot: snapshot,
@@ -1471,7 +1499,7 @@ impl Server {
                     return error(id.clone(), -32602, "Invalid params");
                 }
                 self.initialized = Some(params.clone());
-                let mut result = json!({"capabilities": {"positionEncoding": "utf-16", "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true},
+                let mut result = json!({"capabilities": {"positionEncoding": "utf-16", "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true},
                     "experimental": {"mizarNonRangeDiagnostics": {"version": 1}},
                     "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true},
                     "textDocumentSync": {"openClose": true, "change": 1}}});
@@ -1529,6 +1557,27 @@ impl Server {
                             return error(id.clone(), -32602, "Invalid params");
                         }
                         crate::explain::unavailable("no_backing_host")
+                    }
+                    "textDocument/documentSymbol" => {
+                        let Some(uri) = params
+                            .and_then(|p| p.pointer("/textDocument/uri"))
+                            .and_then(Value::as_str)
+                            .filter(|uri| !uri.is_empty())
+                        else {
+                            return error(id.clone(), -32602, "Invalid params");
+                        };
+                        let Some((version, text)) = self.document(uri) else {
+                            return Some(json!({"jsonrpc":"2.0","id":id,"result":null}));
+                        };
+                        let origin = mizar_session::SourceOriginInput::OpenBuffer {
+                            uri: uri.to_owned(),
+                            expected_version: version.into(),
+                            actual_version: version.into(),
+                            text: text.into(),
+                        };
+                        mizar_driver::BufferOutline::parse(&origin)
+                            .and_then(|outline| document_symbols(&outline, outline.declarations()))
+                            .unwrap_or(Value::Null)
                     }
                     "textDocument/semanticTokens/full" => {
                         let Some(uri) = params
@@ -2209,6 +2258,50 @@ impl Server {
     }
 }
 
+fn document_symbols(
+    outline: &mizar_driver::BufferOutline<'_>,
+    declarations: &[mizar_driver::OutlineDeclaration],
+) -> Option<Value> {
+    use mizar_driver::OutlineKind::*;
+
+    let (lines, loading, origin) = outline.source();
+    let project = |span| {
+        let range =
+            crate::range_mapper::lsp_range_from_open_buffer(lines, loading, origin, span).ok()?;
+        Some(json!({
+            "start": {"line":range.start.line, "character":range.start.character},
+            "end": {"line":range.end.line, "character":range.end.character}
+        }))
+    };
+    let mut symbols = Vec::with_capacity(declarations.len());
+    for item in declarations {
+        // SymbolKind has no proof roles. Keep the parsed role in the standard detail.
+        let (kind, detail) = match item.kind {
+            Theorem => (14, "theorem"),
+            Lemma => (14, "lemma"),
+            TypeAlias => (5, "type"),
+            Structure => (23, "struct"),
+            Field => (8, "field"),
+            Property => (7, "property"),
+            Algorithm => (12, "algorithm"),
+            Mode => (5, "mode"),
+            Attribute => (7, "attr"),
+            Predicate => (12, "pred"),
+            Functor => (12, "func"),
+            _ => continue,
+        };
+        let mut symbol = json!({
+            "name":item.name, "kind":kind, "detail":detail,
+            "range":project(item.range)?, "selectionRange":project(item.selection)?
+        });
+        if !item.children.is_empty() {
+            symbol["children"] = document_symbols(outline, &item.children)?;
+        }
+        symbols.push(symbol);
+    }
+    Some(Value::Array(symbols))
+}
+
 fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid LSP frame");
     let mut header = Vec::new();
@@ -2322,8 +2415,46 @@ mod tests {
         assert_eq!(
             response,
             json!({"jsonrpc": "2.0", "id": 7, "result": {
-            "capabilities": {"positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}}}})
+            "capabilities": {"positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}}}})
         );
+    }
+
+    #[test]
+    fn buffer_outline_rejects_invalid_requests_and_ignores_unrelated_documents() {
+        let mut server = Server::default();
+        initialize(&mut server);
+        let method = "textDocument/documentSymbol";
+        for params in [
+            Value::Null,
+            json!({"textDocument":{"uri":""}}),
+            json!({"textDocument":{"uri":7}}),
+        ] {
+            assert_error(&mut server, request(method, params), -32602);
+        }
+        let symbols = |uri: &str| request(method, json!({"textDocument":{"uri":uri}}));
+        assert_eq!(
+            server.handle_message(symbols("untitled:First")).unwrap()["result"],
+            Value::Null
+        );
+        for (uri, text) in [
+            ("untitled:First", "theorem First: thesis;"),
+            ("untitled:Second", ":: theorem Hidden: thesis;"),
+        ] {
+            server.handle_message(notification(
+                "textDocument/didOpen",
+                json!({"textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":text}}),
+            ));
+        }
+        assert_eq!(
+            server.handle_message(symbols("untitled:Second")).unwrap()["result"],
+            json!([])
+        );
+        assert_eq!(
+            server.handle_message(symbols("untitled:First")).unwrap()["result"][0]["name"],
+            "First"
+        );
+        assert!(server.lsp_snapshot.is_none());
+        assert!(server.native_open_buffer_snapshot().is_none());
     }
 
     fn assert_error(server: &mut Server, message: Value, code: i32) -> Value {
@@ -3015,7 +3146,7 @@ mod tests {
                 server.handle_message(request("initialize", original.clone())),
                 Some(json!({
                     "jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                        "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                        "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                     }}
                 }))
             );
@@ -3134,7 +3265,7 @@ mod tests {
             vec![
                 json!({"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "message": "Invalid params"}}),
                 json!({"jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                 }}}),
                 json!({"jsonrpc": "2.0", "id": 7, "error": {"code": -32600, "message": "Invalid Request"}}),
                 json!({"jsonrpc": "2.0", "id": 7, "result": null}),
@@ -3177,7 +3308,7 @@ mod tests {
             server.handle_message(request("initialize", params.clone())),
             Some(
                 json!({"jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                 }}})
             )
         );
@@ -8730,6 +8861,117 @@ mod native_payload_producer_tests {
         assert_eq!(full[1]["params"]["diagnostics"], json!([indexed]));
     }
 
+    #[test]
+    fn ranged_host_preserves_unresolved_branch_imports() {
+        use mizar_diagnostics::failure_record::{FailureCategory, PipelinePhase};
+        use mizar_driver::request::{BuildSessionOutcome, BuildSessionState};
+
+        let mut fixture = RegistryFixture::new();
+        let uri = fixture.sources[0].2.clone();
+        let line = "::=🦉=:: import alpha.{twilight, aurora};";
+        fixture.did_change_text(&uri, 7, format!("{line}\r\ndefinition\r\nend;\r\n"));
+        fixture.driver = fixture.frontend_only_driver();
+        let capture = fixture.capture();
+        let input = fixture.driver_input();
+        let (submission, selected) = fixture
+            .server
+            .submit_originating_diagnostic_publication(
+                &mut fixture.driver,
+                capture,
+                &fixture.ids,
+                &fixture.snapshots,
+                input,
+            )
+            .unwrap();
+        assert_eq!(
+            submission.session.state(),
+            BuildSessionState::Finished(BuildSessionOutcome::Failed)
+        );
+        let index = submission.diagnostic_index.as_ref().unwrap();
+        let snapshot = fixture.server.native_open_buffer_snapshot().unwrap();
+        let cli = render_diagnostics(DiagnosticRenderInput::new(
+            index.records(),
+            snapshot.as_ref(),
+            RenderOptions::plain(),
+        ));
+        println!("{cli}");
+        let blocks = cli.split("\n\n").collect::<Vec<_>>();
+        assert_eq!(blocks.len(), 4);
+        assert!(
+            fixture
+                .server
+                .completed_native_frontend_diagnostics(
+                    &fixture.driver,
+                    &fixture.snapshots,
+                    &submission
+                )
+                .is_none()
+        );
+        assert!(selected);
+        let frames = notifications(&fixture);
+        println!("{}", json!(frames));
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["params"]["diagnostics"], json!([]));
+        let params = &frames[1]["params"];
+        assert_eq!(params["uri"], uri);
+        assert_eq!(params["version"], 7);
+        let diagnostics = params["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), 4);
+        let range = |part: &str| {
+            let start = line[..line.find(part).unwrap()].encode_utf16().count();
+            json!({"start":{"line":0,"character":start},
+                "end":{"line":0,"character":start+part.encode_utf16().count()}})
+        };
+        let snapshot = index.snapshot().to_published_schema_string().unwrap();
+        for (i, part) in [
+            "alpha.{twilight",
+            "alpha.{twilight, aurora",
+            "twilight",
+            "aurora",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let record = &index.records()[i];
+            let (code, phase, category, related) = if i < 2 {
+                (
+                    "E0022",
+                    PipelinePhase::Frontend,
+                    FailureCategory::ParseError,
+                    json!([]),
+                )
+            } else {
+                (
+                    "E0221",
+                    PipelinePhase::Resolver,
+                    FailureCategory::ResolveError,
+                    json!([{"location":{"uri":uri,"range":range("alpha")},"message":record.message()}]),
+                )
+            };
+            assert_eq!((record.phase(), record.category()), (phase, category));
+            assert!(blocks[i].starts_with(&format!("error[{code}]: {}", record.message())));
+            let column = |token: &str| line[..line.find(token).unwrap()].chars().count() + 1;
+            let mut positions = blocks[i]
+                .lines()
+                .filter_map(|s| s.strip_prefix("  --> src/main.miz:1:"));
+            assert_eq!(positions.next().unwrap(), column(part).to_string());
+            if i >= 2 {
+                assert_eq!(positions.next().unwrap(), column("alpha").to_string());
+            }
+            assert_eq!(positions.next(), None);
+            assert_eq!(
+                diagnostics[i],
+                json!({
+                    "code":code, "severity":1, "message":record.message(), "range":range(part),
+                    "relatedInformation":related, "data":{"snapshot":snapshot,"id":record.handle().id.get()}
+                })
+            );
+        }
+        let response = explain(&mut fixture, &diagnostics[2], 41);
+        assert_eq!(response["result"]["snapshot"], snapshot);
+        assert_eq!(response["result"]["reason"], "target_unavailable");
+    }
+
     const RAW_SOURCE: &str =
         "\u{feff}:: 前置 café 😀\r\n:: export profile\r\nexport Std ::=😀=:: theorem T;";
 
@@ -9007,6 +9249,72 @@ mod native_payload_producer_tests {
                 .lsp_snapshot(&fixture.driver, &fixture.snapshots)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn source_load_replacement_retires_versioned_export_actions() {
+        use super::genuine_source_load_diagnostic_host_tests::{source_load_capture, submit};
+
+        let mut fixture = RegistryFixture::new();
+        enable_native_action_capabilities(&mut fixture);
+        fixture.driver = fixture.frontend_only_driver();
+        let uri = fixture.sources[0].2.clone();
+        let leaf = fixture.sources[1].2.clone();
+        let prefix = "export Orbit ::=🪐e\u{301}=:: ";
+        fixture.did_change_text(&uri, 17, format!(":: 星\r\n{prefix}theorem Transit;"));
+        let capture = fixture.capture();
+        submit(&mut fixture, capture);
+        let (diagnostic, local, command) = native_actions(&mut fixture, &uri);
+        let column = prefix.encode_utf16().count();
+        let point = json!({"line":1,"character":column});
+        assert_eq!(
+            diagnostic["range"],
+            json!({"start":point,"end":{"line":1,"character":column + "theorem".len()}})
+        );
+        assert_eq!(
+            resolve(&mut fixture, &local, 21)["edit"]["documentChanges"],
+            json!([{"textDocument":{"uri":uri,"version":17},
+                "edits":[{"range":{"start":point,"end":point},"newText":";"}]}])
+        );
+        let operation = resolve(&mut fixture, &command, 22)["command"].clone();
+        let request = |fixture: &mut RegistryFixture, id: u64, method: &str, params: Value| {
+            fixture
+                .server
+                .handle_message_with_diagnostic_commands(
+                    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+                    &fixture.driver,
+                    &fixture.snapshots,
+                    &|| false,
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            request(
+                &mut fixture,
+                23,
+                "workspace/executeCommand",
+                operation.clone()
+            )["result"]["status"],
+            "available"
+        );
+
+        fixture.did_change_text(&leaf, 8, ":: revised orbit chart 🌐\n".to_owned());
+        let capture = source_load_capture(&mut fixture, "src/ephemeris.miz", "Ephemeris");
+        assert!(matches!(
+            submit(&mut fixture, capture).status,
+            mizar_driver::driver::DriverSubmissionStatus::SourceLoadFailed
+        ));
+        let responses = [
+            request(&mut fixture, 24, "codeAction/resolve", local),
+            request(&mut fixture, 25, "codeAction/resolve", command),
+            request(&mut fixture, 26, "workspace/executeCommand", operation),
+        ];
+        assert_eq!(
+            responses.each_ref().map(|reply| &reply["error"]["code"]),
+            [&json!(-32801); 3],
+            "{responses:?}"
+        );
+        assert_eq!(code_actions(&mut fixture, &uri, 27), json!([]));
     }
 
     #[test]

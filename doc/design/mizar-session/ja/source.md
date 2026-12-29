@@ -283,6 +283,8 @@ frontend 保存形式が取得済み raw buffer の由来を照合する際に�
 
 ### Metadata-only OpenBuffer URI
 
+構文専用の `source::open_buffer_maps` は空でない OpenBuffer URI と一致する非負の版を要求する。URI、原文、版に属する新しい source id を割り当て、正規化後の LineMap と必要な LoadingMap を返す。ファイル探索、ビルド登録、公開は行わない。
+
 `DiskSourceLoader::normalize_open_buffer_uri(&DocumentUri) -> Result<NormalizedPath, SourceLoadError>` は既存 URI/path 取得を本文読取りや SourceId 割当なしで公開する。OpenBuffer loading と同じ package root・decode・canonicalize・error 分類を使用する。存在しない対象は従来どおり canonicalize に失敗し、未保存新規 file を有効化しない。文書版の受理や索引 module identity の対応付けは行わず、Build の明示 native 入力対応付けが通常 capture 前に利用する。
 
 ### File URI decoding

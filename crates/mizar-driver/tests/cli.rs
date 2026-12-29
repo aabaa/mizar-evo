@@ -1134,6 +1134,179 @@ fn cargo_dependency_graph_and_policy() {
     assert!(!f.root().join("target").exists());
 }
 
+const LOCKED_LEMMA: &str = "public lemma Same: for x being set, y being Pool holds x = x \
+    proof let x be set; let y be Pool; thus thesis; end;";
+
+fn write_lemma(f: &SourcePathFixture, dir: &str, domain: &str, lemma: &str) {
+    f.write(
+        &format!("{dir}/src/laws.miz"),
+        &format!("private type Pool = {domain}; {lemma}"),
+    );
+}
+
+fn locked_lemma_versions() -> SourcePathFixture {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nexclude=['v1','v2']
+         [package]\nname='client'\nversion='1.0.0'\nedition='2024'
+         [dependencies]
+         older={package='algebra',path='v1'}
+         newer={package='algebra',path='v2'}
+         [package.metadata.mizar]\nedition='2026'\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write(
+        "src/api.miz",
+        "import older.laws as A; import newer.laws as B; export A; export B;",
+    );
+    for (dir, version, domain) in [("v1", "1.0.0", "set"), ("v2", "2.0.0", "object")] {
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            &format!(
+                "[package]\nname='algebra'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n"
+            ),
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        write_lemma(&f, dir, domain, LOCKED_LEMMA);
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let lock = fs::read_to_string(f.root().join("Cargo.lock")).unwrap();
+    for version in ["1.0.0", "2.0.0"] {
+        assert!(lock.contains(&format!("name = \"algebra\"\nversion = \"{version}\"")));
+    }
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "."],
+        &["commit", "-m", "locked lemma baseline"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+            ])
+            .args([
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    f
+}
+
+fn lemma_gate(f: &SourcePathFixture, code: i32) -> serde_json::Value {
+    let path = f.root().join("Cargo.lock");
+    let lock = fs::read(&path).unwrap();
+    let args = [
+        "mizar",
+        "semver-check",
+        "--baseline",
+        "HEAD",
+        "--check",
+        "--json",
+    ];
+    let output = f.cargo(&args, code, "");
+    assert_eq!(fs::read(path).unwrap(), lock);
+    serde_json::from_slice(&output).unwrap()
+}
+
+#[test]
+fn cargo_semver_public_lemma_locked_owners() {
+    use serde_json::json;
+
+    let f = locked_lemma_versions();
+    write_lemma(
+        &f,
+        "v1",
+        "set",
+        &LOCKED_LEMMA.replace("thus thesis", "thus x = x"),
+    );
+    write_lemma(&f, "v2", "object", &LOCKED_LEMMA.replace('x', "z"));
+    let unchanged = lemma_gate(&f, 0);
+    assert_eq!(unchanged["required_bump"], "none");
+    assert_eq!(unchanged["changes"], json!([]));
+
+    let major = |owner: &str, change: &str| {
+        let report = lemma_gate(&f, 1);
+        assert_eq!(report["complete"], true, "{report}");
+        assert_eq!(report["required_bump"], "MAJOR");
+        assert_eq!(
+            report["changes"],
+            json!([
+                {"code":"W0301","element":format!("client.api export algebra@{owner}.laws lemma Same"),
+                 "change":change,"bump":"MAJOR"},
+                {"code":"W0304","element":"Cargo.toml","change":"insufficient",
+                 "bump":"MAJOR","minimum":"2.0.0"}
+            ])
+        );
+    };
+    write_lemma(&f, "v1", "object", LOCKED_LEMMA);
+    major("1.0.0#v1", "changed");
+    write_lemma(&f, "v1", "set", LOCKED_LEMMA);
+    write_lemma(
+        &f,
+        "v2",
+        "object",
+        &LOCKED_LEMMA.replace("holds x = x", "holds y = y"),
+    );
+    major("2.0.0#v2", "changed");
+    write_lemma(&f, "v2", "object", "");
+    major("2.0.0#v2", "removed");
+    write_lemma(
+        &f,
+        "v2",
+        "object",
+        &LOCKED_LEMMA.replace("public", "private"),
+    );
+    major("2.0.0#v2", "removed");
+}
+
+#[test]
+fn cargo_semver_public_lemma_missing_type_evidence() {
+    let f = locked_lemma_versions();
+    f.write("v2/src/types.miz", "type Pool = object;");
+    f.write(
+        "v2/src/laws.miz",
+        "import .types as T; public lemma Same: for x being set, y being T.Pool holds x = x;",
+    );
+    assert_eq!(lemma_gate(&f, 0)["required_bump"], "none");
+    f.write("v2/src/types.miz", "private type Pool = object;");
+    let refused = lemma_gate(&f, 1);
+    assert_eq!(refused["complete"], false, "{refused}");
+    assert_eq!(refused["error"], "checker.alias.unresolved");
+    assert!(refused.get("required_bump").is_none());
+}
+
+#[test]
+fn cargo_semver_public_lemma_wrong_type_evidence() {
+    let f = locked_lemma_versions();
+    f.write("v2/src/types.miz", "type Pool = set;");
+    f.write(
+        "v2/src/laws.miz",
+        "import .types as T; public lemma Same: for x being set, y being T.Pool holds x in y;",
+    );
+    let changed = lemma_gate(&f, 1);
+    assert_eq!(changed["required_bump"], "MAJOR", "{changed}");
+    assert_eq!(
+        changed["changes"][0]["element"],
+        "client.api export algebra@2.0.0#v2.laws lemma Same"
+    );
+    assert_eq!(changed["changes"][0]["change"], "changed");
+    f.write("v2/src/types.miz", "type Pool = object;");
+    let refused = lemma_gate(&f, 1);
+    assert_eq!(refused["complete"], false, "{refused}");
+    assert_eq!(refused["error"], "checker.definition.operand_type");
+    assert!(refused.get("required_bump").is_none());
+}
+
 #[test]
 fn cargo_semver_compares_resolved_origins() {
     let f = SourcePathFixture::new();
@@ -2242,6 +2415,103 @@ edition = "2026"
     );
     fixture.cargo(&["mizar", "build"], 1, "nested.call: name.private: my_id");
     assert!(!fixture.root().join("ran").exists());
+}
+
+#[test]
+fn cargo_clean_rechecks_all_blobs_after_target_lookup() {
+    use mizar_cache::cache_store::CacheStoreRoot;
+    use std::{io::Write, os::unix::fs::OpenOptionsExt, process::Command};
+
+    let fixture = SourcePathFixture::new();
+    let root = fixture.root();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['math', 'client']\nresolver = '3'\n",
+    );
+    for name in ["math", "client"] {
+        fixture.write(
+            &format!("{name}/Cargo.toml"),
+            &format!(
+                "[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n[package.metadata.mizar]\nedition = '2026'\n"
+            ),
+        );
+        fixture.write(&format!("{name}/src/lib.rs"), "");
+        fixture.write(&format!("{name}/src/local.miz"), ":: source\n");
+    }
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let packages = mizar_build::planner::read_cargo_workspace(
+        &WorkspaceRoot::new(root.to_str().unwrap()),
+        &env!("CARGO_PKG_VERSION").parse().unwrap(),
+    )
+    .unwrap();
+    let target = root.join("output");
+    let cache = |name: &str| {
+        let (_, p) = packages.iter().find(|(k, _)| k.name == name).unwrap();
+        let id = mizar_session::hash_text(p.package_id.as_str()).to_lower_hex();
+        CacheStoreRoot::new(target.join("mizar").join(id))
+    };
+    let selected = cache("math");
+    let sibling = cache("client");
+    let keep = sibling.blob_path(&sibling.write_blob(b"sibling").unwrap());
+    let first = selected.blob_path(&selected.write_blob(b"first").unwrap());
+    let second = selected.blob_path(&selected.write_blob(b"second").unwrap());
+    fixture.write("output/debug/keep", "native");
+
+    // Forward real metadata, inserting or replacing an entry on the second target query.
+    let query = root.join("query");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&query)
+        .unwrap()
+        .write_all(
+            br#"#!/bin/sh
+set -eu
+case " $* " in
+    *" --no-deps "*)
+        if test -f queried; then
+            if test -f "$ENTRY"; then mv "$ENTRY" saved; fi
+            ln -s "$KEEP" "$ENTRY"
+        else
+            : > queried
+        fi;;
+esac
+exec "$REAL_CARGO" "$@"
+"#,
+        )
+        .unwrap();
+    let mut clean = Command::new(env!("CARGO_BIN_EXE_cargo-mizar"));
+    clean
+        .current_dir(root)
+        .args(["mizar", "clean", "--package", "math"])
+        .env("CARGO_TARGET_DIR", &target)
+        .env("REAL_CARGO", env!("CARGO"))
+        .env("KEEP", &keep)
+        .env("CARGO", &query);
+    for entry in [first.with_file_name("late"), second.clone()] {
+        let output = clean.env("ENTRY", &entry).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("stale cache entry"), "{stderr}");
+        assert_eq!(fs::read_link(&entry).unwrap(), keep);
+        assert_eq!(fs::read(&first).unwrap(), b"first");
+        fs::remove_file(root.join("queried")).unwrap();
+        fs::remove_file(&entry).unwrap();
+        if entry == second {
+            fs::rename(root.join("saved"), &second).unwrap();
+        }
+        assert_eq!(fs::read(&second).unwrap(), b"second");
+    }
+    let output = clean.env("CARGO", env!("CARGO")).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!first.exists() && !second.exists());
+    assert_eq!(fs::read(keep).unwrap(), b"sibling");
+    assert_eq!(fs::read(target.join("debug/keep")).unwrap(), b"native");
+    assert_eq!(
+        fs::read(root.join("math/src/local.miz")).unwrap(),
+        b":: source\n"
+    );
 }
 
 #[test]

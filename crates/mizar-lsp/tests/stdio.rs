@@ -608,7 +608,7 @@ fn interactive_stdio_preserves_lifecycle_and_silent_unicode_document_notificatio
     process.send(&frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":format!("file://{}", process.root.display()),"capabilities":{}}})));
     assert_eq!(
         process.response(),
-        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
+        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
     );
     for message in [
         json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
@@ -653,6 +653,80 @@ fn interactive_stdio_preserves_lifecycle_and_silent_unicode_document_notificatio
     assert_eq!(status.code(), Some(0));
     assert!(responses.is_empty());
     assert!(errors.is_empty());
+}
+
+#[test]
+fn buffer_outline_stdio_reprojects_equal_text_and_survives_unsaved_recovery() {
+    let mut process = Process::new(&["lsp".into()], false);
+    let uri = format!("file://{}", process.root.join("src/Orbit.miz").display());
+    process.send(&frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "processId":null,"rootUri":null,"capabilities":{"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true}}}
+    }})));
+    assert_eq!(
+        process.response()["result"]["capabilities"]["documentSymbolProvider"],
+        true
+    );
+    let read = |process: &mut Process, id| {
+        process.send(&frame(json!({"jsonrpc":"2.0","id":id,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}})));
+        let response = process.response();
+        assert_eq!(response["id"], id);
+        response.get("result").unwrap().clone()
+    };
+    let change = |process: &mut Process, version, text: &str| {
+        process.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
+            }}),
+        ));
+    };
+    let text = "theorem Orbit: thesis;\n::= 😀 =:: lemma Axis: thesis;\ndefinition\n  struct Halo where\n    field rim -> set;\n  end;\nend;\n";
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":text}
+        }}),
+    ));
+    let span =
+        |a, b, c, d| json!({"start":{"line":a,"character":b},"end":{"line":c,"character":d}});
+    let expected = |bom| {
+        json!([
+            {"name":"Orbit","kind":14,"detail":"theorem","range":span(0,bom,0,22+bom),"selectionRange":span(0,8+bom,0,13+bom)},
+            {"name":"Axis","kind":14,"detail":"lemma","range":span(1,11,1,30),"selectionRange":span(1,17,1,21)},
+            {"name":"Halo","kind":23,"detail":"struct","range":span(3,2,5,6),"selectionRange":span(3,9,3,13),"children":[
+                {"name":"rim","kind":8,"detail":"field","range":span(4,4,4,21),"selectionRange":span(4,10,4,13)}
+            ]}
+        ])
+    };
+    assert_eq!(read(&mut process, 2), expected(0));
+    change(
+        &mut process,
+        2,
+        &format!("\u{feff}{}", text.replace('\n', "\r\n")),
+    );
+    assert_eq!(read(&mut process, 3), expected(1));
+    change(
+        &mut process,
+        3,
+        "theorem Pulsar: thesis;\n:: lemma Mirage: thesis;\nlemma Damaged: ;",
+    );
+    change(&mut process, 2, text);
+    assert_eq!(
+        read(&mut process, 4),
+        json!([
+            {"name":"Pulsar","kind":14,"detail":"theorem","range":span(0,0,0,23),"selectionRange":span(0,8,0,14)}
+        ])
+    );
+    process.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}})));
+    assert_eq!(read(&mut process, 5), Value::Null);
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","id":6,"method":"shutdown","params":null}),
+    ));
+    assert_eq!(
+        process.response(),
+        json!({"jsonrpc":"2.0","id":6,"result":null})
+    );
+    process.send(&frame(json!({"jsonrpc":"2.0","method":"exit"})));
+    let (status, responses, errors) = process.finish();
+    assert!(status.success() && responses.is_empty() && errors.is_empty());
 }
 
 #[test]
@@ -850,7 +924,7 @@ fn complete_bad_json_responds_and_continues_to_exit() {
     process.send(&frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}})));
     assert_eq!(
         process.response(),
-        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
+        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
     );
     process.send(&frame(
         json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
@@ -1230,6 +1304,113 @@ fn offline_doc_follows_forwarded_owner() {
     }
     assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
     assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+}
+
+#[test]
+fn offline_doc_indexes_mixed_qualified_paths_per_consumer() {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-doc-gazette-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, value, extra) in [
+        (
+            "",
+            "gazette",
+            "0.2.0",
+            7,
+            "[workspace]\nexclude=['past','recent']\n[dependencies]\nprior={package='gazetteer',path='past'}\nlatest={package='gazetteer',path='recent'}",
+        ),
+        ("past", "gazetteer", "1.3.0", 8, ""),
+        ("recent", "gazetteer", "2.5.0", 9, ""),
+    ] {
+        let package = root.join(dir);
+        let src = package.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        let role = if dir.is_empty() { "theorem" } else { "lemma" };
+        let entries = format!(
+            "private {role} Shroud: 1 = 1 proof thus 1 = 1; end;\n\
+             public {role} Mark: {value} = {value} proof thus {value} = {value}; end;\n"
+        );
+        fs::write(src.join("entries.miz"), entries).unwrap();
+    }
+    let lock = "version = 4
+[[package]]
+name='gazette'
+version='0.2.0'
+dependencies=['gazetteer 1.3.0','gazetteer 2.5.0']
+[[package]]
+name='gazetteer'
+version='1.3.0'
+[[package]]
+name='gazetteer'
+version='2.5.0'
+";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    for (module, first, last) in [("east", "prior", "latest"), ("west", "latest", "prior")] {
+        fs::write(
+            root.join(format!("src/{module}.miz")),
+            format!(
+                "import {last}.entries as Zenith, .entries as Home, {first}.entries as Aster;\n\
+                 ::: `Home.Mark` [first](Aster.Mark) `Mark` `Home.Shroud` `Home.mark`\n\
+                 :::\n::: @see Zenith.Mark\npublic theorem Guide: 7 = 7 by Home.Mark;\n"
+            ),
+        )
+        .unwrap();
+    }
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let past = ("past/", "gazetteer 1.3.0", "lemma", 8);
+    let recent = ("recent/", "gazetteer 2.5.0", "lemma", 9);
+    let home = ("", "gazette 0.2.0", "theorem", 7);
+    for (module, first, last) in [("east", past, recent), ("west", recent, past)] {
+        let section = page
+            .split_once(&format!("<section id=\"{module}\">"))
+            .unwrap()
+            .1
+            .split_once("</section>")
+            .unwrap()
+            .0;
+        let mut rows = section
+            .lines()
+            .filter(|line| line.starts_with("<p>Imported "));
+        for (access, display, (dir, owner, role, value)) in [
+            ("Aster.Mark", "first", first),
+            ("Home.Mark", "<code>Home.Mark</code>", home),
+            ("Zenith.Mark", "Zenith.Mark", last),
+        ] {
+            let file = format!("{dir}src/entries.miz");
+            assert_eq!(
+                rows.next().unwrap(),
+                format!(
+                    "<p>Imported <a href=\"../{file}\">{access}</a> from {owner} · entries<br><code>{role} Mark : {value} = {value}</code> · Source: {file}:2</p>"
+                )
+            );
+            assert!(
+                section.contains(&format!("<a href=\"../{file}\">{display}</a>")),
+                "{section}"
+            );
+        }
+        assert!(rows.next().is_none());
+        assert_eq!(section.matches("<a ").count(), 7, "{section}");
+        assert!(
+            section.contains("<code>Mark</code> <code>Home.Shroud</code> <code>Home.mark</code>")
+        );
+    }
+    assert!(!page.contains("lemma Shroud") && !page.contains("theorem Shroud"));
+    assert!(page.contains("Verification: unknown") && page.contains("Used by: unavailable"));
 }
 
 // EN §§12, 23, 24.1–2. Cargo edges, local bindings and original owners differ.
@@ -1971,5 +2152,114 @@ fn closing_workspace_alias_suppresses_transitive_disk_owner() {
     open(&mut editor, target, lemma);
     editor.assert_silent();
     assert_eq!(imported_location(&mut editor, &client, 35), location);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_citation_hover_tracks_owner_and_access() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("harbor");
+    let uri = |path: &str| format!("file://{}", root.join(path).display());
+    let caller = "import northern.channel as Fjord, southern.channel as Delta;\n::= 🪶 =:: theorem Flight: 17 = 17 by Fjord.Wake, Delta.Wake;\n";
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "harbor",
+            "0.1.0",
+            "[workspace]\nexclude=['inlet','outlet']\n[dependencies]\nnorthern={package='tidemark',path='inlet'}\nsouthern={package='tidemark',path='outlet'}",
+        ),
+        ("inlet", "tidemark", "1.4.3", ""),
+        ("outlet", "tidemark", "2.5.1", ""),
+    ] {
+        let package = root.join(dir);
+        let src = package.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if dir.is_empty() {
+            fs::write(src.join("flight.miz"), caller).unwrap();
+            continue;
+        }
+        fs::write(src.join("channel.miz"), "import .reef as Rim; export Rim;").unwrap();
+        fs::write(src.join("reef.miz"), "import .tide as Deep; export Deep;").unwrap();
+        let (kind, n) = if dir == "inlet" {
+            ("lemma", 17)
+        } else {
+            ("theorem", 23)
+        };
+        fs::write(src.join("tide.miz"), format!(
+            "private lemma Foam: {n} = {n} proof thus {n} = {n}; end;\npublic {kind} Wake: {n} = {n} proof thus {n} = {n} by Foam; end;\n"
+        )).unwrap();
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='harbor'\nversion='0.1.0'\ndependencies=['tidemark 1.4.3','tidemark 2.5.1']\n[[package]]\nname='tidemark'\nversion='1.4.3'\n[[package]]\nname='tidemark'\nversion='2.5.1'\n").unwrap();
+    let client = uri("src/flight.miz");
+    editor.initialize(json!(uri("")));
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":client,"languageId":"mizar","version":1,"text":caller}
+        }}),
+    ));
+    editor.assert_silent();
+    let hover = |editor: &mut Process, column: u32| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","id":31,"method":"textDocument/hover","params":{
+                "textDocument":{"uri":client},"position":{"line":1,"character":column}
+            }}),
+        ));
+        let response = editor.response();
+        eprintln!("hover at {column}: {response}");
+        assert_eq!(response["id"], 31);
+        response.get("result").unwrap().clone()
+    };
+    // UTF-16 columns include two code units for the feather in the caller.
+    for (column, start, value) in [
+        (
+            38,
+            38,
+            "lemma Wake : 17 = 17\nDeclared in tidemark 1.4.3 · tide\nAccessed as Fjord.Wake",
+        ),
+        (
+            59,
+            50,
+            "theorem Wake : 23 = 23\nDeclared in tidemark 2.5.1 · tide\nAccessed as Delta.Wake",
+        ),
+    ] {
+        assert_eq!(
+            hover(&mut editor, column),
+            json!({
+                "contents":{"kind":"plaintext","value":value},
+                "range":{"start":{"line":1,"character":start},"end":{"line":1,"character":start+10}}
+            })
+        );
+    }
+    assert_eq!(hover(&mut editor, 48), Value::Null);
+    assert_eq!(
+        imported_location(&mut editor, &client, 45),
+        json!({
+            "uri":uri("inlet/src/tide.miz"),
+            "range":{"start":{"line":1,"character":7},"end":{"line":1,"character":59}}
+        })
+    );
+    fs::write(
+        root.join("inlet/src/reef.miz"),
+        "import .tide as Surf; export Surf;",
+    )
+    .unwrap();
+    assert_eq!(hover(&mut editor, 45), Value::Null);
+    assert_eq!(hover(&mut editor, 55), Value::Null);
+    for (version, citation) in [(2, "Fjord.Foam"), (3, "Wake")] {
+        let changed = caller.replace("Fjord.Wake, Delta.Wake", citation);
+        fs::write(root.join("src/flight.miz"), &changed).unwrap();
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":version},"contentChanges":[{"text":changed}]
+            }}),
+        ));
+        editor.assert_silent();
+        assert_eq!(hover(&mut editor, 38), Value::Null);
+    }
     editor.shutdown();
 }

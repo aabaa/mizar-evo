@@ -1,4 +1,4 @@
-//! Hover projection from published expressions and their retained original source maps.
+//! Hover and definition projection from retained publications and their source maps.
 
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -18,57 +18,8 @@ impl Server {
         uri: &str,
         position: LspPosition,
     ) -> Option<Value> {
-        if let Some(publication) = &self.imported_definitions {
-            if self.shutdown || self.exit_code.is_some() {
-                return None;
-            }
-            let byte = super::completion::byte_offset(self.document(uri)?.1, position)?;
-            let (map, origin, target) =
-                publication.definition(uri, byte, |uri, version, text| {
-                    self.document(uri)
-                        .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
-                })?;
-            let (uri, range) = match &origin {
-                SourceOriginInput::OpenBuffer { uri, .. } => (
-                    uri.clone(),
-                    lsp_range_from_open_buffer(map, None, &origin, target).ok()?,
-                ),
-                SourceOriginInput::Disk { path } => {
-                    use std::fmt::Write;
-
-                    if self.closed_sources.contains(path) {
-                        return None;
-                    }
-                    let mut uri = String::from("file://");
-                    for byte in path.to_str()?.bytes() {
-                        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
-                            uri.push(char::from(byte));
-                        } else {
-                            write!(uri, "%{byte:02X}").ok()?;
-                        }
-                    }
-                    if mizar_session::source::file_path_from_document_uri(&uri).as_ref()
-                        != Some(path)
-                    {
-                        return None;
-                    }
-                    map.validate_range(target).ok()?;
-                    let range = crate::range_mapper::raw_lsp_range(
-                        map.source(),
-                        mizar_session::TextRange {
-                            start: target.start,
-                            end: target.end,
-                        },
-                    )
-                    .ok()?;
-                    (uri, range)
-                }
-                _ => return None,
-            };
-            return Some(json!({"uri":uri,"range":{
-                "start":{"line":range.start.line,"character":range.start.character},
-                "end":{"line":range.end.line,"character":range.end.character}
-            }}));
+        if self.imported_definitions.is_some() {
+            return self.imported_symbol(uri, position, false);
         }
         let (snapshot, freshness) = self.lsp_snapshot(driver, snapshots)?;
         if freshness != LspSnapshotFreshness::Current {
@@ -87,6 +38,76 @@ impl Server {
             .then_some(location)
     }
 
+    fn imported_symbol(&self, uri: &str, position: LspPosition, hover: bool) -> Option<Value> {
+        let publication = self.imported_definitions.as_ref()?;
+        if self.shutdown || self.exit_code.is_some() {
+            return None;
+        }
+        let text = self.document(uri)?.1;
+        let byte = super::completion::byte_offset(text, position)?;
+        let (map, origin, target, site, access, signature, owner) =
+            publication.definition(uri, byte, |uri, version, text| {
+                self.document(uri)
+                    .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
+            })?;
+        let (uri, range) = match &origin {
+            SourceOriginInput::OpenBuffer { uri, .. } => (
+                uri.clone(),
+                lsp_range_from_open_buffer(map, None, &origin, target).ok()?,
+            ),
+            SourceOriginInput::Disk { path } => {
+                use std::fmt::Write;
+
+                if self.closed_sources.contains(path) {
+                    return None;
+                }
+                let mut uri = String::from("file://");
+                for byte in path.to_str()?.bytes() {
+                    if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+                        uri.push(char::from(byte));
+                    } else {
+                        write!(uri, "%{byte:02X}").ok()?;
+                    }
+                }
+                if mizar_session::source::file_path_from_document_uri(&uri).as_ref() != Some(path) {
+                    return None;
+                }
+                map.validate_range(target).ok()?;
+                let range = crate::range_mapper::raw_lsp_range(
+                    map.source(),
+                    mizar_session::TextRange {
+                        start: target.start,
+                        end: target.end,
+                    },
+                )
+                .ok()?;
+                (uri, range)
+            }
+            _ => return None,
+        };
+        if hover {
+            let range = crate::range_mapper::raw_lsp_range(
+                text,
+                mizar_session::TextRange {
+                    start: site.start,
+                    end: site.end,
+                },
+            )
+            .ok()?;
+            return Some(json!({
+                "contents": {"kind":"plaintext", "value":format!("{signature}\nDeclared in {owner}\nAccessed as {access}")},
+                "range":{
+                    "start":{"line":range.start.line,"character":range.start.character},
+                    "end":{"line":range.end.line,"character":range.end.character}
+                }
+            }));
+        }
+        Some(json!({"uri":uri,"range":{
+            "start":{"line":range.start.line,"character":range.start.character},
+            "end":{"line":range.end.line,"character":range.end.character}
+        }}))
+    }
+
     /// Reads hover metadata at coordinates of the selected publication's original source.
     /// Stale content names that source and omits a current-buffer LSP range.
     pub fn snapshot_hover<A: SessionIdAllocator>(
@@ -98,6 +119,9 @@ impl Server {
     ) -> Result<Option<Value>, String> {
         if self.initialized.is_none() || self.shutdown || self.exit_code.is_some() {
             return Ok(None);
+        }
+        if self.imported_definitions.is_some() {
+            return Ok(self.imported_symbol(uri, position, true));
         }
         let Some((snapshot, freshness)) = self.lsp_snapshot(driver, snapshots) else {
             return Ok(None);

@@ -856,7 +856,7 @@ impl Analysis {
                         "predicate" | "functor" | "attribute" | "mode" => definitions
                             .remove(&row.origin_id)
                             .ok_or("missing checked definition")?,
-                        "theorem" => {
+                        "theorem" | "lemma" => {
                             let (body, domains) = check_public_statement(g, &row.origin_id)?;
                             hash_text(
                                 &json!([domains, formula(&body, &mut Vec::new(), None)?])
@@ -1174,7 +1174,9 @@ fn dispatch(
                 Err(error) => return Err(format!("unsafe cache directory: {error}").into()),
             };
         }
-        let mut files = Vec::new();
+        let identity =
+            |stat: &fs::Metadata| (stat.dev(), stat.ino(), stat.ctime(), stat.ctime_nsec());
+        let mut files = BTreeMap::new();
         for entry in fs::read_dir(pinned(&dir))? {
             let entry = entry?;
             if !entry.file_type()?.is_file() {
@@ -1195,17 +1197,25 @@ fn dispatch(
             {
                 return Err("invalid cache blob".into());
             }
-            files.push((entry.path(), stat));
+            files.insert(entry.path(), identity(&stat));
         }
         current()?;
         if target_directory()? != target || fs::read_link(pinned(&dir))? != directory {
             return Err("stale cache directory".into());
         }
-        for (path, stat) in files {
-            let now = fs::symlink_metadata(&path)?;
-            if (now.dev(), now.ino(), now.ctime(), now.ctime_nsec())
-                != (stat.dev(), stat.ino(), stat.ctime(), stat.ctime_nsec())
-            {
+        // Cargo ran after validation. Check the entire pinned set again before
+        // unlinking even the first blob, then guard each unlink as before.
+        let current_files = fs::read_dir(pinned(&dir))?
+            .map(|entry| {
+                let entry = entry?;
+                Ok((entry.path(), identity(&entry.metadata()?)))
+            })
+            .collect::<std::io::Result<BTreeMap<_, _>>>()?;
+        if current_files != files {
+            return Err("stale cache entry".into());
+        }
+        for (path, expected) in files {
+            if identity(&fs::symlink_metadata(&path)?) != expected {
                 return Err("stale cache entry".into());
             }
             fs::remove_file(path)?;
