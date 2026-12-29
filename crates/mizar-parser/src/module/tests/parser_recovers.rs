@@ -1,6 +1,90 @@
 use super::*;
 
 #[test]
+fn malformed_item_tails_leave_the_next_declaration_to_module_dispatch() {
+    use ParserTokenKind::{Identifier, Numeral, ReservedSymbol, ReservedWord};
+    use SyntaxDiagnosticCode::{
+        MalformedExport, MalformedImport, MalformedTypeExpression, MissingSemicolon,
+    };
+
+    let source = source_id(213);
+    let entries = [
+        ("import", ReservedWord),
+        ("Alder", Identifier),
+        (",", ReservedSymbol),
+        ("export", ReservedWord),
+        ("37", Numeral),
+        ("reserve", ReservedWord),
+        ("41", Numeral),
+        ("reserve", ReservedWord),
+        ("shoot", Identifier),
+        ("for", ReservedWord),
+        ("Tree", Identifier),
+        (";", ReservedSymbol),
+    ];
+    let tokens = token_sequence(source, &entries);
+    let spans = tokens.iter().map(|t| t.span).collect::<Vec<_>>();
+    let output = parse(ParseRequest::new(
+        source,
+        Edition::new("2026"),
+        tokens,
+        vec![],
+    ));
+    assert_eq!(
+        output
+            .diagnostics
+            .iter()
+            .map(|d| (d.code.clone(), d.primary))
+            .collect::<Vec<_>>(),
+        [
+            (MalformedImport, spans[3]),
+            (MissingSemicolon, spans[3]),
+            (MalformedExport, spans[4]),
+            (MissingSemicolon, spans[5]),
+            (MalformedTypeExpression, spans[6]),
+            (MissingSemicolon, spans[7]),
+        ]
+    );
+    let ast = output.ast.unwrap();
+    let items = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
+    assert_eq!(items.children.len(), 4);
+    for (index, (kind, first, last)) in [
+        (SurfaceNodeKind::ImportItem, 0, 2),
+        (SurfaceNodeKind::ExportItem, 3, 4),
+        (SurfaceNodeKind::ReserveItem, 5, 6),
+        (SurfaceNodeKind::ReserveItem, 7, 11),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let item = ast.node(items.children[index]).unwrap();
+        assert_eq!(item.kind, kind);
+        assert_eq!(
+            item.range,
+            range(source, spans[first].start, spans[last].end)
+        );
+        assert_eq!(
+            subtree_token_texts(&ast, item),
+            entries[first..=last]
+                .iter()
+                .map(|e| e.0)
+                .collect::<Vec<_>>()
+        );
+        if matches!(index, 1 | 2) {
+            let skipped = ast.node(item.children[1]).unwrap();
+            assert_eq!(
+                skipped.kind,
+                SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+            );
+            assert_eq!(skipped.range, spans[last]);
+        }
+    }
+    let skipped = ast.trivia().skipped_token_ranges();
+    assert_eq!(skipped.len(), 2);
+    assert_eq!([skipped[0].range, skipped[1].range], [spans[4], spans[6]]);
+}
+
+#[test]
 fn parser_recovers_to_draft_theorem_preserving_modifier_span() {
     let source_id = source_id(95);
     let tokens = token_sequence(

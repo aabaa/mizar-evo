@@ -252,6 +252,8 @@ Parser `mizar-parser/surface-ast-v58` identifies the [combined parser](parsing.m
 
 Parser `mizar-parser/surface-ast-v59` separates [branch-import alias recovery](../../mizar-parser/en/recovery.md) from v58 for identical parser inputs. Token v11 and the key and storage formats are unchanged.
 
+Parser `mizar-parser/surface-ast-v60` separates [recovery before the next module item](../../mizar-parser/en/recovery.md) from v59. Both Driver dependency digests reflect the new Parser generation. Token v11, source identity and storage formats are unchanged.
+
 ## Algorithm / Logic
 
 `Frontend::run` computes cache keys after each phase has produced the needed
