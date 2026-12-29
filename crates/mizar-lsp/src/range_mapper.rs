@@ -47,6 +47,23 @@ pub fn lsp_range_from_open_buffer(
     origin: &SourceOriginInput,
     range: SourceRange,
 ) -> Result<LspRange, RangeMapError> {
+    open_buffer_ranges(line_map, loading_map, origin, range).map(|(_, mapped)| mapped)
+}
+
+pub(crate) struct OpenBufferRanges<'a> {
+    line_map: &'a LineMap,
+    loading_map: Option<&'a LoadingMap>,
+    text: &'a str,
+}
+
+/// Check the first range before admitting its source. Subsequent projections
+/// borrow exactly the same maps and raw text for the lifetime of this batch.
+pub(crate) fn open_buffer_ranges<'a>(
+    line_map: &'a LineMap,
+    loading_map: Option<&'a LoadingMap>,
+    origin: &'a SourceOriginInput,
+    range: SourceRange,
+) -> Result<(OpenBufferRanges<'a>, LspRange), RangeMapError> {
     line_map.validate_range(range)?;
     let SourceOriginInput::OpenBuffer {
         uri,
@@ -75,18 +92,35 @@ pub fn lsp_range_from_open_buffer(
     if line_map.source() != normalized || loading_map != expected_map.as_ref() {
         return Err(RangeMapError::InvalidOpenBufferContext);
     }
-    let loaded = TextRange {
-        start: range.start,
-        end: range.end,
+    let ranges = OpenBufferRanges {
+        line_map,
+        loading_map,
+        text,
     };
-    let original = match loading_map {
-        Some(map) => {
-            map.original_range_for_loaded(range.source_id, loaded)?
-                .original
-        }
-        None => loaded,
-    };
-    raw_lsp_range(text, original)
+    let mapped = ranges.project_validated(range)?;
+    Ok((ranges, mapped))
+}
+
+impl OpenBufferRanges<'_> {
+    pub(crate) fn project(&self, range: SourceRange) -> Result<LspRange, RangeMapError> {
+        self.line_map.validate_range(range)?;
+        self.project_validated(range)
+    }
+
+    fn project_validated(&self, range: SourceRange) -> Result<LspRange, RangeMapError> {
+        let loaded = TextRange {
+            start: range.start,
+            end: range.end,
+        };
+        let original = match self.loading_map {
+            Some(map) => {
+                map.original_range_for_loaded(range.source_id, loaded)?
+                    .original
+            }
+            None => loaded,
+        };
+        raw_lsp_range(self.text, original)
+    }
 }
 
 pub(crate) fn raw_lsp_range(text: &str, original: TextRange) -> Result<LspRange, RangeMapError> {
@@ -652,6 +686,49 @@ mod tests {
             }
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn batch_projection_matches_single_ranges_and_checks_each_before_source_errors() {
+        let origin = |version| super::SourceOriginInput::OpenBuffer {
+            uri: "file:///batch.miz".into(),
+            expected_version: 8,
+            actual_version: version,
+            text: "\u{feff}😀\r\nβ\rx".into(),
+        };
+        let current = origin(8);
+        let (lines, loading) = mizar_session::source::open_buffer_maps(&current).unwrap();
+        let len = lines.source().len();
+        let eof = source_range(&lines, len, len);
+        let admit =
+            |origin, range| super::open_buffer_ranges(&lines, loading.as_ref(), origin, range);
+        let (batch, _) = admit(&current, eof).unwrap();
+        let stale = origin(9);
+        assert_eq!(
+            admit(&stale, eof).err(),
+            Some(RangeMapError::InvalidOpenBufferContext)
+        );
+        let check = |range| {
+            let single =
+                super::lsp_range_from_open_buffer(&lines, loading.as_ref(), &current, range);
+            assert_eq!(batch.project(range), single);
+            if let Err(error) = lines.validate_range(range) {
+                assert_eq!(single, Err(RangeMapError::SourceMap(error)));
+                assert_eq!(
+                    admit(&stale, range).err(),
+                    Some(RangeMapError::SourceMap(error))
+                );
+            }
+        };
+        for start in 0..=len + 1 {
+            for end in 0..=len + 1 {
+                check(source_range(&lines, start, end));
+            }
+        }
+        check(SourceRange {
+            source_id: source_id(2),
+            ..eof
+        });
     }
 
     #[test]
