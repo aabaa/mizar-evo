@@ -234,13 +234,14 @@ impl ModuleResolver {
                                 | K::TypeAliasDeclaration
                                 | K::DefinitionBlockItem
                                 | K::TheoremItem
+                                | K::LemmaItem
                                 | K::VisibleItem
                         )
                     })
                 }),
                 K::VisibleItem => matches!(node.children(), [marker, item]
                     if arena.node(*marker).is_some_and(|n| n.kind() == &K::VisibilityMarker)
-                        && arena.node(*item).is_some_and(|n| matches!(n.kind(), K::TheoremItem
+                        && arena.node(*item).is_some_and(|n| matches!(n.kind(), K::TheoremItem | K::LemmaItem
                             | K::PredicateDefinition | K::FunctorDefinition | K::AttributeDefinition | K::ModeDefinition))),
                 K::DefinitionBlockItem => node.children().iter().all(|&id| {
                     arena.node(id).is_some_and(|item| {

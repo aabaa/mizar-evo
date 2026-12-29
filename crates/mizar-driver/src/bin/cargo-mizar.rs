@@ -856,7 +856,7 @@ impl Analysis {
                         "predicate" | "functor" | "attribute" | "mode" => definitions
                             .remove(&row.origin_id)
                             .ok_or("missing checked definition")?,
-                        "theorem" => {
+                        "theorem" | "lemma" => {
                             let (body, domains) = check_public_statement(g, &row.origin_id)?;
                             hash_text(
                                 &json!([domains, formula(&body, &mut Vec::new(), None)?])
