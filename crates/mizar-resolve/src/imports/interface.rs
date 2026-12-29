@@ -172,7 +172,7 @@ impl ModuleResolver {
             .map(|input| (&input.arena, &input.symbols))
     }
 
-    /// Original frontend witness for a source containing documentation trivia.
+    /// Original frontend witness for documentation trivia or a loading map.
     /// Neither an attachment nor evidence of verification.
     pub fn source_comments(
         &self,
@@ -274,6 +274,20 @@ impl ModuleResolver {
     /// Check the complete locked graph, including forwarding modules, before
     /// using its interface as an execution or citation dependency.
     pub fn current_interface(&self, snapshot: mizar_session::BuildSnapshotId) -> Option<Hash> {
+        self.check_sources(snapshot, false)?;
+        Some(self.summary.interface_hash)
+    }
+
+    /// Check the original disk inputs for source browsing only.
+    pub fn documentation_current(&self, snapshot: mizar_session::BuildSnapshotId) -> bool {
+        self.check_sources(snapshot, true).is_some()
+    }
+
+    fn check_sources(
+        &self,
+        snapshot: mizar_session::BuildSnapshotId,
+        documentation: bool,
+    ) -> Option<()> {
         if self.snapshot != snapshot {
             return None;
         }
@@ -284,15 +298,20 @@ impl ModuleResolver {
                     .components()
                     .count(),
             )?;
+            let expected = if documentation && unit.loading_map.is_some() {
+                source.comments.as_ref()?.original_text()
+            } else {
+                &unit.source_text
+            };
             if mizar_build::planner::default_runtime_hash(root, None)? != source.manifest?
                 || !unit.file_path.symlink_metadata().ok()?.is_file()
                 || unit.file_path.canonicalize().ok()? != unit.file_path
-                || std::fs::read(&unit.file_path).ok()? != unit.source_text.as_bytes()
+                || std::fs::read(&unit.file_path).ok()? != expected.as_bytes()
             {
                 return None;
             }
         }
-        Some(self.summary.interface_hash)
+        Some(())
     }
 
     /// Authenticate the complete set of source theorem and forwarding summaries.
@@ -355,6 +374,18 @@ impl ModuleResolver {
     /// Reproduce unpublished theorem metadata through explicit module reexports.
     /// Never substitute this view for authentication of supplied artifacts or proof inputs.
     pub fn source_leaf_imports(&self) -> Option<PublishedImportView> {
+        let view = self.replay_leaf_imports()?;
+        self.current_interface(self.snapshot)?;
+        Some(view)
+    }
+
+    /// Replay the same declarations against the original bytes for source browsing.
+    pub fn documentation_leaf_imports(&self) -> Option<PublishedImportView> {
+        let view = self.replay_leaf_imports()?;
+        self.documentation_current(self.snapshot).then_some(view)
+    }
+
+    fn replay_leaf_imports(&self) -> Option<PublishedImportView> {
         use mizar_frontend::{
             orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
         };
@@ -451,7 +482,6 @@ impl ModuleResolver {
             }
         }
         view.visible_labels()?;
-        self.current_interface(self.snapshot)?;
         Some(view)
     }
 
@@ -1069,7 +1099,9 @@ impl ModuleResolver {
                 module.clone(),
                 ModuleSource {
                     arena,
-                    comments: (!output.preprocessed.doc_comments.is_empty()).then_some(witness),
+                    comments: (source.loading_map.is_some()
+                        || !output.preprocessed.doc_comments.is_empty())
+                    .then_some(witness),
                     manifest: mizar_build::planner::default_runtime_hash(
                         &contexts[module.package().as_str()].0.root,
                         None,
