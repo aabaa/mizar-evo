@@ -586,6 +586,48 @@ fn normalize_disk_source_bytes(
     Ok(normalize_source_text(text))
 }
 
+/// Capture source maps for a syntax-only editor read, including unsaved files.
+/// The allocation scope is private and never registered as a workspace build.
+pub fn open_buffer_maps(origin: &SourceOriginInput) -> Option<(LineMap, Option<LoadingMap>)> {
+    let SourceOriginInput::OpenBuffer {
+        uri,
+        expected_version,
+        actual_version,
+        text,
+    } = origin
+    else {
+        return None;
+    };
+    if uri.is_empty() || *expected_version < 0 || expected_version != actual_version {
+        return None;
+    }
+    static IDS: crate::InMemorySessionIdAllocator = crate::InMemorySessionIdAllocator::new();
+    let scope = crate::ids::build_snapshot_id_from_sorted_canonical_bytes(
+        b"mizar-session/editor-syntax/v1",
+        env!("CARGO_PKG_VERSION").as_bytes(),
+        &[
+            uri.as_bytes(),
+            &actual_version.to_be_bytes(),
+            hash_text(text).as_bytes(),
+        ]
+        .concat(),
+    );
+    let source = IDS.next_source_id(scope).ok()?;
+    let (loaded, segments) = normalize_source_text(text);
+    let map = segments.map(|segments| {
+        LoadingMap::new(
+            source,
+            &loaded,
+            LoadingOrigin::OpenBufferText {
+                uri: uri.clone(),
+                version: *actual_version,
+            },
+            segments,
+        )
+    });
+    Some((LineMap::new(source, &loaded), map))
+}
+
 /// Strips a leading BOM and normalizes CRLF, retaining original-text mappings.
 /// Performs no I/O, validation, hashing or identity allocation.
 pub fn normalize_source_text(text: &str) -> (String, Option<Vec<LoadingMapSegment>>) {

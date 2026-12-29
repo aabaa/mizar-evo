@@ -213,6 +213,8 @@ Open-buffer text may be newer than the last verified artifact. Consumers must ca
 
 ### Metadata-only OpenBuffer URI
 
+For syntax-only reads, `source::open_buffer_maps` accepts a nonempty OpenBuffer URI and matching nonnegative versions. It allocates a distinct source id scoped to the URI, raw text and version, returning the normalized LineMap and optional LoadingMap. No filesystem mapping, build registration or publication follows.
+
 `DiskSourceLoader::normalize_open_buffer_uri(&DocumentUri) -> Result<NormalizedPath, SourceLoadError>` exposes the existing URI/path acquisition without loading a body or allocating source IDs. It uses the same package root, decoding, canonicalization and error categories as OpenBuffer loading. A missing target still fails canonicalization; this does not enable unsaved nonexistent files. It does not accept a document version or bind indexed module identity; Build's explicit native input association consumes it before normal source capture.
 
 ### Generated Source Loading

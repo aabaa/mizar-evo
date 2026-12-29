@@ -1499,7 +1499,7 @@ impl Server {
                     return error(id.clone(), -32602, "Invalid params");
                 }
                 self.initialized = Some(params.clone());
-                let mut result = json!({"capabilities": {"positionEncoding": "utf-16", "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true},
+                let mut result = json!({"capabilities": {"positionEncoding": "utf-16", "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true},
                     "experimental": {"mizarNonRangeDiagnostics": {"version": 1}},
                     "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true},
                     "textDocumentSync": {"openClose": true, "change": 1}}});
@@ -1557,6 +1557,27 @@ impl Server {
                             return error(id.clone(), -32602, "Invalid params");
                         }
                         crate::explain::unavailable("no_backing_host")
+                    }
+                    "textDocument/documentSymbol" => {
+                        let Some(uri) = params
+                            .and_then(|p| p.pointer("/textDocument/uri"))
+                            .and_then(Value::as_str)
+                            .filter(|uri| !uri.is_empty())
+                        else {
+                            return error(id.clone(), -32602, "Invalid params");
+                        };
+                        let Some((version, text)) = self.document(uri) else {
+                            return Some(json!({"jsonrpc":"2.0","id":id,"result":null}));
+                        };
+                        let origin = mizar_session::SourceOriginInput::OpenBuffer {
+                            uri: uri.to_owned(),
+                            expected_version: version.into(),
+                            actual_version: version.into(),
+                            text: text.into(),
+                        };
+                        mizar_driver::BufferOutline::parse(&origin)
+                            .and_then(|outline| document_symbols(&outline, outline.declarations()))
+                            .unwrap_or(Value::Null)
                     }
                     "textDocument/semanticTokens/full" => {
                         let Some(uri) = params
@@ -2237,6 +2258,50 @@ impl Server {
     }
 }
 
+fn document_symbols(
+    outline: &mizar_driver::BufferOutline<'_>,
+    declarations: &[mizar_driver::OutlineDeclaration],
+) -> Option<Value> {
+    use mizar_driver::OutlineKind::*;
+
+    let (lines, loading, origin) = outline.source();
+    let project = |span| {
+        let range =
+            crate::range_mapper::lsp_range_from_open_buffer(lines, loading, origin, span).ok()?;
+        Some(json!({
+            "start": {"line":range.start.line, "character":range.start.character},
+            "end": {"line":range.end.line, "character":range.end.character}
+        }))
+    };
+    let mut symbols = Vec::with_capacity(declarations.len());
+    for item in declarations {
+        // SymbolKind has no proof roles. Keep the parsed role in the standard detail.
+        let (kind, detail) = match item.kind {
+            Theorem => (14, "theorem"),
+            Lemma => (14, "lemma"),
+            TypeAlias => (5, "type"),
+            Structure => (23, "struct"),
+            Field => (8, "field"),
+            Property => (7, "property"),
+            Algorithm => (12, "algorithm"),
+            Mode => (5, "mode"),
+            Attribute => (7, "attr"),
+            Predicate => (12, "pred"),
+            Functor => (12, "func"),
+            _ => continue,
+        };
+        let mut symbol = json!({
+            "name":item.name, "kind":kind, "detail":detail,
+            "range":project(item.range)?, "selectionRange":project(item.selection)?
+        });
+        if !item.children.is_empty() {
+            symbol["children"] = document_symbols(outline, &item.children)?;
+        }
+        symbols.push(symbol);
+    }
+    Some(Value::Array(symbols))
+}
+
 fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid LSP frame");
     let mut header = Vec::new();
@@ -2350,8 +2415,46 @@ mod tests {
         assert_eq!(
             response,
             json!({"jsonrpc": "2.0", "id": 7, "result": {
-            "capabilities": {"positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}}}})
+            "capabilities": {"positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}}}})
         );
+    }
+
+    #[test]
+    fn buffer_outline_rejects_invalid_requests_and_ignores_unrelated_documents() {
+        let mut server = Server::default();
+        initialize(&mut server);
+        let method = "textDocument/documentSymbol";
+        for params in [
+            Value::Null,
+            json!({"textDocument":{"uri":""}}),
+            json!({"textDocument":{"uri":7}}),
+        ] {
+            assert_error(&mut server, request(method, params), -32602);
+        }
+        let symbols = |uri: &str| request(method, json!({"textDocument":{"uri":uri}}));
+        assert_eq!(
+            server.handle_message(symbols("untitled:First")).unwrap()["result"],
+            Value::Null
+        );
+        for (uri, text) in [
+            ("untitled:First", "theorem First: thesis;"),
+            ("untitled:Second", ":: theorem Hidden: thesis;"),
+        ] {
+            server.handle_message(notification(
+                "textDocument/didOpen",
+                json!({"textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":text}}),
+            ));
+        }
+        assert_eq!(
+            server.handle_message(symbols("untitled:Second")).unwrap()["result"],
+            json!([])
+        );
+        assert_eq!(
+            server.handle_message(symbols("untitled:First")).unwrap()["result"][0]["name"],
+            "First"
+        );
+        assert!(server.lsp_snapshot.is_none());
+        assert!(server.native_open_buffer_snapshot().is_none());
     }
 
     fn assert_error(server: &mut Server, message: Value, code: i32) -> Value {
@@ -3043,7 +3146,7 @@ mod tests {
                 server.handle_message(request("initialize", original.clone())),
                 Some(json!({
                     "jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                        "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                        "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                     }}
                 }))
             );
@@ -3162,7 +3265,7 @@ mod tests {
             vec![
                 json!({"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "message": "Invalid params"}}),
                 json!({"jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                 }}}),
                 json!({"jsonrpc": "2.0", "id": 7, "error": {"code": -32600, "message": "Invalid Request"}}),
                 json!({"jsonrpc": "2.0", "id": 7, "result": null}),
@@ -3205,7 +3308,7 @@ mod tests {
             server.handle_message(request("initialize", params.clone())),
             Some(
                 json!({"jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                 }}})
             )
         );

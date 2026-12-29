@@ -1972,6 +1972,13 @@ impl<'a> SurfaceNodeView<'a> {
         }
     }
 
+    pub fn as_type_alias_declaration(self) -> Option<Self> {
+        match &self.node.kind {
+            SurfaceNodeKind::TypeAliasDeclaration => Some(self),
+            _ => None,
+        }
+    }
+
     pub fn as_type_expression(self) -> Option<Self> {
         match &self.node.kind {
             SurfaceNodeKind::TypeExpression => Some(self),

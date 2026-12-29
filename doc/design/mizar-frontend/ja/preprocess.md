@@ -14,6 +14,8 @@
 
 ## 公開 API
 
+`preprocess_loaded` は登録済みのテキストとその SourceId に同じ前処理を適用する。構文専用の呼び出し側はディスク由来の SourceUnit を作らずに SpanBridge を利用できる。
+
 ```rust
 pub struct PreprocessedSource {
     pub source_id: SourceId,

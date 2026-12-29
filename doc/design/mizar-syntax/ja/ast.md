@@ -35,6 +35,8 @@ S-018 incremental reuse contract は実装済み。
 
 ## 公開 API
 
+`SurfaceNodeView::as_type_alias_declaration` は既存の TypeAliasDeclaration ノードだけを選択する。
+
 ### Storage 境界
 
 `SurfaceAst` は rowan green tree を所有する。rowan は構文形状と決定的共有の

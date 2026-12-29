@@ -4,6 +4,10 @@
 
 ## Private stage ownership
 
+### Editor syntax
+
+`BufferOutline::parse` borrows an OpenBuffer and retains [its maps](../../mizar-session/en/source.md#metadata-only-openbuffer-uri) with the result. It uses the 2026 parser with local declarations and no imported environment. `OutlineDeclaration` carries an explicit name, a non-exhaustive `OutlineKind`, loaded selection and full ranges, and direct structure members. Keep complete compilation items and definition contents only. Skip recovery, placeholders, missing terminators, interior diagnostics and patterns without a supported name slot. No build, resolution, proof or artifact publication occurs.
+
 ### Process-local native IR storage
 
 The live theorem ModuleResolve pair, TypedAst, registration closure, metadata, Core, preparation, VC,

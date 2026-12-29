@@ -33,7 +33,9 @@ schema、summary の形、format、validating reader は Artifact が引き続�
 
 task14 が固定した read の境界に従い、task15 は metadata producer の着地に合わせて navigation を増分で実装する。registry/atomic activation、診断公開、hover はそれぞれ別の owner が引き続き所有する。
 
-task15 の syntax-only token 増分 は、現在の open-buffer の正確な text を既存 lexer の前処理と shell 分類へ渡し、`textDocument/semanticTokens/full` を提供する。legend は `keyword`、`operator`、`number`、`comment`、modifier は空で、役割が不明な identifier は省略する。raw LF、CRLF、単独 CR で区切った各行の UTF-16 token を返す。artifact class による補強は行わず、保持された stale metadata は現在の構文 token に影響しない。参照、document symbol、resolved token の補強は保留し、task15 は未完了のままとする。
+task15 の syntax-only token 増分 は、現在の open-buffer の正確な text を既存 lexer の前処理と shell 分類へ渡し、`textDocument/semanticTokens/full` を提供する。legend は `keyword`、`operator`、`number`、`comment`、modifier は空で、役割が不明な identifier は省略する。raw LF、CRLF、単独 CR で区切った各行の UTF-16 token を返す。artifact class による補強は行わず、保持された stale metadata は現在の構文 token に影響しない。参照と resolved token の補強は保留し、task15 は未完了のままとする。
+
+`textDocument/documentSymbol` は現在開いている一つの文書から [Driver のアウトライン](../../mizar-driver/ja/frontend_adapter.md) を同期的に取得する。入力が得られない場合は null、解析済みで対象の名前がない場合は空配列を返す。正規化後に同一となる編集でも、取得した OpenBuffer 原文で両範囲を変換する。未対応の種類は除外する。標準の SymbolKind と detail による構文上の役割を返し、意味情報による補強は行わない。
 
 navigation は公開済み入力と既存の snapshot association を使い、未決の OpenBuffer artifact provenance/storage と Session SourceId encoding を前提としない。ここではそれらを決定しない。
 

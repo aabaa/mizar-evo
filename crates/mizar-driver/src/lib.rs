@@ -77,4 +77,6 @@ pub use frontend_adapter::native_theorem_typed_ast_storage_bytes;
 pub use frontend_adapter::native_theorem_vc_from_storage_bytes;
 pub use frontend_adapter::native_theorem_vc_storage_bytes;
 pub use frontend_adapter::source_sequent_validity_receipt;
-pub use frontend_adapter::{CurrentModuleInputs, CurrentModuleReuse};
+pub use frontend_adapter::{
+    BufferOutline, CurrentModuleInputs, CurrentModuleReuse, OutlineDeclaration, OutlineKind,
+};

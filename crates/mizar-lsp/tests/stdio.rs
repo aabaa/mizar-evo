@@ -608,7 +608,7 @@ fn interactive_stdio_preserves_lifecycle_and_silent_unicode_document_notificatio
     process.send(&frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":format!("file://{}", process.root.display()),"capabilities":{}}})));
     assert_eq!(
         process.response(),
-        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
+        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
     );
     for message in [
         json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
@@ -653,6 +653,80 @@ fn interactive_stdio_preserves_lifecycle_and_silent_unicode_document_notificatio
     assert_eq!(status.code(), Some(0));
     assert!(responses.is_empty());
     assert!(errors.is_empty());
+}
+
+#[test]
+fn buffer_outline_stdio_reprojects_equal_text_and_survives_unsaved_recovery() {
+    let mut process = Process::new(&["lsp".into()], false);
+    let uri = format!("file://{}", process.root.join("src/Orbit.miz").display());
+    process.send(&frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "processId":null,"rootUri":null,"capabilities":{"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true}}}
+    }})));
+    assert_eq!(
+        process.response()["result"]["capabilities"]["documentSymbolProvider"],
+        true
+    );
+    let read = |process: &mut Process, id| {
+        process.send(&frame(json!({"jsonrpc":"2.0","id":id,"method":"textDocument/documentSymbol","params":{"textDocument":{"uri":uri}}})));
+        let response = process.response();
+        assert_eq!(response["id"], id);
+        response.get("result").unwrap().clone()
+    };
+    let change = |process: &mut Process, version, text: &str| {
+        process.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
+            }}),
+        ));
+    };
+    let text = "theorem Orbit: thesis;\n::= 😀 =:: lemma Axis: thesis;\ndefinition\n  struct Halo where\n    field rim -> set;\n  end;\nend;\n";
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":text}
+        }}),
+    ));
+    let span =
+        |a, b, c, d| json!({"start":{"line":a,"character":b},"end":{"line":c,"character":d}});
+    let expected = |bom| {
+        json!([
+            {"name":"Orbit","kind":14,"detail":"theorem","range":span(0,bom,0,22+bom),"selectionRange":span(0,8+bom,0,13+bom)},
+            {"name":"Axis","kind":14,"detail":"lemma","range":span(1,11,1,30),"selectionRange":span(1,17,1,21)},
+            {"name":"Halo","kind":23,"detail":"struct","range":span(3,2,5,6),"selectionRange":span(3,9,3,13),"children":[
+                {"name":"rim","kind":8,"detail":"field","range":span(4,4,4,21),"selectionRange":span(4,10,4,13)}
+            ]}
+        ])
+    };
+    assert_eq!(read(&mut process, 2), expected(0));
+    change(
+        &mut process,
+        2,
+        &format!("\u{feff}{}", text.replace('\n', "\r\n")),
+    );
+    assert_eq!(read(&mut process, 3), expected(1));
+    change(
+        &mut process,
+        3,
+        "theorem Pulsar: thesis;\n:: lemma Mirage: thesis;\nlemma Damaged: ;",
+    );
+    change(&mut process, 2, text);
+    assert_eq!(
+        read(&mut process, 4),
+        json!([
+            {"name":"Pulsar","kind":14,"detail":"theorem","range":span(0,0,0,23),"selectionRange":span(0,8,0,14)}
+        ])
+    );
+    process.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}})));
+    assert_eq!(read(&mut process, 5), Value::Null);
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","id":6,"method":"shutdown","params":null}),
+    ));
+    assert_eq!(
+        process.response(),
+        json!({"jsonrpc":"2.0","id":6,"result":null})
+    );
+    process.send(&frame(json!({"jsonrpc":"2.0","method":"exit"})));
+    let (status, responses, errors) = process.finish();
+    assert!(status.success() && responses.is_empty() && errors.is_empty());
 }
 
 #[test]
@@ -850,7 +924,7 @@ fn complete_bad_json_responds_and_continues_to_exit() {
     process.send(&frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}})));
     assert_eq!(
         process.response(),
-        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
+        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
     );
     process.send(&frame(
         json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
