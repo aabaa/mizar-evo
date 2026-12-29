@@ -953,6 +953,46 @@ deny=[{from='atlas.client.dashboard',to='atlas.ledger'},
 }
 
 #[test]
+fn cargo_deps_counts_public_lemma_once_across_aliases() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname='mill'\nversion='1.0.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write(
+        "Cargo.lock",
+        "version = 4\n[[package]]\nname='mill'\nversion='1.0.0'\n",
+    );
+    f.write(
+        "src/grain.miz",
+        "public lemma Amber: for x being set holds x = x; \
+         private lemma Slate: for y being set holds y = y;",
+    );
+    f.write("src/relay.miz", "import .grain as Seed; export Seed;");
+    f.write(
+        "src/desk.miz",
+        "import .grain as Direct; import .relay as Via; export Via;",
+    );
+    let args = ["mizar", "deps", "--file", "src/desk.miz", "--json"];
+    let report: serde_json::Value = serde_json::from_slice(&f.cargo(&args, 0, "")).unwrap();
+    let footprint = &report["modules"][0]["footprint"];
+    // EN §§12.3–5, 16.1, 23.11.2: one canonical Amber and only core.in besides it.
+    assert_eq!(footprint["visible_theorems"], 1, "{report}");
+    assert_eq!(footprint["other_declarations"], 1);
+    assert_eq!(footprint["reexport_count"], 1);
+    let item = &footprint["reexported_items"][0];
+    let origin = item[0].as_str().unwrap();
+    assert_eq!(report["nodes"][origin]["path"], "mill.grain");
+    assert!(item[1].as_str().unwrap().contains(":name=Amber:"));
+    assert_eq!(footprint["complete"], false);
+    for metric in ["registrations_by_kind", "cited_theorems", "used_theorems"] {
+        assert_eq!(footprint.get(metric), Some(&serde_json::Value::Null));
+    }
+}
+
+#[test]
 fn cargo_dependency_graph_and_policy() {
     let f = SourcePathFixture::new();
     let manifest = "[workspace]\n[package]\nname='sample'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nforeign={package='other',path='vendor'}\n[package.metadata.mizar]\nedition='2026'\n";
@@ -1305,6 +1345,100 @@ fn cargo_semver_public_lemma_wrong_type_evidence() {
     assert_eq!(refused["complete"], false, "{refused}");
     assert_eq!(refused["error"], "checker.definition.operand_type");
     assert!(refused.get("required_bump").is_none());
+}
+
+#[test]
+fn cargo_semver_forwarded_lemma_source_and_module_boundary() {
+    use serde_json::json;
+
+    let f = SourcePathFixture::new();
+    let package = |name: &str, version: &str| {
+        format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n"
+        )
+    };
+    let route = |dir: &str, module: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "{}[workspace]\nexclude=['north','north.region','south']\n[dependencies]
+                 first={{package='survey',path='{dir}',version='=3.1.0'}}
+                 second={{package='survey',path='south',version='=4.2.0'}}\n",
+                package("harbor", "1.0.0")
+            ),
+        );
+        f.write(
+            "src/relay.miz",
+            &format!("import first.{module} as Link; export Link;"),
+        );
+    };
+    f.write("src/lib.rs", "");
+    f.write(
+        "src/api.miz",
+        "import .relay as Link; import second.laws as Peer; export Link; export Peer;",
+    );
+    for (dir, version, module, domain) in [
+        ("north", "3.1.0", "region/laws", "object"),
+        ("north.region", "3.1.0", "laws", "set"),
+        ("south", "4.2.0", "laws", "object"),
+    ] {
+        f.write(&format!("{dir}/Cargo.toml"), &package("survey", version));
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        f.write(
+            &format!("{dir}/src/{module}.miz"),
+            &format!(
+                "private type Area = {domain}; public lemma Coast: for x being Area holds x = x; \
+                 public lemma Bay: for y being set holds y = y;"
+            ),
+        );
+    }
+    route("north", "region.laws");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "."],
+        &["commit", "-m", "locked baseline"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+            ])
+            .args([
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    route("north.region", "laws");
+    let report = lemma_gate(&f, 1);
+    assert_eq!(report["complete"], true, "{report}");
+    assert_eq!(report["required_bump"], "MAJOR");
+    // Both owners print the same way. Bay keeps its checked statement and Coast
+    // changes domain, but the replacement applies to both through each route.
+    let mut expected = Vec::new();
+    for (code, change, bump) in [("W0301", "removed", "MAJOR"), ("W0302", "added", "MINOR")] {
+        for module in ["api", "relay"] {
+            for suffix in ["", " lemma Bay", " lemma Coast"] {
+                let element =
+                    format!("harbor.{module} export survey@3.1.0#north.region.laws{suffix}");
+                expected.push(json!({"code":code,"element":element,"change":change,"bump":bump}));
+            }
+        }
+    }
+    expected.push(
+        json!({"code":"W0304","element":"Cargo.toml","change":"insufficient",
+                         "bump":"MAJOR","minimum":"2.0.0"}),
+    );
+    assert_eq!(report["changes"], json!(expected));
 }
 
 #[test]
@@ -3046,6 +3180,101 @@ exec "$REAL_CARGO" "$@"
         assert!(child.wait().unwrap().success());
         assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
     }
+}
+
+#[test]
+fn cargo_watch_tracks_lockless_dependency_manifests_across_versions() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::fs::PermissionsExt,
+        process::{Command, Stdio},
+    };
+
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[package]\nname='client'\nversion='1.0.0'\nedition='2024'\n[workspace]
+         [dependencies]
+         older={package='algebra',path='../v1'}
+         newer={package='algebra',path='../v2'}
+         [package.metadata.mizar]\nedition='2026'\n",
+    );
+    f.write("src/lib.rs", "");
+    // One nested source gives a stable staging refusal before proof or execution.
+    f.write(
+        "src/reports/api.miz",
+        "import older.laws as A; import newer.laws as B; export A; export B;",
+    );
+    let manifest = |version, feature| {
+        format!(
+            "[package]\nname='algebra'\nversion='{version}.0.0'\nedition='2024'
+             [package.metadata.mizar]\nedition='2026'
+             [features]\nleft=[]\nright=[]\ndefault=['{feature}']\n"
+        )
+    };
+    for version in [1, 2] {
+        let dir = format!("../v{version}");
+        f.write(&format!("{dir}/Cargo.toml"), &manifest(version, "left"));
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        write_lemma(&f, &dir, "set", LOCKED_LEMMA);
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    for dir in ["v1", "v2"] {
+        assert!(mizar_build::planner::default_runtime_hash(&f.base.join(dir), None).is_none());
+    }
+
+    // Observe the real graph first. Replace only v1's native default during
+    // dispatch. Its obsolete failure must not consume a report.
+    f.write("../v1/next.toml", &manifest(1, "right"));
+    f.write(
+        "edit-cargo",
+        r#"#!/bin/sh
+set -e
+if [ ! -f observed ]; then
+    touch observed
+elif [ -f ../v1/next.toml ]; then
+    mv ../v1/next.toml ../v1/Cargo.toml
+    echo 'obsolete metadata failure' >&2
+    exit 1
+fi
+exec "$REAL_CARGO" "$@"
+"#,
+    );
+    let edit = f.root().join("edit-cargo");
+    fs::set_permissions(&edit, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut child = Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar"), "mizar", "watch"])
+        .args(["--package", "client", "--count", "2"])
+        .args(["--message-format", "json"])
+        .env("CARGO", edit)
+        .env("REAL_CARGO", env!("CARGO"))
+        .current_dir(f.root())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    for version in [1, 2] {
+        if version == 2 {
+            f.replace_manifest("../v2/Cargo.toml", &manifest(2, "right"));
+        }
+        let report: serde_json::Value =
+            serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(report["command"], "watch");
+        assert_eq!(report["success"], false);
+        assert_eq!(
+            report["error"],
+            "client src/reports/api.miz: expected a top-level 2026 module"
+        );
+        assert!(report.get("sequents").is_none());
+        assert_eq!(
+            fs::read_to_string(f.base.join(format!("v{version}/Cargo.toml"))).unwrap(),
+            manifest(version, "right")
+        );
+    }
+    assert!(lines.next().is_none());
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
 }
 
 #[test]

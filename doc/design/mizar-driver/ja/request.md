@@ -16,6 +16,8 @@ semantics、diagnostic identity、artifact serialization、LSP protocol conversi
 
 ## 所有境界
 
+ロック済みのエディター入力では、`ImportedDefinitions` は定義移動用の情報と任意の [Resolver 索引](../../mizar-resolve/ja/imports.md#locked-source-interfaces) を保持する。開いていないファイルも同一の Session スナップショットに含め、読み込み時の対応表で範囲を保存済みの元バイト列に結び付ける。`references` は元のカーソル位置から一群を選び、全参照先を検証して重複を除き、パスと出現位置の順に返す。応答時に開いた文書の版と本文、ファイル集合、保存内容、マニフェストとロックのハッシュを照合する。不完全な索引では参照検索を無効にし、個別の定義移動は独立に扱う。
+
 `request` が所有するもの:
 
 - batch、watch、LSP 由来 build の request 形状;

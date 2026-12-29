@@ -114,6 +114,150 @@ impl LockedWorkspace {
         self.members.iter().map(|(k, h)| (k, &self.packages[k], *h))
     }
 
+    /// Complete source-only theorem and lemma index for the locked selection.
+    /// The key is the original declaration, even across forwarding and renames.
+    /// Ranges use the supplied Session capture, never graph-local source ids.
+    pub fn theorem_references(
+        &self,
+        snapshot: mizar_session::BuildSnapshotId,
+        ids: &dyn mizar_session::SessionIdAllocator,
+        sources: &[(mizar_session::LoadedSource, mizar_session::SourceInput)],
+    ) -> Option<BTreeMap<SymbolId, (SourceRange, Vec<SourceRange>)>> {
+        let mut captured = BTreeMap::new();
+        for (source, _) in sources {
+            let module = ModuleId::new(source.package_id.clone(), source.module_path.clone());
+            if captured.insert(module, source).is_some() {
+                return None;
+            }
+        }
+        let mut pending = BTreeSet::new();
+        for package in self.packages.values() {
+            for file in &package.files {
+                let path = file
+                    .source_relative_path
+                    .strip_suffix(".miz")?
+                    .replace('/', ".");
+                let module = ModuleId::new(package.package_id.clone(), ModulePath::new(path));
+                if captured.get(&module)?.normalized_path.as_str() != file.normalized_path
+                    || !pending.insert(module)
+                {
+                    return None;
+                }
+            }
+        }
+        if pending.len() != sources.len() {
+            return None;
+        }
+        let mut declarations = BTreeMap::new();
+        let mut uses = Vec::new();
+        while let Some(entry) = pending.first() {
+            let graph = ModuleResolver::load_packages(
+                &self.packages,
+                entry,
+                captured[entry].source_hash,
+                snapshot,
+                ids,
+                &BTreeMap::new(),
+                |_, _, _| Ok(()),
+            )
+            .ok()?;
+            for (module, source) in &graph.sources {
+                let loaded = captured.get(module)?;
+                let unit = source.arena.source_context()?;
+                if unit.source_hash != loaded.source_hash
+                    || unit.source_text != loaded.text
+                    || unit.normalized_path != loaded.normalized_path
+                    || unit.edition != loaded.edition
+                    || unit.loading_map.as_ref().map(|m| &m.segments)
+                        != loaded.loading_map.as_ref().map(|m| &m.segments)
+                {
+                    return None;
+                }
+                // Overlapping closures must agree on bytes and maps, but a module
+                // contributes its occurrences only once, in its own import view.
+                if !pending.remove(module) {
+                    continue;
+                }
+                let range = |node: &ResolvedNode| {
+                    let mut span = source_range(node.origin()).ok()?;
+                    if span.source_id != unit.source_id || span.start >= span.end {
+                        return None;
+                    }
+                    span.source_id = loaded.source_id;
+                    loaded.line_map.validate_range(span).ok()?;
+                    Some(span)
+                };
+                let arena = source.arena.arena();
+                let mut citations = BTreeSet::new();
+                for (id, node) in arena.iter() {
+                    match node.kind() {
+                        K::Reference | K::QualifiedReference => {
+                            citations.insert(id);
+                        }
+                        K::PlaceholderItem
+                        | K::ErrorRecovery(_)
+                        | K::BulkReference
+                        | K::GroupedReference => return None,
+                        _ => {}
+                    }
+                }
+                for owner in source.symbols.symbols().iter() {
+                    if !matches!(owner.kind(), SymbolKind::Theorem | SymbolKind::Lemma) {
+                        continue;
+                    }
+                    let node = arena.node(graph.declaration(owner.symbol()).ok()?)?;
+                    let mut labels = node.children().windows(3).filter_map(|parts| {
+                        let role = arena.node(parts[0])?;
+                        let colon = arena.node(parts[2])?;
+                        (matches!(role.kind(), K::Token(t) if matches!(t.text.as_ref(), "theorem" | "lemma"))
+                            && matches!(colon.kind(), K::Token(t) if t.text.as_ref() == ":"))
+                            .then_some(arena.node(parts[1])?)
+                    });
+                    let label = labels.next()?;
+                    if labels.next().is_some()
+                        || !matches!(node.kind(), K::TheoremItem | K::LemmaItem)
+                        || owner.origin().anchor() != node.origin().anchor()
+                        || !matches!(label.kind(), K::Token(t) if t.kind == SurfaceTokenKind::Identifier && t.text.as_ref() == owner.primary_spelling())
+                        || declarations
+                            .insert(owner.symbol().clone(), (range(label)?, Vec::new()))
+                            .is_some()
+                    {
+                        return None;
+                    }
+                }
+                let (table, inferred) = graph.references_and_selectors(module, None).ok()?;
+                if !inferred.is_empty() {
+                    return None;
+                }
+                for (_, reference) in table.iter() {
+                    let id = reference.site().node();
+                    if !citations.remove(&id) {
+                        continue;
+                    }
+                    let NameResolution::Resolved(target) = reference.resolution() else {
+                        return None;
+                    };
+                    let owner = graph
+                        .sources
+                        .get(target.symbol().module())?
+                        .symbols
+                        .symbols()
+                        .get(target.symbol())?;
+                    if matches!(owner.kind(), SymbolKind::Theorem | SymbolKind::Lemma) {
+                        uses.push((target.symbol().clone(), range(arena.node(id)?)?));
+                    }
+                }
+                if !citations.is_empty() {
+                    return None;
+                }
+            }
+        }
+        for (symbol, site) in uses {
+            declarations.get_mut(&symbol)?.1.push(site);
+        }
+        Some(declarations)
+    }
+
     /// Reuse intake only for a single-source local member. The caller must
     /// still recheck Cargo before and after proof and after staging.
     pub fn load_local(
@@ -172,7 +316,7 @@ impl ModuleResolver {
             .map(|input| (&input.arena, &input.symbols))
     }
 
-    /// Original frontend witness for a source containing documentation trivia.
+    /// Original frontend witness for documentation trivia or a loading map.
     /// Neither an attachment nor evidence of verification.
     pub fn source_comments(
         &self,
@@ -274,6 +418,20 @@ impl ModuleResolver {
     /// Check the complete locked graph, including forwarding modules, before
     /// using its interface as an execution or citation dependency.
     pub fn current_interface(&self, snapshot: mizar_session::BuildSnapshotId) -> Option<Hash> {
+        self.check_sources(snapshot, false)?;
+        Some(self.summary.interface_hash)
+    }
+
+    /// Check the original disk inputs for source browsing only.
+    pub fn documentation_current(&self, snapshot: mizar_session::BuildSnapshotId) -> bool {
+        self.check_sources(snapshot, true).is_some()
+    }
+
+    fn check_sources(
+        &self,
+        snapshot: mizar_session::BuildSnapshotId,
+        documentation: bool,
+    ) -> Option<()> {
         if self.snapshot != snapshot {
             return None;
         }
@@ -284,15 +442,20 @@ impl ModuleResolver {
                     .components()
                     .count(),
             )?;
+            let expected = if documentation && unit.loading_map.is_some() {
+                source.comments.as_ref()?.original_text()
+            } else {
+                &unit.source_text
+            };
             if mizar_build::planner::default_runtime_hash(root, None)? != source.manifest?
                 || !unit.file_path.symlink_metadata().ok()?.is_file()
                 || unit.file_path.canonicalize().ok()? != unit.file_path
-                || std::fs::read(&unit.file_path).ok()? != unit.source_text.as_bytes()
+                || std::fs::read(&unit.file_path).ok()? != expected.as_bytes()
             {
                 return None;
             }
         }
-        Some(self.summary.interface_hash)
+        Some(())
     }
 
     /// Authenticate the complete set of source theorem and forwarding summaries.
@@ -355,6 +518,18 @@ impl ModuleResolver {
     /// Reproduce unpublished theorem metadata through explicit module reexports.
     /// Never substitute this view for authentication of supplied artifacts or proof inputs.
     pub fn source_leaf_imports(&self) -> Option<PublishedImportView> {
+        let view = self.replay_leaf_imports()?;
+        self.current_interface(self.snapshot)?;
+        Some(view)
+    }
+
+    /// Replay the same declarations against the original bytes for source browsing.
+    pub fn documentation_leaf_imports(&self) -> Option<PublishedImportView> {
+        let view = self.replay_leaf_imports()?;
+        self.documentation_current(self.snapshot).then_some(view)
+    }
+
+    fn replay_leaf_imports(&self) -> Option<PublishedImportView> {
         use mizar_frontend::{
             orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
         };
@@ -451,7 +626,6 @@ impl ModuleResolver {
             }
         }
         view.visible_labels()?;
-        self.current_interface(self.snapshot)?;
         Some(view)
     }
 
@@ -1069,7 +1243,9 @@ impl ModuleResolver {
                 module.clone(),
                 ModuleSource {
                     arena,
-                    comments: (!output.preprocessed.doc_comments.is_empty()).then_some(witness),
+                    comments: (source.loading_map.is_some()
+                        || !output.preprocessed.doc_comments.is_empty())
+                    .then_some(witness),
                     manifest: mizar_build::planner::default_runtime_hash(
                         &contexts[module.package().as_str()].0.root,
                         None,

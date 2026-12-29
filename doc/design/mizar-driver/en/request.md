@@ -16,6 +16,8 @@ conversion.
 
 ## Ownership Boundary
 
+For locked editor sources, `ImportedDefinitions` retains an optional [Resolver index](../../mizar-resolve/en/imports.md#locked-source-interfaces) alongside individual jumps. Capture open and unopened sources in one Session snapshot. Bind loaded spans to saved raw bytes using the loading maps. `references` selects one group at a raw cursor, validates all its destinations and returns unique locations in path and source order. Check open versions and bytes, source membership, saved bytes, manifest and lock hashes on delivery. Missing coverage disables references independently of individual jumps.
+
 `request` owns:
 
 - request shapes for batch, watch, and LSP-originated builds;

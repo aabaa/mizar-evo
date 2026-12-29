@@ -461,6 +461,51 @@ fn loading_map_combines_leading_bom_base_with_crlf_normalized_segments() {
 }
 
 #[test]
+fn loading_range_reconsiders_earlier_segments_after_each_boundary() {
+    use LoadedToOriginalRangeKind::{Degraded, Exact};
+
+    let id = source_id(1);
+    let range = |start, end| TextRange { start, end };
+    let exact = |loaded, original| LoadingMapSegment::Original { loaded, original };
+    let map = LoadingMap::new(
+        id,
+        "abcdefg",
+        open_buffer_origin(),
+        vec![
+            exact(range(0, 1), range(3, 4)),
+            LoadingMapSegment::NormalizedNewline {
+                loaded: range(3, 4),
+                original: range(20, 22),
+            },
+            exact(range(1, 3), range(4, 6)),
+            exact(range(2, 5), range(10, 13)),
+            exact(range(6, 7), range(30, 31)),
+        ],
+    );
+
+    for (loaded, original, kind) in [
+        (range(0, 3), range(3, 6), Exact),
+        (range(0, 4), range(3, 22), Degraded),
+        (range(1, 5), range(4, 13), Degraded),
+        (range(3, 3), range(20, 20), Exact),
+        (range(7, 7), range(31, 31), Exact),
+    ] {
+        assert_eq!(
+            map.original_range_for_loaded(id, loaded),
+            Ok(LoadedToOriginalRange { original, kind }),
+            "{loaded:?}"
+        );
+    }
+    assert_eq!(
+        map.original_range_for_loaded(id, range(0, 7)),
+        Err(SourceMapError::MissingLoadingMapSegment {
+            source_id: id,
+            range: range(5, 5),
+        })
+    );
+}
+
+#[test]
 fn loading_map_rejects_source_id_mismatch_and_outside_ranges() {
     let primary_source_id = source_id(1);
     let other_source_id = source_id(2);
