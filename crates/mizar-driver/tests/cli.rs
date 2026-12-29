@@ -2418,6 +2418,24 @@ edition = "2026"
 }
 
 #[test]
+fn cargo_clean_workspace_usage_requires_a_package() {
+    let fixture = SourcePathFixture::new();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+        .current_dir(fixture.root())
+        .args(["mizar", "clean", "--workspace"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let usage = String::from_utf8(output.stderr).unwrap();
+    let mut clean = usage.lines().filter(|line| line.contains("clean"));
+    let line = clean.next().unwrap().trim_start();
+    assert!(line.starts_with("cargo mizar clean --package NAME "));
+    assert!(!line.contains("--workspace"));
+    assert!(clean.next().is_none());
+}
+
+#[test]
 fn cargo_clean_rechecks_all_blobs_after_target_lookup() {
     use mizar_cache::cache_store::CacheStoreRoot;
     use std::{io::Write, os::unix::fs::OpenOptionsExt, process::Command};
