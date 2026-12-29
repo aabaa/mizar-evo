@@ -1565,8 +1565,8 @@ impl ModuleResolver {
 
     /// Source-only navigation and hover. Keep the caller's path and the signature
     /// of the replayed public leaf that authenticated the resolved symbol.
-    // Rationale: carry the two rendered strings alongside the existing location
-    // tuple without introducing a parallel public symbol type.
+    // carry the two rendered strings alongside the existing location
+    // Rationale: tuple without introducing a parallel public symbol type.
     #[allow(clippy::type_complexity)]
     pub fn imported_theorem_definitions(
         &self,
