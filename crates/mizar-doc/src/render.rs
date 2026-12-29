@@ -64,6 +64,7 @@ pub fn source_documentation(
     let mut body = String::new();
     let mut declarations = BTreeMap::new();
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    let mut filters = BTreeMap::new();
     for graph in modules {
         let summary = graph.summary();
         let owner = &summary.module;
@@ -150,6 +151,12 @@ pub fn source_documentation(
         if external && imports.is_none() {
             return Err("unsupported source imports".into());
         }
+        if external || sibling {
+            filters.insert(
+                &owner.module_path,
+                imports.as_ref().map(|_| BTreeMap::new()),
+            );
+        }
         if let Some(imports) = &imports {
             let root = source
                 .file_path
@@ -216,7 +223,12 @@ pub fn source_documentation(
                 paths
                     .entry((target.clone(), item.source_range))
                     .or_default()
-                    .insert((module.clone(), escape(&access, true), via));
+                    .insert((
+                        &owner.module_path,
+                        escape(&access, true),
+                        via,
+                        label.clone(),
+                    ));
                 if !external {
                     continue;
                 }
@@ -306,14 +318,61 @@ pub fn source_documentation(
         }
         body.push_str("</section>\n");
     }
-    page.push_str("</ul></nav>\n<h2>Declaration index</h2>\n<p>Use browser Find for a name or access path. Only available import paths are shown. Actual usage: unavailable.</p>\n<ul>\n");
+    page.push_str("</ul></nav>\n");
+    // A sibling's own row can follow its consumers. Join only after all rows exist.
+    for (origin, accesses) in &paths {
+        for (consumer, access, via, label) in accesses {
+            let filter = filters.entry(*consumer).or_default();
+            let Some((_, anchor, description)) = declarations.get(origin) else {
+                *filter = None;
+                continue;
+            };
+            if let Some(names) = filter {
+                let owners: &mut BTreeMap<_, _> = names.entry(label).or_default();
+                let (_, _, links) = owners
+                    .entry(origin)
+                    .or_insert_with(|| (anchor, description, Vec::new()));
+                links.push((access, via));
+            }
+        }
+    }
+    for (consumer, filter) in filters {
+        let consumer = escape(consumer, true);
+        writeln!(page, "<details><summary>Imports in {consumer}</summary>").unwrap();
+        match filter {
+            None => page.push_str("<p>Import paths unavailable.</p>\n"),
+            Some(names) if names.is_empty() => page.push_str("<p>No public imports.</p>\n"),
+            Some(names) => {
+                page.push_str("<dl>\n");
+                for (label, owners) in names {
+                    let ambiguity = if owners.len() > 1 {
+                        " (ambiguous name)"
+                    } else {
+                        ""
+                    };
+                    writeln!(page, "<dt>{}{ambiguity}</dt>", escape(label, true)).unwrap();
+                    for (anchor, description, links) in owners.into_values() {
+                        page.push_str("<dd>");
+                        for (access, via) in links {
+                            write!(page, "<a href=\"#{anchor}\">{access}</a>{via} · ").unwrap();
+                        }
+                        writeln!(page, "{description}</dd>").unwrap();
+                    }
+                }
+                page.push_str("</dl>\n");
+            }
+        }
+        page.push_str("</details>\n");
+    }
+    page.push_str("<h2>Declaration index</h2>\n<p>Use browser Find for a name or access path. Only available import paths are shown. Actual usage: unavailable.</p>\n<ul>\n");
     let mut entries: Vec<_> = declarations.into_iter().collect();
     entries.sort_by(|(_, a), (_, b)| a.0.cmp(&b.0));
     for (origin, (name, anchor, description)) in entries {
         let name = escape(&name, true);
         write!(page, "<li><a href=\"#{anchor}\">{name}</a> · {description}").unwrap();
         if let Some(accesses) = paths.remove(&origin) {
-            for (consumer, access, via) in accesses {
+            for (consumer, access, via, _) in accesses {
+                let consumer = escape(consumer, true);
                 write!(
                     page,
                     "<br>In {consumer}: <a href=\"#{anchor}\">{access}</a>{via}"

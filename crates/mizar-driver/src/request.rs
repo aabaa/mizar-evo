@@ -40,6 +40,7 @@ pub struct ImportedDefinitions {
         String,
         String,
     )>,
+    workspace: (PathBuf, Hash),
     manifests: Vec<(std::path::PathBuf, Hash)>,
     dependencies: HashMap<std::path::PathBuf, mizar_frontend::source::SourceUnit>,
 }
@@ -59,8 +60,11 @@ impl ImportedDefinitions {
         use mizar_session::{InMemorySessionIdAllocator, hash_text};
         use std::path::Path;
 
-        let locked = LockedWorkspace::read(&workspace, None).ok()?;
         let root = Path::new(workspace.as_str());
+        // A virtual root can select inherited aliases even when every package
+        // has a nearer lockfile. It need not have a src directory of its own.
+        let workspace_hash = default_runtime_hash(root, None)?;
+        let locked = LockedWorkspace::read(&workspace, None).ok()?;
         let mut manifests = Vec::new();
         let mut inventory = BTreeMap::new();
         for package in locked.packages().values() {
@@ -124,7 +128,7 @@ impl ImportedDefinitions {
                     vec![],
                     hash_text(&std::fs::read_to_string(root.join("Cargo.lock")).ok()?),
                     ToolchainInfo::new(env!("CARGO_PKG_VERSION")),
-                    default_runtime_hash(root, None)?,
+                    workspace_hash,
                 ),
                 sources,
             )
@@ -279,6 +283,7 @@ impl ImportedDefinitions {
             references,
             buffers,
             definitions,
+            workspace: (root.to_owned(), workspace_hash),
             manifests,
             dependencies,
         };
@@ -288,6 +293,12 @@ impl ImportedDefinitions {
     /// Revalidate all disk inputs. Open document changes invalidate the whole
     /// publication in the host, including changes to an intermediate re-export.
     fn current(&self) -> bool {
+        let (root, digest) = &self.workspace;
+        if !root.join("Cargo.lock").is_file()
+            || mizar_build::planner::default_runtime_hash(root, None) != Some(*digest)
+        {
+            return false;
+        }
         self.manifests.iter().all(|(root, digest)| {
             mizar_build::planner::default_runtime_hash(root, None) == Some(*digest)
         }) && self.dependencies.iter().all(|(path, unit)| {

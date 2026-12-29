@@ -1848,6 +1848,82 @@ lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
 }
 
 #[test]
+fn offline_doc_filters_import_names_by_consumer_and_distinct_owner() {
+    let (root, _, _) = comment_workspace();
+    let src = root.join("src");
+    fs::write(
+        root.join("bridge/src/back.miz"),
+        "import .front as Next; export Next;",
+    )
+    .unwrap();
+    for (module, text) in [
+        (
+            "coast",
+            "public theorem North: 1 = 1 proof thus 1 = 1; end;",
+        ),
+        (
+            "guide",
+            "import shelf.front as Sky, .coast as Map, shelf.back as Chart;\n\
+             theorem Guide: 0 = 0 proof thus 0 = 0; end;",
+        ),
+        (
+            "vault",
+            "private theorem Hidden: 0 = 0 proof thus 0 = 0; end;",
+        ),
+        (
+            "desk",
+            "import .vault as Box; theorem Desk: 0 = 0 proof thus 0 = 0; end;",
+        ),
+        (
+            "reader",
+            "import .desk as D; theorem Read: 0 = 0 proof thus 0 = 0; end;",
+        ),
+    ] {
+        fs::write(src.join(format!("{module}.miz")), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let imports = |module: &str| {
+        page.split_once(&format!("<details><summary>Imports in {module}</summary>"))
+            .unwrap()
+            .1
+            .split_once("</details>")
+            .unwrap()
+            .0
+    };
+    let guide = imports("guide");
+    let main = imports("main");
+    assert_eq!(guide.matches("(ambiguous name)").count(), 1);
+    assert!(guide.contains("<dt>North (ambiguous name)</dt>"));
+    assert!(guide.contains("<dt>South</dt>"));
+    assert_eq!(guide.matches("<dd>").count(), 3);
+    assert!(!main.contains("ambiguous") && !main.contains("coast"));
+    assert!(!main.contains("Sky.") && !main.contains("Chart."));
+    for (view, alias, owner, file) in [
+        (guide, "Map", "harbor 0.1.0 · coast", "src/coast.miz:1"),
+        (guide, "Sky", "atlas 3.2.1 · bay", "leaf #1/src/bay.miz:6"),
+        (guide, "Chart", "atlas 3.2.1 · bay", "leaf #1/src/bay.miz:6"),
+        (main, "Map", "atlas 3.2.1 · bay", "leaf #1/src/bay.miz:6"),
+    ] {
+        let (before, after) = view.split_once(&format!("\">{alias}.North</a>")).unwrap();
+        assert!(after.split_once("</dd>").unwrap().0.contains(owner));
+        let anchor = before.rsplit_once("href=\"#").unwrap().1;
+        let row = page.split_once(&format!("id=\"{anchor}\">")).unwrap().1;
+        assert!(row.split_once("</div>").unwrap().0.contains(file));
+    }
+    assert_eq!(imports("desk").trim(), "<p>No public imports.</p>");
+    assert_eq!(imports("reader").trim(), "<p>Import paths unavailable.</p>");
+    assert!(!page.contains("Hidden") && !page.contains(root.to_str().unwrap()));
+    assert!(!page.contains("<script") && !page.contains("search.json"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_groups_access_by_original_declaration() {
     let (root, _, _) = comment_workspace();
     let src = root.join("src");
@@ -2965,6 +3041,100 @@ fn n1_references_require_context_and_publication() {
         json!({"jsonrpc":"2.0","method":"textDocument/references","params":{}}),
     ));
     assert_eq!(reference_result(&mut editor, uri, 0, 0, false), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn n9_root_alias_swap_invalidates_locked_navigation() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("workspace");
+    let caller = "import past.pole as Early, future.pole as Late;\ntheorem Trace: 0 = 0 by Early.Bearing, Late.Bearing;";
+    let lock = "version = 4\n[[package]]\nname='atlas'\nversion='0.3.0'\ndependencies=['compass 1.0.0','compass 2.0.0']\n[[package]]\nname='compass'\nversion='1.0.0'\n[[package]]\nname='compass'\nversion='2.0.0'\n";
+    for (dir, name, version, deps) in [
+        (
+            "atlas",
+            "atlas",
+            "0.3.0",
+            "[dependencies]\npast.workspace=true\nfuture.workspace=true",
+        ),
+        ("one", "compass", "1.0.0", ""),
+        ("two", "compass", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{deps}\n"
+        )).unwrap();
+        // Each package hash stops at its own lock, before the virtual root.
+        fs::write(package.join("Cargo.lock"), lock).unwrap();
+        if dir == "atlas" {
+            fs::write(package.join("src/chart.miz"), caller).unwrap();
+        } else {
+            fs::write(
+                package.join("src/pole.miz"),
+                "theorem Bearing: 0 = 0 proof thus 0 = 0; end;",
+            )
+            .unwrap();
+        }
+    }
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let select = |past: &str, future: &str| {
+        fs::write(root.join("Cargo.toml"), format!(
+            "[workspace]\nmembers=['atlas']\nexclude=['one','two']\nresolver='3'\n[workspace.dependencies]\npast={{package='compass',path='{past}'}}\nfuture={{package='compass',path='{future}'}}\n"
+        )).unwrap();
+    };
+    select("one", "two");
+    let client = format!("file://{}/atlas/src/chart.miz", root.display());
+    editor.initialize(json!(format!("file://{}", root.display())));
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":client,"languageId":"mizar","version":1,"text":caller}
+        }}),
+    ));
+    let hover = |editor: &mut Process| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","id":31,"method":"textDocument/hover","params":{
+                "textDocument":{"uri":client},"position":{"line":1,"character":24}
+            }}),
+        ));
+        let response = editor.response();
+        assert_eq!(response["id"], 31);
+        response.get("result").unwrap().clone()
+    };
+    for (dir, version) in [("one", "1.0.0"), ("two", "2.0.0")] {
+        if dir == "two" {
+            select("two", "one");
+            assert_eq!(
+                reference_result(&mut editor, &client, 1, 24, true),
+                Value::Null
+            );
+            assert_eq!(imported_location(&mut editor, &client, 24), Value::Null);
+            assert_eq!(hover(&mut editor), Value::Null);
+            editor.send(&frame(
+                json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                    "textDocument":{"uri":client,"version":2},"contentChanges":[{"text":caller}]
+                }}),
+            ));
+        }
+        editor.assert_silent();
+        let owner = format!("file://{}/{dir}/src/pole.miz", root.display());
+        assert_eq!(
+            reference_result(&mut editor, &client, 1, 24, true),
+            json!([
+                reference_location(&client, 1, 24, 37),
+                reference_location(&owner, 0, 8, 15)
+            ])
+        );
+        assert_eq!(imported_location(&mut editor, &client, 24)["uri"], owner);
+        assert_eq!(
+            hover(&mut editor)["contents"]["value"],
+            format!(
+                "theorem Bearing : 0 = 0\nDeclared in compass {version} · pole\nAccessed as Early.Bearing"
+            )
+        );
+    }
     editor.shutdown();
 }
 
