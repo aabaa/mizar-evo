@@ -313,7 +313,11 @@ fn append_semantic_items(
     }
     if context.0 == Context::Citations {
         for label in &summary.exported_labels {
-            if !matches!(label.target_kind.as_str(), "theorem" | "definition") {
+            if !matches!(
+                label.target_kind.as_str(),
+                "theorem" | "lemma" | "definition"
+            ) || label.visibility != "public"
+            {
                 continue;
             }
             let mut owners = summary
@@ -323,7 +327,10 @@ fn append_semantic_items(
             let Some(owner) = owners.next() else {
                 continue;
             };
-            if owners.next().is_some() || owner.source_range.end_byte > offsets.1 as u64 {
+            if owners.next().is_some()
+                || owner.visibility != "public"
+                || owner.source_range.end_byte > offsets.1 as u64
+            {
                 continue;
             }
             let detail = format!(
@@ -347,7 +354,10 @@ fn append_semantic_items(
     if context.0 == Context::Citations {
         if let Some(labels) = imports.visible_labels() {
             for (_, module, label, path) in labels {
-                if !matches!(label.target_kind.as_str(), "theorem" | "definition") {
+                if !matches!(
+                    label.target_kind.as_str(),
+                    "theorem" | "lemma" | "definition"
+                ) {
                     continue;
                 }
                 let Some(owner) = imports
@@ -485,13 +495,53 @@ impl Server {
         if self.initialized.is_none() || self.shutdown || self.exit_code.is_some() {
             return Vec::new();
         }
-        let Some(context) = self
-            .document(uri)
-            .and_then(|(_, text)| completion_context(text, position))
-        else {
+        let Some((version, text)) = self.document(uri) else {
+            return Vec::new();
+        };
+        let Some(context) = completion_context(text, position) else {
             return Vec::new();
         };
         let mut items = syntax_items(&context);
+        // Locked workspaces publish resolved citation sites, not a list of
+        // possible names. Only complete the access path witnessed at this site.
+        if let Some(publication) = &self.imported_definitions {
+            if context.0 == Context::Citations
+                && let Some(byte) = byte_offset(text, position)
+                && let Some((_, origin, target, _, access, signature, owner)) = publication
+                    .definition(uri, byte, |uri, version, text| {
+                        self.document(uri)
+                            .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
+                    })
+            {
+                // Key both disk and open targets by the original declaration,
+                // independent of the caller's alias or the forwarding modules.
+                let path = match origin {
+                    mizar_session::SourceOriginInput::Disk { path }
+                        if !self.closed_sources.contains(&path) =>
+                    {
+                        Some(path)
+                    }
+                    mizar_session::SourceOriginInput::OpenBuffer { uri, .. } => {
+                        mizar_session::source::file_path_from_document_uri(&uri)
+                    }
+                    _ => None,
+                };
+                if let Some(path) = path.as_deref().and_then(std::path::Path::to_str)
+                    && let Some(candidate) = item(
+                        &access.split('.').map(str::to_owned).collect::<Vec<_>>(),
+                        &context.1,
+                        1,
+                        &json!([owner, path, target.start, target.end]).to_string(),
+                        format!(
+                            "Source: {uri} (version {version})\n{signature}\nDeclared in {owner}\nAccessed as {access}"
+                        ),
+                    )
+                {
+                    items.push(candidate);
+                }
+            }
+            return sort_items(items, &context.1);
+        }
         let Some((snapshot, freshness)) = self.lsp_snapshot(driver, snapshots) else {
             return sort_items(items, &context.1);
         };
