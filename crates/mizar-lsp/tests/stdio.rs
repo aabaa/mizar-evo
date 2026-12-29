@@ -2704,6 +2704,161 @@ fn closing_workspace_alias_suppresses_transitive_disk_owner() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn g2_locked_citation_completion_follows_public_leaf() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("observatory");
+    let uri = |path: &str| format!("file://{}", root.join(path).display());
+    let client = uri("src/view.miz");
+    let imports = "import lens.window as Far, lens.prism as Near, lens.shadow as Dark;";
+    let prefix = "theorem View: 5 = 5 by ";
+    let caller = format!("{imports}\n{prefix}Far.Flare, Near.Flare, Dark.Flare;");
+    for (dir, name, extra) in [
+        (
+            "",
+            "observatory",
+            "[workspace]\nexclude=['glass']\n[dependencies]\nlens={package='optical',path='glass'}",
+        ),
+        ("glass", "optical", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='0.4.2'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='observatory'\nversion='0.4.2'\ndependencies=['optical']\n[[package]]\nname='optical'\nversion='0.4.2'\n").unwrap();
+    fs::write(root.join("src/view.miz"), &caller).unwrap();
+    let src = root.join("glass/src");
+    fs::write(
+        src.join("window.miz"),
+        "import .prism as Pane; export Pane;",
+    )
+    .unwrap();
+    fs::write(src.join("prism.miz"), "import .beam as Ray; export Ray;").unwrap();
+    let leaf = "public lemma Flare: 5 = 5 proof thus 5 = 5; end;";
+    fs::write(
+        src.join("beam.miz"),
+        format!("{leaf}\nprivate lemma Veiled: 5 = 5 proof thus 5 = 5; end;"),
+    )
+    .unwrap();
+    fs::write(src.join("shadow.miz"), leaf).unwrap();
+    editor.initialize(json!(uri("")));
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":client,"languageId":"mizar","version":1,"text":caller}
+        }}),
+    ));
+    editor.assert_silent();
+    let query = |editor: &mut Process, method: &str, column: usize| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","id":37,"method":format!("textDocument/{method}"),"params":{
+                "textDocument":{"uri":client},"position":{"line":1,"character":column}
+            }}),
+        ));
+        let reply = editor.response();
+        assert_eq!(reply["id"], 37);
+        reply.get("result").unwrap().clone()
+    };
+    let mut identities = vec![];
+    for (alias, module) in [("Far", "beam"), ("Near", "beam"), ("Dark", "shadow")] {
+        let access = format!("{alias}.Flare");
+        let line = caller.lines().nth(1).unwrap();
+        let column = line.find(&access).unwrap() + alias.len() + 1;
+        let detail = format!(
+            "lemma Flare : 5 = 5\nDeclared in optical 0.4.2 · {module}\nAccessed as {access}"
+        );
+        assert_eq!(
+            query(&mut editor, "hover", column)["contents"]["value"],
+            detail
+        );
+        assert_eq!(
+            query(&mut editor, "definition", column),
+            reference_location(
+                &uri(&format!("glass/src/{module}.miz")),
+                0,
+                7,
+                leaf.len() as u32
+            )
+        );
+        let result = query(&mut editor, "completion", column);
+        let [item] = result.as_array().unwrap().as_slice() else {
+            panic!("{result}")
+        };
+        assert_eq!(item["label"], "Flare");
+        assert_eq!(item["insertText"], "Flare");
+        assert_eq!(item["data"]["accessPath"], access);
+        assert_eq!(
+            item["detail"],
+            format!("Source: {client} (version 1)\n{detail}")
+        );
+        identities.push(item["data"]["identity"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(identities[0], identities[1]);
+    assert_ne!(identities[0], identities[2]);
+    let column = prefix.len() + "Far.".len();
+    assert_eq!(
+        query(&mut editor, "completion", column + 2)[0]["label"],
+        "Flare"
+    );
+    let namespace = query(&mut editor, "completion", prefix.len());
+    assert_eq!(namespace[0]["label"], "Far");
+    assert_eq!(namespace[0]["kind"], 9);
+
+    let unavailable = |editor: &mut Process, column| {
+        assert_eq!(query(editor, "completion", column), json!([]));
+        assert_eq!(query(editor, "hover", column), Value::Null);
+        assert_eq!(query(editor, "definition", column), Value::Null);
+    };
+    let shadow = uri("glass/src/shadow.miz");
+    let dark = caller.lines().nth(1).unwrap().rfind("Flare").unwrap();
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":shadow,"languageId":"mizar","version":1,"text":leaf}
+        }}),
+    ));
+    editor.assert_silent();
+    assert_eq!(
+        query(&mut editor, "completion", dark)[0]["data"]["identity"],
+        identities[2]
+    );
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":shadow}
+        }}),
+    ));
+    editor.assert_silent();
+    unavailable(&mut editor, dark);
+    assert_eq!(
+        query(&mut editor, "completion", column)[0]["data"]["identity"],
+        identities[0]
+    );
+    fs::write(src.join("prism.miz"), "import .beam as Glow; export Glow;").unwrap();
+    unavailable(&mut editor, column);
+    for (version, citation) in [
+        (2, "Far.Veiled"),
+        (3, "Flare"),
+        (4, "Far.Missing"),
+        (5, "Far."),
+    ] {
+        let text = format!("{imports}\n{prefix}{citation};");
+        fs::write(root.join("src/view.miz"), &text).unwrap();
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":version},"contentChanges":[{"text":text}]
+            }}),
+        ));
+        editor.assert_silent();
+        unavailable(
+            &mut editor,
+            prefix.len() + if citation.contains('.') { 4 } else { 1 },
+        );
+    }
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn imported_citation_hover_tracks_owner_and_access() {
     let mut editor = Process::new(&["lsp".into()], false);
     let root = editor.root.join("harbor");
