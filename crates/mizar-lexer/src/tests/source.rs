@@ -664,6 +664,70 @@ fn preprocess_source_covers_comment_removal_edges() {
 }
 
 #[test]
+fn block_delimiter_overlap_waits_for_a_separate_closer() {
+    let source = "oak::=::hidden λ=::elm";
+    let result = preprocess_source_for_lexing(source);
+    let span = SourceSpan::new(3, source.len() - 3);
+
+    assert!(result.diagnostics.is_empty());
+    assert_eq!(result.lexical_text, "oak elm");
+    assert_eq!(result.comments.len(), 1);
+    assert_eq!(result.comments[0].kind, CommentKind::MultiLine);
+    assert_eq!(result.comments[0].span, span);
+    assert_eq!(result.comments[0].lexeme, "::=::hidden λ=::");
+    assert_eq!(
+        result
+            .preprocess_map
+            .source_ranges_for_lexical(SourceSpan::new(3, 4)),
+        Some(vec![span])
+    );
+}
+
+#[test]
+fn block_delimiter_overlap_without_a_closer_is_unterminated() {
+    for source in ["ink::=::", "ink::=::import hidden;\nλ"] {
+        let result = preprocess_source_for_lexing(source);
+        let span = SourceSpan::new(3, source.len());
+        assert_eq!(result.comments.len(), 1);
+        assert_eq!(result.comments[0].span, span);
+        assert_eq!(result.diagnostics.len(), 1);
+        let diagnostic = &result.diagnostics[0];
+        assert_eq!(diagnostic.span, span);
+        assert_eq!(
+            diagnostic.code,
+            SourcePreprocessDiagnosticCode::UnterminatedMultiLineComment
+        );
+        assert_eq!(
+            diagnostic.payload,
+            SourcePreprocessDiagnosticPayload::UnterminatedMultiLineComment {
+                opener: SourceSpan::new(3, 6),
+                recovery: SourcePreprocessRecoveryHint::PreserveNewlinesAndDropCommentText,
+            }
+        );
+        if let Some(lf) = source.find('\n') {
+            assert_eq!(result.lexical_text, "ink\n");
+            assert_eq!(
+                result
+                    .preprocess_map
+                    .source_ranges_for_lexical(SourceSpan::new(3, 4)),
+                Some(vec![SourceSpan::new(lf, lf + 1)])
+            );
+        } else {
+            assert_eq!(result.lexical_text, "ink");
+        }
+    }
+}
+
+#[test]
+fn block_delimiter_overlap_in_string_precedes_an_empty_block() {
+    let result = preprocess_source_for_lexing(r#"@latex("::=::")::==::mark"#);
+    assert!(result.diagnostics.is_empty());
+    assert_eq!(result.lexical_text, r#"@latex("::=::") mark"#);
+    assert_eq!(result.comments.len(), 1);
+    assert_eq!(result.comments[0].lexeme, "::==::");
+}
+
+#[test]
 fn preprocess_source_treats_nested_multiline_comment_markers_as_text() {
     for (name, source, expected_lexical_text, expected_comment) in [
         (

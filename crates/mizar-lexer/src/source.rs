@@ -608,9 +608,10 @@ pub fn preprocess_source_for_lexing(input: &str) -> PreprocessedLexicalSource {
             continue;
         }
 
-        if rest.starts_with("::=") {
-            let end = match rest.find("=::") {
-                Some(relative) => cursor + relative + "=::".len(),
+        if let Some(body) = rest.strip_prefix("::=") {
+            let body_start = input.len() - body.len();
+            let end = match body.find("=::") {
+                Some(relative) => body_start + relative + "=::".len(),
                 None => {
                     let span = SourceSpan {
                         start: cursor,
@@ -623,7 +624,7 @@ pub fn preprocess_source_for_lexing(input: &str) -> PreprocessedLexicalSource {
                         SourcePreprocessDiagnosticPayload::UnterminatedMultiLineComment {
                             opener: SourceSpan {
                                 start: cursor,
-                                end: cursor + "::=".len(),
+                                end: body_start,
                             },
                             recovery:
                                 SourcePreprocessRecoveryHint::PreserveNewlinesAndDropCommentText,
