@@ -782,10 +782,13 @@ impl Analysis {
                 format!("{}@{}#{location}", key.name, key.version)
             })
         };
+        let core = ModuleId::language_core()?;
         let mut api = BTreeMap::new();
         for owner in &self.selected {
             let graph = &self.graphs[owner];
+            let owner_name = format!("{}.{}", self.owner.name, owner.path().as_str());
             let mut modules = BTreeSet::from([owner.clone()]);
+            let mut membership = None;
             for (binding, summary) in graph
                 .imports()
                 .visible_surfaces()
@@ -795,11 +798,34 @@ impl Analysis {
                     target.package_id == binding.target().package().as_str()
                         && target.module_path == binding.target().path().as_str()
                 }) {
-                    modules.insert(ModuleId::new(
+                    let origin = ModuleId::new(
                         mizar_session::PackageId::new(&summary.module.package_id),
                         ModulePath::new(&summary.module.module_path),
-                    ));
+                    );
+                    if origin == core {
+                        // Resolve binds the source-free prelude's source_hash to the TG digest.
+                        // Authenticate every forwarded route before collapsing aliases.
+                        let declaration = TgDeclarationIdentity::from_builtin(
+                            &summary.module.language_edition,
+                            summary.source_hash,
+                            &summary.module.module_path,
+                            "in",
+                        )
+                        .ok_or("invalid virtual core interface")?;
+                        membership = Some(declaration);
+                    } else {
+                        modules.insert(origin);
+                    }
                 }
+            }
+            if let Some(declaration) = membership {
+                let (edition, digest, module) = declaration.module_key();
+                let selector = declaration.selector();
+                let prefix = format!("{owner_name} export {module}");
+                let element = format!("{prefix} predicate {selector}");
+                let value = json!([edition, digest.to_lower_hex(), module, selector]);
+                api.insert((prefix, module), hash_text("module"));
+                api.insert((element, module), hash_text(&value.to_string()));
             }
             for id in modules {
                 let g = self.graphs.get(&id).ok_or("missing re-export source")?;
@@ -807,7 +833,7 @@ impl Analysis {
                 // A dotted package directory and a nested module can render identically.
                 // Retain the declaring module path separately for pairing.
                 let module = g.entry().path().as_str();
-                let mut prefix = format!("{}.{}", self.owner.name, owner.path().as_str());
+                let mut prefix = owner_name.clone();
                 if &id != owner {
                     prefix = format!("{prefix} export {}.{module}", package_origin(&id)?);
                     api.insert((prefix.clone(), module), hash_text("module"));
@@ -1034,6 +1060,94 @@ impl Analysis {
         fs::remove_dir_all(scratch)?;
         result
     }
+}
+
+#[test]
+fn semver_pairs_virtual_membership_alongside_locked_core_modules() -> AnalysisResult<()> {
+    let root = env::temp_dir()
+        .canonicalize()?
+        .join(format!("mizar-semver-tides-{}", process::id()));
+    fs::create_dir(&root)?;
+    fs::create_dir(root.join("src"))?;
+    fs::write(root.join("src/lib.rs"), "")?;
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nexclude=['west','east']
+         [package]\nname='chart'\nversion='1.0.0'\nedition='2024'
+         [package.metadata.mizar]\nedition='2026'
+         [dependencies]
+         past={package='tide',path='west'}
+         future={package='tide',path='east'}",
+    )?;
+    let lock = "version=4
+        [[package]]\nname='chart'\nversion='1.0.0'
+        dependencies=['tide 1.0.0','tide 2.0.0']
+        [[package]]\nname='tide'\nversion='1.0.0'
+        [[package]]\nname='tide'\nversion='2.0.0'";
+    fs::write(root.join("Cargo.lock"), lock)?;
+    for (dir, version, source) in [
+        (
+            "west",
+            "1.0.0",
+            "import core as Sea; export Sea; type Gauge = set;",
+        ),
+        ("east", "2.0.0", "type Gauge = object;"),
+    ] {
+        let path = root.join(dir);
+        fs::create_dir_all(path.join("src"))?;
+        fs::write(path.join("src/lib.rs"), "")?;
+        fs::write(
+            path.join("Cargo.toml"),
+            format!(
+                "[package]\nname='tide'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'"
+            ),
+        )?;
+        fs::write(path.join("src/core.miz"), source)?;
+    }
+    fs::write(
+        root.join("src/bay.miz"),
+        "import past.core as West; import future.core as East; export West; export East;",
+    )?;
+    fs::write(
+        root.join("src/port.miz"),
+        "import .bay as Bay; import core as Ocean; export Bay; export Ocean;",
+    )?;
+    fs::write(
+        root.join("src/inland.miz"),
+        "import .bay as Coast; import core as Water;",
+    )?;
+
+    // Pin the preimage independently of the resolver and the projection under test.
+    let membership = hash_text(
+        r#"["2026","e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335","core","in"]"#,
+    );
+    let marker = hash_text("module");
+    let mut expected =
+        BTreeMap::from([(("chart.port export chart.bay".to_owned(), "bay"), marker)]);
+    for owner in ["bay", "port"] {
+        for (item, value) in [
+            ("core", marker),
+            ("core predicate in", membership),
+            ("tide@1.0.0#west.core", marker),
+            (
+                "tide@1.0.0#west.core type-alias Gauge",
+                hash_text(r#""type [] = set""#),
+            ),
+            ("tide@2.0.0#east.core", marker),
+            (
+                "tide@2.0.0#east.core type-alias Gauge",
+                hash_text(r#""type [] = object""#),
+            ),
+        ] {
+            expected.insert((format!("chart.{owner} export {item}"), "core"), value);
+        }
+    }
+    let analysis = Analysis::load(&root, &root, None)?;
+    assert_eq!(analysis.surface(&root)?, expected);
+    analysis.current(&root)?;
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock"))?, lock);
+    fs::remove_dir_all(root)?;
+    Ok(())
 }
 
 // Only the method in Proof's sequent header describes the refutation.
