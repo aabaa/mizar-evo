@@ -1,6 +1,227 @@
 use super::*;
 
 #[test]
+fn captured_watch_suppresses_previous_importer_when_locked_dependency_moves() {
+    use mizar_build::planner::{
+        lockfile_content_hash, read_native_workspace_inputs, workspace_config_content_hash,
+    };
+    use mizar_driver::request::{PublicationDecision, WatchRequest};
+
+    let fixture = Fixture::new(b"import core.base;\ntheorem T: a combine b = a;\n");
+    let root = &fixture.root;
+    fs::write(
+        root.join("alpha/mizar.pkg"),
+        "[package]\nname='alpha'\nversion='0.1.0'\n[dependencies]\ncore='1.0.0'\n",
+    )
+    .unwrap();
+    let select = |member: &str| {
+        fs::create_dir_all(root.join(member).join("src")).unwrap();
+        fs::write(
+            root.join(member).join("mizar.pkg"),
+            "[package]\nname='core'\nversion='1.0.0'\n",
+        )
+        .unwrap();
+        fs::write(root.join(member).join("src/base.miz"), b"definition\nlet x, y be set;\npublic func Infix: x combine y -> set equals x;\nend;\n").unwrap();
+        fs::write(
+            root.join("mizar.workspace"),
+            format!("[workspace]\nmembers=['alpha','{member}']\n"),
+        )
+        .unwrap();
+        fs::write(root.join("mizar.lock"), format!("schema_version=1\n[[package]]\nname='alpha'\nversion='0.1.0'\nsource={{kind='workspace',path='alpha'}}\ndependencies=[{{name='core',version='1.0.0'}}]\n[[package]]\nname='core'\nversion='1.0.0'\nsource={{kind='workspace',path='{member}'}}\ndependencies=[]\n")).unwrap();
+    };
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let acquire = || {
+        let (draft, base) = fixture.submit_request(vec![], vec![]);
+        let (packages, lock) = read_native_workspace_inputs(&draft.workspace_root).unwrap();
+        let request = base.plan_request;
+        let plan = produce_build_plan(request.clone(), packages.clone(), lock.clone()).unwrap();
+        let layout = StaticSourceLayout::from_native_disk(&plan).unwrap();
+        (
+            draft,
+            plan,
+            DriverSubmitInput::new(request, packages, lock, layout),
+        )
+    };
+    let capture = |generation| {
+        let (mut draft, plan, input) = acquire();
+        draft.generation = BuildRequestGeneration::new(generation);
+        draft.source_inputs.versions.clear();
+        draft.dependency_inputs.lockfile_hash = lockfile_content_hash(&plan.lockfile);
+        draft.verifier_config = VerifierConfigInput::new(workspace_config_content_hash(
+            &plan.verifier_config,
+            &plan.build_config,
+        ));
+        let mut sources = Vec::new();
+        let mut changed_paths = Vec::new();
+        for package in &input.workspace_packages {
+            let dir = root.join(&package.member_path);
+            let name = &package.manifest.name;
+            let module = if name == "core" { "base" } else { "main" };
+            let path = PathBuf::from(format!("src/{module}.miz"));
+            let normalized_path = normalize_path(&dir, &path).unwrap();
+            if name == "core" {
+                changed_paths.push(normalized_path.clone());
+            }
+            let source = SourceInput {
+                package_id: PackageId::new(name),
+                module_path: ModulePath::new(module),
+                normalized_path,
+                edition: package.manifest.edition.clone(),
+                origin: SourceOriginInput::Disk { path },
+            };
+            sources.push((DiskSourceLoader::new(&dir), source));
+        }
+        draft.origin = BuildRequestOrigin::Watch(WatchRequest {
+            watch_root: draft.workspace_root.clone(),
+            changed_paths,
+        });
+        (
+            draft.capture_sources(&ids, &snapshots, sources).unwrap(),
+            input,
+        )
+    };
+    let options = SubmitOptions {
+        discover_imports: true,
+        ..Default::default()
+    };
+    let core = IrWorkUnit::new(r#""core":"base""#);
+    let prefix = |submission: &mizar_driver::driver::BuildSubmission,
+                  publisher: &PhaseOutputPublisher| {
+        assert_eq!(
+            submission.publication_decision,
+            PublicationDecision::Current
+        );
+        let snapshot = submission.session.captured().snapshot();
+        let run = submission.scheduler_run.as_ref().unwrap();
+        let mut outputs = Vec::new();
+        for result in run.phase_results.values().flatten() {
+            assert_eq!(result.status, PhaseStatus::Complete);
+            let output = &result.output_refs[0];
+            assert_eq!(output.snapshot(), snapshot.id);
+            outputs.push(output.output());
+            if output.output_kind() == &OutputKind::new("FrontendOutput") {
+                let storage = publisher.storage();
+                let handle = storage
+                    .typed_handle::<FrontendOutput<<MizarParserSeam as ParserSeam>::Ast>>(
+                        output,
+                        output.output_kind(),
+                    )
+                    .unwrap();
+                let frontend = storage.get(&handle).unwrap();
+                let package = if output.work_unit() == &core {
+                    "core"
+                } else {
+                    "alpha"
+                };
+                let version = snapshot
+                    .source_versions
+                    .iter()
+                    .find(|s| s.package_id.as_str() == package)
+                    .unwrap();
+                assert_eq!(frontend.source.source_id, version.source_id);
+                assert_eq!(frontend.source.package_id, version.package_id);
+                assert_eq!(
+                    output.lineage().parents.len(),
+                    if package == "alpha" { 2 } else { 1 }
+                );
+            }
+        }
+        assert_eq!(outputs.len(), 4);
+        outputs
+    };
+    select("old");
+    let (first, input) = capture(1);
+    let old = first.id();
+    let snapshot = first.captured().snapshot().id;
+    let (mut driver, owner) = import_discovered_native_index_driver(snapshot, &["main"]);
+    let core_units =
+        [("SourceLoad", "SourceUnit"), ("Frontend", "FrontendOutput")].map(|(phase, kind)| {
+            AllowedWorkUnit::new(
+                IrPipelinePhase::new(phase),
+                OutputKind::new(kind),
+                core.clone(),
+            )
+        });
+    for unit in core_units.clone() {
+        owner.allow_work_unit(unit);
+    }
+    let first = driver
+        .submit_captured(first, &ids, &snapshots, input, options)
+        .unwrap();
+    prefix(&first, &owner);
+    driver
+        .validate_current_native_diagnostics(old, &snapshots)
+        .unwrap();
+
+    // Both copies remain readable and byte-identical. Only the locked owner moves.
+    let (pending, _) = capture(2);
+    let pending_id = pending.id();
+    assert_eq!(pending.captured().snapshot().id, snapshot);
+    select("new");
+    let (_, _, changed) = acquire();
+    let error = driver
+        .submit_captured(pending, &ids, &snapshots, changed, options)
+        .unwrap_err();
+    let DriverSubmitError::TaskGraph {
+        session,
+        diagnostics,
+    } = error
+    else {
+        panic!("expected discovery to refuse the moved dependency");
+    };
+    assert_eq!(session.id(), pending_id);
+    assert!(
+        diagnostics
+            .diagnostics()
+            .iter()
+            .any(|d| { d.kind == TaskGraphDiagnosticKind::MissingModuleDependencyOverlay })
+    );
+    assert!(
+        driver
+            .validate_current_native_diagnostics(old, &snapshots)
+            .is_err()
+    );
+    let replay = driver.events(old);
+    assert!(
+        replay
+            .events()
+            .iter()
+            .any(|event| matches!(event.kind, BuildEventKind::PublicationSuppressed))
+    );
+    assert!(replay.events().iter().all(|event| matches!(
+        event.identity.publication,
+        PublicationDecision::Suppressed(reason) if !reason.lane_current && reason.request_snapshot_current
+    )));
+    assert_eq!(
+        driver.session(old).unwrap().state(),
+        BuildSessionState::Finished(BuildSessionOutcome::Superseded)
+    );
+
+    let (next, input) = capture(3);
+    let current = next.captured().snapshot().id;
+    assert_ne!(current, snapshot);
+    owner.replace_current_snapshot(snapshot, current).unwrap();
+    let rebuilt = driver
+        .submit_captured(next, &ids, &snapshots, input, options)
+        .unwrap();
+    assert_eq!(
+        driver.session(pending_id).unwrap().state(),
+        BuildSessionState::Finished(BuildSessionOutcome::Superseded)
+    );
+    let (fresh, input) = capture(3);
+    let (mut clean, clean_owner) = import_discovered_native_index_driver(current, &["main"]);
+    for unit in core_units {
+        clean_owner.allow_work_unit(unit);
+    }
+    let clean = clean
+        .submit_captured(fresh, &ids, &snapshots, input, options)
+        .unwrap();
+    assert_eq!(rebuilt.module_index, clean.module_index);
+    assert_eq!(prefix(&rebuilt, &owner), prefix(&clean, &clean_owner));
+}
+
+#[test]
 fn native_workspace_inputs_feed_protected_prefix_like_explicit_clean_inputs() {
     let fixture = Fixture::new("\u{feff}definition\r\nend;\r\n".as_bytes());
     let ids = InMemorySessionIdAllocator::new();

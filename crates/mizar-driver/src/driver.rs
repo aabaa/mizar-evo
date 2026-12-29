@@ -1462,6 +1462,7 @@ impl CompilerDriver {
                 session: Box::new(session),
             });
         }
+        let previous = self.lanes.current(session.request.lane);
         if !self.lanes.mark_current(&session) {
             session.finish(BuildSessionOutcome::Superseded);
             let publication_decision = self.lanes.publication_decision(snapshots, &session);
@@ -1483,6 +1484,18 @@ impl CompilerDriver {
                 publication_decision,
                 diagnostic_index: None,
             });
+        }
+
+        // Captured Watch requests bypass submit_watch_change. Once accepted, even
+        // a planning failure supersedes the previous generation's terminal replay.
+        if mode != SubmissionMode::Draft
+            && matches!(session.request.origin, BuildRequestOrigin::Watch(_))
+            && let Some(previous) = previous
+            && let Some(old) = self.session(previous.session)
+            && old.is_terminal()
+            && matches!(old.request.origin, BuildRequestOrigin::Watch(_))
+        {
+            self.supersede_previous_watch_session(Some(previous.session), snapshots);
         }
 
         if !session.captured.source_load_failures().is_empty() {
