@@ -790,6 +790,59 @@ fn framed_stdio_advertises_completion_and_validates_completion_positions() {
 }
 
 #[test]
+fn completion_distinguishes_closed_and_unterminated_block_boundaries() {
+    let mut process = Process::new(&["lsp".into()], false);
+    let uri = format!("file://{}", process.root.join("src/Boundary.miz").display());
+    let text = ":: header\r\nbe ::=🌱=:: ::=::";
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "processId":null,"rootUri":null,"capabilities":{}
+        }}),
+    ));
+    assert_eq!(process.response()["id"], 1);
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+    ));
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":text}
+        }}),
+    ));
+    let complete = |process: &mut Process, id, character| {
+        process.send(&frame(
+            json!({"jsonrpc":"2.0","id":id,"method":"textDocument/completion","params":{
+                "textDocument":{"uri":uri},"position":{"line":1,"character":character}
+            }}),
+        ));
+        let response = process.response();
+        assert_eq!(response["id"], id);
+        response["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(complete(&mut process, 2, 10).is_empty());
+    assert_eq!(complete(&mut process, 3, 11), ["object", "set"]);
+    assert!(complete(&mut process, 4, 17).is_empty());
+
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":format!("{text}=::")}]
+        }}),
+    ));
+    assert_eq!(complete(&mut process, 5, 20), ["object", "set"]);
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","id":6,"method":"shutdown","params":null}),
+    ));
+    assert_eq!(process.response()["id"], 6);
+    process.send(&frame(json!({"jsonrpc":"2.0","method":"exit"})));
+    let (status, responses, errors) = process.finish();
+    assert!(status.success() && responses.is_empty() && errors.is_empty());
+}
+
+#[test]
 fn stdio_code_action_without_publication_returns_an_empty_list() {
     let mut process = Process::new(&["lsp".into()], false);
     let uri = format!("file://{}", process.root.join("src/Unicode.miz").display());
