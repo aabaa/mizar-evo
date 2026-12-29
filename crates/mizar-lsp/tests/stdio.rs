@@ -1071,6 +1071,64 @@ fn actual_output_failure_and_unwritable_stderr_exit_without_panicking() {
 }
 
 #[test]
+fn offline_doc_links_sibling_only_declaration_notes() {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-doc-siblings-{}-{}",
+        std::process::id(),
+        NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&root).unwrap();
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='atlas'\nversion='0.3.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"atlas\"\nversion = \"0.3.0\"\n",
+    )
+    .unwrap();
+    fs::write(src.join("lib.rs"), "").unwrap();
+    let shared = "public theorem Ridge: 0 = 0 proof thus 0 = 0; end;\n";
+    fs::write(
+        src.join("north.miz"),
+        format!("{shared}private theorem Cove: 0 = 0 proof thus 0 = 0; end;\n"),
+    )
+    .unwrap();
+    fs::write(src.join("south.miz"), shared).unwrap();
+    fs::write(
+        src.join("guide.miz"),
+        "import .north as N, .south as S;\n\
+         ::: Compare `N.Ridge` and [south](S.Ridge) with `Ridge` and `N.Cove`.\n\
+         public theorem Route: 0 = 0 proof thus 0 = 0; end;\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(
+        page.contains("with <code>Ridge</code> and <code>N.Cove</code>"),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            "Compare <a href=\"../src/north.miz\"><code>N.Ridge</code></a> and \
+             <a href=\"../src/south.miz\">south</a>"
+        ),
+        "{page}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_renders_public_source_without_proof_or_execution() {
     let root = std::env::temp_dir().join(format!("mizar-doc-azimuth-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
