@@ -2839,6 +2839,78 @@ fn reference_location(uri: &str, line: u32, start: u32, end: u32) -> Value {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn td_lsp_range_batches_distinct_originals() {
+    let (mut editor, chart, owner, _) = navigation_workspace();
+    let src = editor.root.join("atlas/src");
+    let bank = src.join("bank.miz");
+    let shoal = src.join("shoal.miz");
+    let open = format!("file://{}", bank.display());
+    let disk = format!("file://{}", shoal.display());
+    let mut plain = String::from("import past.pole as Axis; ");
+    for i in 0..96 {
+        plain.push_str(&format!(
+            "::= 🐋e\u{301} =:: lemma Spot{i:03}: 0 = 0 by Axis.Bearing;\n"
+        ));
+    }
+    let raw = format!("\u{feff}{}", plain.replace('\n', "\r\n"));
+    fs::write(&bank, &raw).unwrap();
+    fs::write(&shoal, &plain).unwrap();
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":open,"languageId":"mizar","version":11,"text":raw}
+        }}),
+    ));
+    editor.assert_silent();
+
+    let sites = |uri, first| {
+        (0..96).map(move |line| {
+            let start = if line == 0 { first } else { 37 };
+            reference_location(uri, line, start, start + 12)
+        })
+    };
+    let mut expected = sites(&open, 64).collect::<Vec<_>>();
+    expected.push(reference_location(&chart, 1, 24, 37));
+    expected.extend(sites(&disk, 63));
+    assert_eq!(
+        reference_result(&mut editor, &open, 95, 38, false),
+        json!(expected)
+    );
+    expected.insert(0, reference_location(&owner, 2, 6, 13));
+    assert_eq!(
+        reference_result(&mut editor, &owner, 2, 6, true),
+        json!(expected)
+    );
+    assert_eq!(
+        reference_result(&mut editor, &open, 1, 19, false),
+        json!([])
+    );
+    assert_eq!(
+        reference_result(&mut editor, &open, 1, 49, true),
+        Value::Null
+    );
+
+    fs::write(bank, &plain).unwrap();
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":open,"version":12},"contentChanges":[{"text":plain}]
+        }}),
+    ));
+    editor.assert_silent();
+    expected[1] = reference_location(&open, 0, 63, 75);
+    assert_eq!(
+        reference_result(&mut editor, &open, 0, 63, true),
+        json!(expected)
+    );
+    fs::write(shoal, raw).unwrap();
+    assert_eq!(
+        reference_result(&mut editor, &open, 0, 63, false),
+        Value::Null
+    );
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn n1_references_local_labels_and_raw_coordinates() {
     let mut editor = Process::new(&["lsp".into()], false);
     let root = editor.root.join("garden");
