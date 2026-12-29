@@ -294,11 +294,14 @@ fn main() -> ExitCode {
             }
             let p = &packages[key];
             pending.extend(p.dependencies.values());
-            manifests.push(default_runtime_hash(&p.root, None));
-            for file in &p.files {
-                let path = p.root.join(&file.normalized_path);
+            let runtime = default_runtime_hash(&p.root, None);
+            manifests.push(runtime);
+            // External path dependencies can lack a manifest/lock pair.
+            // Still observe their manifest bytes without granting runtime authority.
+            let files = p.files.iter().map(|file| file.normalized_path.as_str());
+            for path in files.chain(runtime.is_none().then_some("Cargo.toml")) {
                 sources.push(
-                    fs::read(path)
+                    fs::read(p.root.join(path))
                         .map(|bytes| blake3::hash(&bytes))
                         .map_err(|e| e.kind()),
                 );

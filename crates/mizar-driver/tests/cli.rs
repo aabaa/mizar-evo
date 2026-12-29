@@ -3089,6 +3089,101 @@ exec "$REAL_CARGO" "$@"
 }
 
 #[test]
+fn cargo_watch_tracks_lockless_dependency_manifests_across_versions() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::fs::PermissionsExt,
+        process::{Command, Stdio},
+    };
+
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[package]\nname='client'\nversion='1.0.0'\nedition='2024'\n[workspace]
+         [dependencies]
+         older={package='algebra',path='../v1'}
+         newer={package='algebra',path='../v2'}
+         [package.metadata.mizar]\nedition='2026'\n",
+    );
+    f.write("src/lib.rs", "");
+    // One nested source gives a stable staging refusal before proof or execution.
+    f.write(
+        "src/reports/api.miz",
+        "import older.laws as A; import newer.laws as B; export A; export B;",
+    );
+    let manifest = |version, feature| {
+        format!(
+            "[package]\nname='algebra'\nversion='{version}.0.0'\nedition='2024'
+             [package.metadata.mizar]\nedition='2026'
+             [features]\nleft=[]\nright=[]\ndefault=['{feature}']\n"
+        )
+    };
+    for version in [1, 2] {
+        let dir = format!("../v{version}");
+        f.write(&format!("{dir}/Cargo.toml"), &manifest(version, "left"));
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        write_lemma(&f, &dir, "set", LOCKED_LEMMA);
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    for dir in ["v1", "v2"] {
+        assert!(mizar_build::planner::default_runtime_hash(&f.base.join(dir), None).is_none());
+    }
+
+    // Observe the real graph first. Replace only v1's native default during
+    // dispatch. Its obsolete failure must not consume a report.
+    f.write("../v1/next.toml", &manifest(1, "right"));
+    f.write(
+        "edit-cargo",
+        r#"#!/bin/sh
+set -e
+if [ ! -f observed ]; then
+    touch observed
+elif [ -f ../v1/next.toml ]; then
+    mv ../v1/next.toml ../v1/Cargo.toml
+    echo 'obsolete metadata failure' >&2
+    exit 1
+fi
+exec "$REAL_CARGO" "$@"
+"#,
+    );
+    let edit = f.root().join("edit-cargo");
+    fs::set_permissions(&edit, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut child = Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar"), "mizar", "watch"])
+        .args(["--package", "client", "--count", "2"])
+        .args(["--message-format", "json"])
+        .env("CARGO", edit)
+        .env("REAL_CARGO", env!("CARGO"))
+        .current_dir(f.root())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    for version in [1, 2] {
+        if version == 2 {
+            f.replace_manifest("../v2/Cargo.toml", &manifest(2, "right"));
+        }
+        let report: serde_json::Value =
+            serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(report["command"], "watch");
+        assert_eq!(report["success"], false);
+        assert_eq!(
+            report["error"],
+            "client src/reports/api.miz: expected a top-level 2026 module"
+        );
+        assert!(report.get("sequents").is_none());
+        assert_eq!(
+            fs::read_to_string(f.base.join(format!("v{version}/Cargo.toml"))).unwrap(),
+            manifest(version, "right")
+        );
+    }
+    assert!(lines.next().is_none());
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+}
+
+#[test]
 fn cargo_watch_recovers_from_incomplete_manifest() {
     use std::{
         io::{BufRead, BufReader},
