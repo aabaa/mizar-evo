@@ -1848,6 +1848,123 @@ lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
 }
 
 #[test]
+fn offline_doc_search_groups_access_by_original_declaration() {
+    let (root, _, _) = comment_workspace();
+    let src = root.join("src");
+    for module in ["east", "west"] {
+        fs::write(
+            src.join(format!("{module}.miz")),
+            "public theorem North: 0 = 0 proof thus 0 = 0; end;",
+        )
+        .unwrap();
+    }
+    fs::write(
+        src.join("guide.miz"),
+        "import .west as Map, .east as Chart;\ntheorem Zero: 0 = 0 proof thus 0 = 0; end;",
+    )
+    .unwrap();
+    fs::write(
+        src.join("extra.miz"),
+        "import shelf.front as Atlas;\ntheorem Alpha: 0 = 0 proof thus 0 = 0; end;",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (index, body) = page
+        .split_once("<h2>Declaration index</h2>")
+        .unwrap()
+        .1
+        .split_once("</ul>")
+        .unwrap();
+    assert!(index.contains("browser Find") && index.contains("Actual usage: unavailable"));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(!page.contains("<script") && !page.contains("search.json"));
+    for hidden in ["Secret", "Anchor", "F.North", "Map.Absent"] {
+        assert!(!index.contains(hidden));
+    }
+    let rows: Vec<_> = index.split("<li>").skip(1).collect();
+    let names: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let (_, link) = row.split_once("\">").unwrap();
+            link.split_once("</a>").unwrap().0
+        })
+        .collect();
+    assert_eq!(
+        names,
+        ["Alpha", "North", "North", "North", "Route", "South", "Zero"]
+    );
+    for (owner, file, consumer, alias) in [
+        ("harbor 0.1.0 · east", "src/east.miz:1", "guide", "Chart"),
+        ("harbor 0.1.0 · west", "src/west.miz:1", "guide", "Map"),
+        ("atlas 3.2.1 · bay", "leaf #1/src/bay.miz:6", "main", "Map"),
+    ] {
+        let row = rows[1..4].iter().find(|row| row.contains(owner)).unwrap();
+        let anchor = row.split_once('#').unwrap().1.split_once('"').unwrap().0;
+        assert!(row.contains(&format!(
+            "In {consumer}: <a href=\"#{anchor}\">{alias}.North</a>"
+        )));
+        assert_eq!(body.matches(&format!("id=\"{anchor}\"")).count(), 1);
+        let target = body.split_once(&format!("id=\"{anchor}\"")).unwrap().1;
+        let (declaration, _) = target.split_once("</div>").unwrap();
+        assert!(declaration.contains(&format!("Source: {file}")));
+        if consumer == "main" {
+            assert!(row.contains(&format!("In extra: <a href=\"#{anchor}\">Atlas.North</a>")));
+            assert_eq!(row.matches("(re-export via front)").count(), 2);
+        } else {
+            assert_eq!(row.matches("<br>In ").count(), 1);
+            assert!(!row.contains("re-export"));
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_search_rejects_retargeted_forwarder() {
+    use mizar_driver::cli::{CliInvocation, run_source_doc};
+
+    let (root, lock, client) = comment_workspace();
+    let raw = format!("\u{feff}:: 航路🧭\r\n{}", client.replace('\n', "\r\n"));
+    fs::write(root.join("src/main.miz"), &raw).unwrap();
+    let leaf = root.join("leaf #1/src");
+    fs::copy(leaf.join("bay.miz"), leaf.join("cay.miz")).unwrap();
+    let invocation = CliInvocation::parse(["doc", "--workspace", root.to_str().unwrap()]).unwrap();
+    let error = run_source_doc(&invocation, |package, graphs| {
+        let page = mizar_doc::render::source_documentation(package, graphs)?;
+        let (index, body) = page.split_once("</ul>\n<section").unwrap();
+        let (prefix, _) = index.split_once("\">Route</a>").unwrap();
+        let anchor = prefix.rsplit_once('#').unwrap().1;
+        let (arena, _) = graphs[0].source(graphs[0].entry()).unwrap();
+        let source = &arena.source_context().unwrap().file_path;
+        let original = fs::read_to_string(source).unwrap();
+        let start = original.find("theorem Route").unwrap();
+        let end = original.len();
+        assert!(body.contains(&format!(
+            "id=\"{anchor}\">\n<article data-start=\"{start}\" data-end=\"{end}\"><h3>theorem Route</h3>"
+        )));
+        let line = original[..start].matches('\n').count() + 1;
+        assert!(index.contains(&format!("main · src/main.miz:{line}")));
+        assert!(index.contains("bay · leaf #1/src/bay.miz:6") && !index.contains("cay.miz"));
+        let root = source.parent().unwrap().parent().unwrap();
+        fs::write(root.join("bridge/src/front.miz"), "import charts.cay as F; export F;").unwrap();
+        Ok(page)
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "stale documentation inputs");
+    assert!(!root.join("docs").exists());
+    let stage = root.join(format!(".mizar-doc-{}", std::process::id()));
+    assert!(!stage.exists());
+    assert_eq!(fs::read_to_string(root.join("src/main.miz")).unwrap(), raw);
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_links_comments_across_local_packages() {
     let (root, lock, _) = comment_workspace();
     let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
