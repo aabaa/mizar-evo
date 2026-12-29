@@ -124,48 +124,62 @@ impl OpenBufferRanges<'_> {
 }
 
 pub(crate) fn raw_lsp_range(text: &str, original: TextRange) -> Result<LspRange, RangeMapError> {
-    RawLines::new(text).range(original)
+    // Metadata supplies one validated range. Visit its prefix once, without an index.
+    let mut starts = raw_line_starts(text, original.end).enumerate().peekable();
+    let mut row = (0, 0);
+    raw_range(text, original, |offset| {
+        while let Some(next) = starts.next_if(|&(_, start)| start <= offset) {
+            row = next;
+        }
+        row
+    })
+}
+
+fn raw_line_starts(text: &str, through: usize) -> impl Iterator<Item = usize> + '_ {
+    let breaks = text[..through].match_indices(['\r', '\n']);
+    std::iter::once(0).chain(breaks.filter_map(move |(i, separator)| {
+        // Even if the prefix ends between CR and LF, only the LF starts a new line.
+        (separator != "\r" || text.as_bytes().get(i + 1) != Some(&b'\n')).then_some(i + 1)
+    }))
+}
+
+fn raw_range(
+    text: &str,
+    original: TextRange,
+    mut row_at: impl FnMut(usize) -> (usize, usize),
+) -> Result<LspRange, RangeMapError> {
+    let mut position = |offset| -> Result<_, RangeMapError> {
+        let (line, start) = row_at(offset);
+        // Only a CRLF interior can leave a trailing CR in this line prefix.
+        let prefix = text[start..offset].trim_end_matches('\r');
+        Ok(LspPosition {
+            line: u32_lsp_coordinate(line, MAX_LSP_POSITION)?,
+            character: u32_lsp_coordinate(prefix.encode_utf16().count(), MAX_LSP_POSITION)?,
+        })
+    };
+    Ok(LspRange {
+        start: position(original.start)?,
+        end: position(original.end)?,
+    })
 }
 
 struct RawLines<'a> {
     text: &'a str,
-    content: Vec<std::ops::Range<usize>>,
+    starts: Vec<usize>,
 }
 
 impl<'a> RawLines<'a> {
     fn new(text: &'a str) -> Self {
-        let mut content = Vec::new();
-        let mut start = 0;
-        let mut breaks = text.match_indices(['\r', '\n']).peekable();
-        while let Some((end, separator)) = breaks.next() {
-            content.push(start..end);
-            start = end + 1;
-            if separator == "\r" && breaks.next_if_eq(&(start, "\n")).is_some() {
-                start += 1;
-            }
+        Self {
+            text,
+            starts: raw_line_starts(text, text.len()).collect(),
         }
-        // Include the empty line at EOF after a trailing break or in an empty buffer.
-        content.push(start..text.len());
-        Self { text, content }
     }
 
     fn range(&self, original: TextRange) -> Result<LspRange, RangeMapError> {
-        let position = |offset: usize| -> Result<_, RangeMapError> {
-            let line = self.content.partition_point(|row| row.start <= offset) - 1;
-            let row = &self.content[line];
-            Ok(LspPosition {
-                line: u32_lsp_coordinate(line, MAX_LSP_POSITION)?,
-                character: u32_lsp_coordinate(
-                    self.text[row.start..offset.min(row.end)]
-                        .encode_utf16()
-                        .count(),
-                    MAX_LSP_POSITION,
-                )?,
-            })
-        };
-        Ok(LspRange {
-            start: position(original.start)?,
-            end: position(original.end)?,
+        raw_range(self.text, original, |offset| {
+            let line = self.starts.partition_point(|&start| start <= offset) - 1;
+            (line, self.starts[line])
         })
     }
 }
@@ -244,6 +258,44 @@ mod tests {
         LspPosition, LspRange, RangeMapError, lsp_range_from_lexer_span,
         lsp_range_from_source_range, source_range_from_lexer_span,
     };
+
+    #[test]
+    fn standalone_endpoints_distinguish_lone_cr_from_a_split_crlf() {
+        let prefix = "\u{feff}e\u{301}🌘\r";
+        let point = |line, character| LspPosition { line, character };
+        for (suffix, end) in [
+            ("", point(1, 0)),
+            ("\r\n", point(1, 0)),
+            ("\nβ\r", point(0, 5)),
+        ] {
+            let text = format!("{prefix}{suffix}");
+            let batch = super::RawLines::new(&text);
+            for (start, from) in [(3, point(0, 1)), (prefix.len(), end)] {
+                let range = super::TextRange::new(start, prefix.len());
+                let expected = Ok(LspRange { start: from, end });
+                assert_eq!(super::raw_lsp_range(&text, range), expected);
+                assert_eq!(batch.range(range), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_range_crosses_breaks_from_crlf_interior_to_eof() {
+        let text = "雪\r\n\r\n\r🌒a\u{301}";
+        let range = super::TextRange::new(4, text.len());
+        let expected = Ok(LspRange {
+            start: LspPosition {
+                line: 0,
+                character: 1,
+            },
+            end: LspPosition {
+                line: 3,
+                character: 4,
+            },
+        });
+        assert_eq!(super::raw_lsp_range(text, range), expected);
+        assert_eq!(super::RawLines::new(text).range(range), expected);
+    }
 
     #[test]
     fn indexed_raw_ranges_clamp_both_crlf_bytes_and_keep_empty_lines() {
