@@ -375,14 +375,17 @@ impl Server {
             .take()
             .expect("native capture session missing");
         capture.release_active = None;
-        let (submission, notifications) =
+        let submission =
             self.native_frontend_diagnostics(driver, session, allocator, snapshots, input)?;
         let source_load_failed = matches!(
             submission.status,
             mizar_driver::driver::DriverSubmissionStatus::SourceLoadFailed
         );
         if !eligible
-            || (notifications.is_none() && !source_load_failed)
+            || (!source_load_failed
+                && self
+                    .completed_native_diagnostics(driver, snapshots, &submission)
+                    .is_none())
             || self.initialized.is_none()
             || self.shutdown
             || self.exit_code.is_some()
@@ -591,8 +594,10 @@ impl Server {
             .take()
             .expect("native capture session missing");
         capture.release_active = None;
-        let (mut submission, notifications) =
+        let mut submission =
             self.native_frontend_diagnostics(driver, session, allocator, snapshots, input)?;
+        let notifications =
+            self.completed_native_frontend_diagnostics(driver, snapshots, &submission);
         let index = submission.diagnostic_index.take();
         let installed = eligible && notifications.is_some();
         if installed {
@@ -1154,8 +1159,10 @@ impl Server {
         (mizar_driver::driver::BuildSubmission, Option<Vec<Value>>),
         mizar_driver::driver::DriverSubmitError,
     > {
-        let (mut submission, notifications) =
+        let mut submission =
             self.native_frontend_diagnostics(driver, session, allocator, snapshots, input)?;
+        let notifications =
+            self.completed_native_frontend_diagnostics(driver, snapshots, &submission);
         submission.diagnostic_index = None;
         Ok((submission, notifications))
     }
@@ -1170,11 +1177,9 @@ impl Server {
         allocator: &A,
         snapshots: &mizar_session::SnapshotRegistry<A>,
         input: mizar_driver::driver::DriverSubmitInput<L>,
-    ) -> Result<
-        (mizar_driver::driver::BuildSubmission, Option<Vec<Value>>),
-        mizar_driver::driver::DriverSubmitError,
-    > {
-        let submission = driver.submit_captured(
+    ) -> Result<mizar_driver::driver::BuildSubmission, mizar_driver::driver::DriverSubmitError>
+    {
+        driver.submit_captured(
             session,
             allocator,
             snapshots,
@@ -1184,10 +1189,7 @@ impl Server {
                 diagnostic_index: Some(mizar_driver::driver::DiagnosticIndexMode::Native),
                 ..Default::default()
             },
-        )?;
-        let notifications =
-            self.completed_native_frontend_diagnostics(driver, snapshots, &submission);
-        Ok((submission, notifications))
+        )
     }
 
     fn completed_native_frontend_diagnostics<A: mizar_session::SessionIdAllocator>(
@@ -1196,11 +1198,32 @@ impl Server {
         snapshots: &mizar_session::SnapshotRegistry<A>,
         submission: &mizar_driver::driver::BuildSubmission,
     ) -> Option<Vec<Value>> {
+        // Lightweight notifications and overlays remain syntax-only.
+        if submission
+            .diagnostic_index
+            .as_ref()?
+            .records()
+            .iter()
+            .any(|record| {
+                record.phase() != mizar_diagnostics::failure_record::PipelinePhase::Frontend
+            })
+        {
+            return None;
+        }
+        self.completed_native_diagnostics(driver, snapshots, submission)
+    }
+
+    fn completed_native_diagnostics<A: mizar_session::SessionIdAllocator>(
+        &self,
+        driver: &mizar_driver::driver::CompilerDriver,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        submission: &mizar_driver::driver::BuildSubmission,
+    ) -> Option<Vec<Value>> {
         use mizar_build::task_graph::{PipelinePhase as BuildPhase, TaskKind, WorkUnit};
         use mizar_diagnostics::{
             failure_record::{
-                DiagnosticFreshness, DiagnosticPrimaryLocation, DiagnosticSpan, PipelinePhase,
-                SpanFreshness,
+                DiagnosticFreshness, DiagnosticPrimaryLocation, DiagnosticSpan, FailureCategory,
+                PipelinePhase, SpanFreshness,
             },
             registry::DiagnosticSeverity,
         };
@@ -1304,7 +1327,12 @@ impl Server {
                 ))
             };
             for record in index.records() {
-                if record.phase() != PipelinePhase::Frontend
+                // The failed Frontend task can also carry §22.3.5 import diagnostics.
+                let import = record.phase() == PipelinePhase::Resolver
+                    && record.category() == FailureCategory::ResolveError
+                    && record.severity() == DiagnosticSeverity::Error
+                    && matches!(record.code().number(), 220..=224);
+                if (record.phase() != PipelinePhase::Frontend && !import)
                     || record.freshness()
                         != &(DiagnosticFreshness::Current {
                             source_snapshot: snapshot,
@@ -8728,6 +8756,117 @@ mod native_payload_producer_tests {
             "id":record.handle().id.get()
         });
         assert_eq!(full[1]["params"]["diagnostics"], json!([indexed]));
+    }
+
+    #[test]
+    fn ranged_host_preserves_unresolved_branch_imports() {
+        use mizar_diagnostics::failure_record::{FailureCategory, PipelinePhase};
+        use mizar_driver::request::{BuildSessionOutcome, BuildSessionState};
+
+        let mut fixture = RegistryFixture::new();
+        let uri = fixture.sources[0].2.clone();
+        let line = "::=🦉=:: import alpha.{twilight, aurora};";
+        fixture.did_change_text(&uri, 7, format!("{line}\r\ndefinition\r\nend;\r\n"));
+        fixture.driver = fixture.frontend_only_driver();
+        let capture = fixture.capture();
+        let input = fixture.driver_input();
+        let (submission, selected) = fixture
+            .server
+            .submit_originating_diagnostic_publication(
+                &mut fixture.driver,
+                capture,
+                &fixture.ids,
+                &fixture.snapshots,
+                input,
+            )
+            .unwrap();
+        assert_eq!(
+            submission.session.state(),
+            BuildSessionState::Finished(BuildSessionOutcome::Failed)
+        );
+        let index = submission.diagnostic_index.as_ref().unwrap();
+        let snapshot = fixture.server.native_open_buffer_snapshot().unwrap();
+        let cli = render_diagnostics(DiagnosticRenderInput::new(
+            index.records(),
+            snapshot.as_ref(),
+            RenderOptions::plain(),
+        ));
+        println!("{cli}");
+        let blocks = cli.split("\n\n").collect::<Vec<_>>();
+        assert_eq!(blocks.len(), 4);
+        assert!(
+            fixture
+                .server
+                .completed_native_frontend_diagnostics(
+                    &fixture.driver,
+                    &fixture.snapshots,
+                    &submission
+                )
+                .is_none()
+        );
+        assert!(selected);
+        let frames = notifications(&fixture);
+        println!("{}", json!(frames));
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["params"]["diagnostics"], json!([]));
+        let params = &frames[1]["params"];
+        assert_eq!(params["uri"], uri);
+        assert_eq!(params["version"], 7);
+        let diagnostics = params["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), 4);
+        let range = |part: &str| {
+            let start = line[..line.find(part).unwrap()].encode_utf16().count();
+            json!({"start":{"line":0,"character":start},
+                "end":{"line":0,"character":start+part.encode_utf16().count()}})
+        };
+        let snapshot = index.snapshot().to_published_schema_string().unwrap();
+        for (i, part) in [
+            "alpha.{twilight",
+            "alpha.{twilight, aurora",
+            "twilight",
+            "aurora",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let record = &index.records()[i];
+            let (code, phase, category, related) = if i < 2 {
+                (
+                    "E0022",
+                    PipelinePhase::Frontend,
+                    FailureCategory::ParseError,
+                    json!([]),
+                )
+            } else {
+                (
+                    "E0221",
+                    PipelinePhase::Resolver,
+                    FailureCategory::ResolveError,
+                    json!([{"location":{"uri":uri,"range":range("alpha")},"message":record.message()}]),
+                )
+            };
+            assert_eq!((record.phase(), record.category()), (phase, category));
+            assert!(blocks[i].starts_with(&format!("error[{code}]: {}", record.message())));
+            let column = |token: &str| line[..line.find(token).unwrap()].chars().count() + 1;
+            let mut positions = blocks[i]
+                .lines()
+                .filter_map(|s| s.strip_prefix("  --> src/main.miz:1:"));
+            assert_eq!(positions.next().unwrap(), column(part).to_string());
+            if i >= 2 {
+                assert_eq!(positions.next().unwrap(), column("alpha").to_string());
+            }
+            assert_eq!(positions.next(), None);
+            assert_eq!(
+                diagnostics[i],
+                json!({
+                    "code":code, "severity":1, "message":record.message(), "range":range(part),
+                    "relatedInformation":related, "data":{"snapshot":snapshot,"id":record.handle().id.get()}
+                })
+            );
+        }
+        let response = explain(&mut fixture, &diagnostics[2], 41);
+        assert_eq!(response["result"]["snapshot"], snapshot);
+        assert_eq!(response["result"]["reason"], "target_unavailable");
     }
 
     const RAW_SOURCE: &str =
