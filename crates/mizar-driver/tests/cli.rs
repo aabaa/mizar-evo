@@ -3278,6 +3278,109 @@ exec "$REAL_CARGO" "$@"
 }
 
 #[test]
+fn cargo_watch_rechecks_locked_alias_swap_during_workspace_refusal() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+    };
+
+    let f = SourcePathFixture::new();
+    let package = |name: &str, version, edition| {
+        format!(
+            "[package]\nname='{name}'\nversion='{version}.0.0'\nedition='2024'
+             [package.metadata.mizar]\nedition='{edition}'\n"
+        )
+    };
+    let manifest = |primary, other| {
+        format!(
+            "{}[workspace]\nmembers=['peer']\nexclude=['v1','v2']
+             [dependencies]
+             primary={{package='atlas',path='v{primary}'}}
+             other={{package='atlas',path='v{other}'}}\n",
+            package("port", 1, 2026)
+        )
+    };
+    f.write("Cargo.toml", &manifest(1, 2));
+    f.write("src/lib.rs", "");
+    let source = "import primary.map as Chart; export Chart;";
+    f.write("src/routes.miz", source);
+    for version in [1, 2] {
+        f.write(
+            &format!("v{version}/Cargo.toml"),
+            &package("atlas", version, 2026),
+        );
+        f.write(&format!("v{version}/src/lib.rs"), "");
+        f.write(&format!("v{version}/src/map.miz"), "type Coast = set;");
+    }
+    let peer = |edition| f.replace_manifest("peer/Cargo.toml", &package("peer", 1, edition));
+    f.write("peer/src/lib.rs", "");
+    peer(2026);
+    let lock = "version = 4\n[[package]]\nname='atlas'\nversion='1.0.0'
+                [[package]]\nname='atlas'\nversion='2.0.0'
+                [[package]]\nname='peer'\nversion='1.0.0'
+                [[package]]\nname='port'\nversion='1.0.0'
+                dependencies=['atlas 1.0.0','atlas 2.0.0']\n";
+    f.write("Cargo.lock", lock);
+    let check_route = |version: &str| {
+        let args = ["mizar", "deps", "--file", "src/routes.miz", "--json"];
+        let graph: serde_json::Value = serde_json::from_slice(&f.cargo(&args, 0, "")).unwrap();
+        let module = &graph["modules"][0];
+        assert_eq!(module["direct_count"], 2, "{graph}");
+        let origin = module["footprint"]["reexported_items"][0][0]
+            .as_str()
+            .unwrap();
+        assert_eq!(graph["nodes"][origin]["path"], "atlas.map");
+        assert_eq!(graph["nodes"][origin]["version"], version);
+        assert_eq!(
+            module["direct"][origin],
+            serde_json::json!(["import", "re-export"])
+        );
+    };
+    check_route("1.0.0");
+
+    // Keep the same workspace refusal across two distinct locked import mappings.
+    peer(2099);
+    let mut child = Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar"), "mizar", "watch"])
+        .args(["--locked", "--offline", "--package", "port", "--count", "3"])
+        .args(["--message-format", "json"])
+        .env("CARGO_TARGET_DIR", f.root().join("target"))
+        .current_dir(f.root())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut refusal = |edition| {
+        let report: serde_json::Value =
+            serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(report["command"], "watch");
+        assert_eq!(report["success"], false);
+        assert_eq!(
+            report["error"],
+            format!("unsupported Mizar edition: {edition}")
+        );
+        assert!(report.get("sequents").is_none());
+    };
+    refusal(2099);
+    f.replace_manifest("Cargo.toml", &manifest(2, 1));
+    refusal(2099);
+    peer(2098);
+    refusal(2098);
+    assert!(lines.next().is_none());
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    peer(2026);
+    check_route("2.0.0");
+    assert_eq!(
+        fs::read_to_string(f.root().join("Cargo.lock")).unwrap(),
+        lock
+    );
+    assert_eq!(
+        fs::read_to_string(f.root().join("src/routes.miz")).unwrap(),
+        source
+    );
+}
+
+#[test]
 fn cargo_watch_recovers_from_incomplete_manifest() {
     use std::{
         io::{BufRead, BufReader},
