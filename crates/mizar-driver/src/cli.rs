@@ -646,19 +646,51 @@ pub fn run_source_doc(
         ),
         sources,
     )?;
+    // Snapshot hashes identify loaded text. Bind the exact disk spelling as well,
+    // including files outside every importing module's graph.
+    let mut originals = BTreeMap::new();
+    for (source, input) in &loaded {
+        let SourceOriginInput::Disk { path } = &input.origin else {
+            return Err("missing documentation disk input".into());
+        };
+        let raw = fs::read_to_string(path)?;
+        let (text, segments) = mizar_session::normalize_source_text(&raw);
+        if text != source.text.as_ref()
+            || segments.as_ref() != source.loading_map.as_ref().map(|map| &map.segments)
+            || originals.insert(path, (source, raw)).is_some()
+        {
+            return Err("stale documentation inputs".into());
+        }
+    }
     let mut modules = Vec::new();
     for (source, _) in &loaded {
         if source.package_id != package.package_id {
             continue;
         }
         let entry = ModuleId::new(source.package_id.clone(), source.module_path.clone());
-        let graph = ModuleResolver::load(
+        let graph = ModuleResolver::load_with_frontends(
             &workspace,
             &entry,
             source.source_hash,
             snapshot.id,
             &ids,
             &BTreeMap::new(),
+            |_, output, witness| {
+                let unit = &output.source;
+                let (capture, raw) = originals
+                    .get(&unit.file_path)
+                    .ok_or("missing documentation input")?;
+                if capture.package_id != unit.package_id
+                    || capture.module_path != unit.module_path
+                    || capture.normalized_path != unit.normalized_path
+                    || capture.edition != unit.edition
+                    || capture.source_hash != unit.source_hash
+                    || raw != witness.original_text()
+                {
+                    return Err("stale documentation inputs".into());
+                }
+                Ok(())
+            },
         )?;
         graph.references()?;
         if graph.summary().module.package_version.as_deref() != Some(&key.version.to_string()) {
@@ -724,22 +756,10 @@ pub fn run_source_doc(
             || service
                 .modules
                 .iter()
-                .any(|g| g.current_interface(snapshot.id).is_none())
-            // Resolver graphs omit unimported dependency files. Check the entire
-            // snapshot, including BOM and CRLF differences recorded at load time.
-            || loaded.iter().any(|(source, input)| {
-                let SourceOriginInput::Disk { path } = &input.origin else {
-                    return true;
-                };
-                let Ok(raw) = fs::read_to_string(path) else {
-                    return true;
-                };
-                let Some(map) = &source.loading_map else {
-                    return raw != source.text.as_ref();
-                };
-                let (text, segments) = mizar_session::normalize_source_text(&raw);
-                text != source.text.as_ref() || segments.as_ref() != Some(&map.segments)
-            })
+                .any(|g| !g.documentation_current(snapshot.id))
+            || originals
+                .iter()
+                .any(|(path, (_, raw))| fs::read(path).ok().as_deref() != Some(raw.as_bytes()))
         {
             return Err("stale documentation inputs".into());
         }
