@@ -1308,6 +1308,100 @@ fn cargo_semver_public_lemma_wrong_type_evidence() {
 }
 
 #[test]
+fn cargo_semver_forwarded_lemma_source_and_module_boundary() {
+    use serde_json::json;
+
+    let f = SourcePathFixture::new();
+    let package = |name: &str, version: &str| {
+        format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n"
+        )
+    };
+    let route = |dir: &str, module: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "{}[workspace]\nexclude=['north','north.region','south']\n[dependencies]
+                 first={{package='survey',path='{dir}',version='=3.1.0'}}
+                 second={{package='survey',path='south',version='=4.2.0'}}\n",
+                package("harbor", "1.0.0")
+            ),
+        );
+        f.write(
+            "src/relay.miz",
+            &format!("import first.{module} as Link; export Link;"),
+        );
+    };
+    f.write("src/lib.rs", "");
+    f.write(
+        "src/api.miz",
+        "import .relay as Link; import second.laws as Peer; export Link; export Peer;",
+    );
+    for (dir, version, module, domain) in [
+        ("north", "3.1.0", "region/laws", "object"),
+        ("north.region", "3.1.0", "laws", "set"),
+        ("south", "4.2.0", "laws", "object"),
+    ] {
+        f.write(&format!("{dir}/Cargo.toml"), &package("survey", version));
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        f.write(
+            &format!("{dir}/src/{module}.miz"),
+            &format!(
+                "private type Area = {domain}; public lemma Coast: for x being Area holds x = x; \
+                 public lemma Bay: for y being set holds y = y;"
+            ),
+        );
+    }
+    route("north", "region.laws");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "."],
+        &["commit", "-m", "locked baseline"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+            ])
+            .args([
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    route("north.region", "laws");
+    let report = lemma_gate(&f, 1);
+    assert_eq!(report["complete"], true, "{report}");
+    assert_eq!(report["required_bump"], "MAJOR");
+    // Both owners print the same way. Bay keeps its checked statement and Coast
+    // changes domain, but the replacement applies to both through each route.
+    let mut expected = Vec::new();
+    for (code, change, bump) in [("W0301", "removed", "MAJOR"), ("W0302", "added", "MINOR")] {
+        for module in ["api", "relay"] {
+            for suffix in ["", " lemma Bay", " lemma Coast"] {
+                let element =
+                    format!("harbor.{module} export survey@3.1.0#north.region.laws{suffix}");
+                expected.push(json!({"code":code,"element":element,"change":change,"bump":bump}));
+            }
+        }
+    }
+    expected.push(
+        json!({"code":"W0304","element":"Cargo.toml","change":"insufficient",
+                         "bump":"MAJOR","minimum":"2.0.0"}),
+    );
+    assert_eq!(report["changes"], json!(expected));
+}
+
+#[test]
 fn cargo_semver_compares_resolved_origins() {
     let f = SourcePathFixture::new();
     let git = |args: &[&str]| {
