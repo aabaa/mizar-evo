@@ -608,7 +608,7 @@ fn interactive_stdio_preserves_lifecycle_and_silent_unicode_document_notificatio
     process.send(&frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":format!("file://{}", process.root.display()),"capabilities":{}}})));
     assert_eq!(
         process.response(),
-        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
+        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
     );
     for message in [
         json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
@@ -924,7 +924,7 @@ fn complete_bad_json_responds_and_continues_to_exit() {
     process.send(&frame(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}})));
     assert_eq!(
         process.response(),
-        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
+        json!({"jsonrpc":"2.0","id":1,"result":{"capabilities":{"positionEncoding":"utf-16","experimental":{"mizarNonRangeDiagnostics":{"version":1}},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":["."]},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","operator","number","comment"],"tokenModifiers":[]},"full":true},"textDocumentSync":{"openClose":true,"change":1}}}})
     );
     process.send(&frame(
         json!({"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}),
@@ -2261,5 +2261,238 @@ fn imported_citation_hover_tracks_owner_and_access() {
         editor.assert_silent();
         assert_eq!(hover(&mut editor, 38), Value::Null);
     }
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+fn reference_result(
+    editor: &mut Process,
+    uri: &str,
+    line: u32,
+    character: u32,
+    include: bool,
+) -> Value {
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","id":81,"method":"textDocument/references","params":{
+            "textDocument":{"uri":uri},"position":{"line":line,"character":character},
+            "context":{"includeDeclaration":include}
+        }}),
+    ));
+    let response = editor.response();
+    assert_eq!(response["id"], 81);
+    response.get("result").unwrap().clone()
+}
+
+#[cfg(target_os = "linux")]
+fn reference_location(uri: &str, line: u32, start: u32, end: u32) -> Value {
+    json!({"uri":uri,"range":{
+        "start":{"line":line,"character":start},"end":{"line":line,"character":end}
+    }})
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn n1_references_local_labels_and_raw_coordinates() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("garden");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(root.join("Cargo.toml"), "[package]\nname='garden'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n").unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='garden'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let path = root.join("src/plot.miz");
+    let uri = format!("file://{}", path.display());
+    let text = "\u{feff}lemma Seed: 1 = 1 proof thus 1 = 1; end;\r\n::= 🌿 =:: theorem Twin: 1 = 1 by Seed, Seed;\n:: Seed\n";
+    fs::write(&path, text).unwrap();
+    editor.initialize(json!(format!("file://{}", root.display())));
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":text}
+        }}),
+    ));
+    editor.assert_silent();
+    let label = reference_location(&uri, 0, 7, 11);
+    let first = reference_location(&uri, 1, 34, 38);
+    let second = reference_location(&uri, 1, 40, 44);
+    assert_eq!(
+        reference_result(&mut editor, &uri, 0, 7, false),
+        json!([first, second])
+    );
+    for column in [34, 43] {
+        assert_eq!(
+            reference_result(&mut editor, &uri, 1, column, true),
+            json!([label, first, second])
+        );
+    }
+    assert_eq!(reference_result(&mut editor, &uri, 1, 19, false), json!([]));
+    for (line, column) in [(0, 11), (1, 38), (1, 44), (2, 3)] {
+        assert_eq!(
+            reference_result(&mut editor, &uri, line, column, true),
+            Value::Null
+        );
+    }
+    fs::write(path, text.replace("\r\n", "\n")).unwrap();
+    assert_eq!(
+        reference_result(&mut editor, &uri, 0, 8, false),
+        Value::Null
+    );
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn n1_references_join_forwarded_and_disk_callers_by_version() {
+    let (mut editor, client, early, late) = navigation_workspace();
+    let root = editor.root.join("atlas");
+    let coast = root.join("src/coast.miz");
+    let drift = root.join("src/drift.miz");
+    let coast_uri = format!("file://{}", coast.display());
+    let drift_uri = format!("file://{}", drift.display());
+    let saved =
+        "\u{feff}import past.pole as Wind;\r\n::= 🧭 =:: lemma Coast: 0 = 0 by Wind.Bearing;\n";
+    fs::write(&coast, saved).unwrap();
+    // No new publication has captured the new caller yet.
+    assert_eq!(
+        reference_result(&mut editor, &early, 2, 6, true),
+        Value::Null
+    );
+    let text = "import past.portal as North;\nlemma Drift: 0 = 0 by North.Bearing;";
+    fs::write(&drift, text).unwrap();
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":drift_uri,"languageId":"mizar","version":1,"text":text}
+        }}),
+    ));
+    editor.assert_silent();
+    let a = reference_location(&client, 1, 24, 37);
+    let b = reference_location(&coast_uri, 1, 33, 45);
+    let c = reference_location(&drift_uri, 1, 22, 35);
+    assert_eq!(
+        reference_result(&mut editor, &early, 2, 6, false),
+        json!([a, b, c])
+    );
+    assert_eq!(
+        reference_result(&mut editor, &drift_uri, 1, 30, true),
+        json!([reference_location(&early, 2, 6, 13), a, b, c])
+    );
+    assert_eq!(
+        reference_result(&mut editor, &client, 1, 40, true),
+        json!([
+            reference_location(&client, 1, 39, 51),
+            reference_location(&late, 0, 8, 15)
+        ])
+    );
+    fs::write(coast, saved.replace("\r\n", "\n")).unwrap();
+    assert_eq!(
+        reference_result(&mut editor, &early, 2, 7, false),
+        Value::Null
+    );
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn n1_references_withhold_incomplete_workspace() {
+    let (mut editor, client, early, _) = navigation_workspace();
+    let src = editor.root.join("atlas/src");
+    let text = fs::read_to_string(src.join("chart.miz")).unwrap();
+    for (version, citation) in [
+        (5, "Wind.*"),
+        (6, "Wind.Hidden"),
+        (7, "Bearing"),
+        (8, "Wind.Bearing"),
+    ] {
+        fs::write(src.join("broken.miz"), format!("import past.portal as Wind, future.portal as East;\ntheorem Lost: 0 = 0 by {citation};")).unwrap();
+        if version == 8 {
+            fs::write(src.join("invalid.miz"), [0xff]).unwrap();
+        }
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":version},"contentChanges":[{"text":text}]
+            }}),
+        ));
+        editor.assert_silent();
+        assert_eq!(
+            reference_result(&mut editor, &client, 1, 24, false),
+            Value::Null
+        );
+        assert_eq!(imported_location(&mut editor, &client, 24)["uri"], early);
+    }
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn n1_references_require_current_open_and_forwarding_sources() {
+    let (mut editor, client, early, _) = navigation_workspace();
+    let root = editor.root.join("atlas");
+    let relay = root.join("one/src/relay.miz");
+    let original = fs::read(&relay).unwrap();
+    fs::write(&relay, "import .pole as P, .other as O; export O;").unwrap();
+    assert_eq!(
+        reference_result(&mut editor, &client, 1, 25, true),
+        Value::Null
+    );
+    fs::write(relay, original).unwrap();
+    let text = "import past.portal as Early;\ntheorem Route: 0 = 0 by Early.Bearing;";
+    for version in [5, 6] {
+        if version == 6 {
+            fs::write(root.join("src/chart.miz"), text).unwrap();
+        }
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":version},"contentChanges":[{"text":text}]
+            }}),
+        ));
+        editor.assert_silent();
+        let expected = if version == 5 {
+            Value::Null
+        } else {
+            json!([reference_location(&client, 1, 24, 37)])
+        };
+        assert_eq!(reference_result(&mut editor, &early, 2, 7, false), expected);
+    }
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":early}
+        }}),
+    ));
+    editor.assert_silent();
+    assert_eq!(
+        reference_result(&mut editor, &client, 1, 25, false),
+        Value::Null
+    );
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn n1_references_require_context_and_publication() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "processId":null,"rootUri":null,"capabilities":{}
+        }}),
+    ));
+    assert_eq!(
+        editor.response()["result"]["capabilities"]["referencesProvider"],
+        true
+    );
+    let uri = "file:///missing.miz";
+    for context in [Value::Null, json!({}), json!({"includeDeclaration":1})] {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","id":80,"method":"textDocument/references","params":{
+                "textDocument":{"uri":uri},"position":{"line":0,"character":0},"context":context
+            }}),
+        ));
+        assert_eq!(editor.response()["error"]["code"], -32602);
+    }
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/references","params":{}}),
+    ));
+    assert_eq!(reference_result(&mut editor, uri, 0, 0, false), Value::Null);
     editor.shutdown();
 }
