@@ -49,7 +49,10 @@ pub mod facade {
     };
 }
 
+pub use frontend_adapter::BufferOutline;
 pub use frontend_adapter::NATIVE_EXPORT_SEMICOLON_ENCODING;
+pub use frontend_adapter::OutlineDeclaration;
+pub use frontend_adapter::OutlineKind;
 pub use frontend_adapter::export_source_sequent;
 pub use frontend_adapter::native_algorithm_core_from_storage_bytes;
 pub use frontend_adapter::native_algorithm_core_storage_bytes;
@@ -77,6 +80,4 @@ pub use frontend_adapter::native_theorem_typed_ast_storage_bytes;
 pub use frontend_adapter::native_theorem_vc_from_storage_bytes;
 pub use frontend_adapter::native_theorem_vc_storage_bytes;
 pub use frontend_adapter::source_sequent_validity_receipt;
-pub use frontend_adapter::{
-    BufferOutline, CurrentModuleInputs, CurrentModuleReuse, OutlineDeclaration, OutlineKind,
-};
+pub use frontend_adapter::{CurrentModuleInputs, CurrentModuleReuse};
