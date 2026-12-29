@@ -4,7 +4,7 @@ use mizar_artifact::{
     module_summary::ModuleSummary,
     store::{CanonicalJson, canonical_json_string},
 };
-use mizar_lexer::{ExportedSymbolShape, UserSymbolKind};
+use mizar_lexer::{ExportedSymbolShape, SourcePreprocessDiagnosticCode, UserSymbolKind};
 use mizar_resolve::{imports::PublishedImportView, symbols::SourceNotationView};
 use serde_json::{Value, json};
 
@@ -54,7 +54,12 @@ fn completion_context(text: &str, position: LspPosition) -> Option<(Context, Str
         comment.span.start <= offset
             && offset <= comment.span.end
             && if comment.kind == mizar_lexer::CommentKind::MultiLine {
-                offset < comment.span.end || !comment.lexeme.ends_with("=::")
+                offset < comment.span.end
+                    || source.diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code
+                            == SourcePreprocessDiagnosticCode::UnterminatedMultiLineComment
+                            && diagnostic.span == comment.span
+                    })
             } else {
                 !raw[..offset].ends_with('\n')
             }
