@@ -953,6 +953,46 @@ deny=[{from='atlas.client.dashboard',to='atlas.ledger'},
 }
 
 #[test]
+fn cargo_deps_counts_public_lemma_once_across_aliases() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname='mill'\nversion='1.0.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write(
+        "Cargo.lock",
+        "version = 4\n[[package]]\nname='mill'\nversion='1.0.0'\n",
+    );
+    f.write(
+        "src/grain.miz",
+        "public lemma Amber: for x being set holds x = x; \
+         private lemma Slate: for y being set holds y = y;",
+    );
+    f.write("src/relay.miz", "import .grain as Seed; export Seed;");
+    f.write(
+        "src/desk.miz",
+        "import .grain as Direct; import .relay as Via; export Via;",
+    );
+    let args = ["mizar", "deps", "--file", "src/desk.miz", "--json"];
+    let report: serde_json::Value = serde_json::from_slice(&f.cargo(&args, 0, "")).unwrap();
+    let footprint = &report["modules"][0]["footprint"];
+    // EN §§12.3–5, 16.1, 23.11.2: one canonical Amber and only core.in besides it.
+    assert_eq!(footprint["visible_theorems"], 1, "{report}");
+    assert_eq!(footprint["other_declarations"], 1);
+    assert_eq!(footprint["reexport_count"], 1);
+    let item = &footprint["reexported_items"][0];
+    let origin = item[0].as_str().unwrap();
+    assert_eq!(report["nodes"][origin]["path"], "mill.grain");
+    assert!(item[1].as_str().unwrap().contains(":name=Amber:"));
+    assert_eq!(footprint["complete"], false);
+    for metric in ["registrations_by_kind", "cited_theorems", "used_theorems"] {
+        assert_eq!(footprint.get(metric), Some(&serde_json::Value::Null));
+    }
+}
+
+#[test]
 fn cargo_dependency_graph_and_policy() {
     let f = SourcePathFixture::new();
     let manifest = "[workspace]\n[package]\nname='sample'\nversion='1.0.0'\nedition='2024'\n[dependencies]\nforeign={package='other',path='vendor'}\n[package.metadata.mizar]\nedition='2026'\n";

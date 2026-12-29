@@ -630,7 +630,9 @@ impl Analysis {
                 }
                 for row in &surface.exported_symbols {
                     let item = (&names[&origin], row.origin_id.as_str());
-                    if symbols.insert(item) && row.declaration_kind == "theorem" {
+                    if symbols.insert(item)
+                        && matches!(row.declaration_kind.as_str(), "theorem" | "lemma")
+                    {
                         theorems += 1;
                     }
                     if forwarding {
