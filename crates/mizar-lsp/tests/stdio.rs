@@ -1482,3 +1482,494 @@ fn offline_doc_rechecks_unimported_dependency_source_before_publish() {
     assert!(page.is_file() && !stage.exists());
     assert_eq!(fs::read(sibling).unwrap(), original);
 }
+
+#[cfg(target_os = "linux")]
+fn navigation_workspace() -> (Process, String, String, String) {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("atlas");
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let client = "import past.portal as Early, future.portal as Late;\ntheorem Trace: 0 = 0 by Early.Bearing, Late.Bearing;\n";
+    let mut documents = vec![(uri("src/chart.miz"), client)];
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "atlas",
+            "0.3.0",
+            "[workspace]\nexclude=['one','two']\n[dependencies]\npast={package='compass',path='one'}\nfuture={package='compass',path='two'}",
+        ),
+        ("one", "compass", "1.0.0", ""),
+        ("two", "compass", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if dir.is_empty() {
+            fs::write(package.join("src/chart.miz"), client).unwrap();
+            continue;
+        }
+        fs::write(
+            package.join("src/portal.miz"),
+            "import .relay as Gate; export Gate;",
+        )
+        .unwrap();
+        fs::write(
+            package.join("src/relay.miz"),
+            "import .pole as P, .other as O; export P;",
+        )
+        .unwrap();
+        fs::write(
+            package.join("src/other.miz"),
+            "theorem Omitted: 0 = 0 proof thus 0 = 0; end;",
+        )
+        .unwrap();
+        let owner = if dir == "one" {
+            ":: north 🌐\nprivate theorem Hidden: 0 = 0 proof thus 0 = 0; end;\nlemma Bearing: 0 = 0 proof thus 0 = 0 by Hidden; end;\n"
+        } else {
+            "theorem Bearing: 0 = 0 proof thus 0 = 0; end;\n"
+        };
+        fs::write(package.join("src/pole.miz"), owner).unwrap();
+        documents.push((uri(&format!("{dir}/src/pole.miz")), owner));
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='atlas'\nversion='0.3.0'\ndependencies=['compass 1.0.0','compass 2.0.0']\n[[package]]\nname='compass'\nversion='1.0.0'\n[[package]]\nname='compass'\nversion='2.0.0'\n").unwrap();
+    editor.initialize(json!(format!("file://{}", root.display())));
+    for (uri, text) in &documents {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri,"languageId":"mizar","version":4,"text":text}
+            }}),
+        ));
+    }
+    editor.assert_silent();
+    (
+        editor,
+        documents[0].0.clone(),
+        documents[1].0.clone(),
+        documents[2].0.clone(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn imported_location(editor: &mut Process, uri: &str, character: u32) -> Value {
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","id":23,"method":"textDocument/definition","params":{
+            "textDocument":{"uri":uri},"position":{"line":1,"character":character}
+        }}),
+    ));
+    let response = editor.response();
+    assert_eq!(response["id"], 23);
+    response.get("result").unwrap().clone()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_definition_forwarded_lemma() {
+    let (mut editor, client, early, _) = navigation_workspace();
+    assert_eq!(
+        imported_location(&mut editor, &client, 30),
+        json!({"uri":early,"range":{
+            "start":{"line":2,"character":0},"end":{"line":2,"character":53}
+        }})
+    );
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_definition_versions_and_stale_owner() {
+    let (mut editor, client, early, late) = navigation_workspace();
+    let location = imported_location(&mut editor, &client, 24);
+    assert_eq!(location["uri"], early);
+    assert_eq!(location["range"]["end"], json!({"line":2,"character":53}));
+    assert_eq!(imported_location(&mut editor, &client, 37), Value::Null);
+    assert_eq!(
+        imported_location(&mut editor, &client, 50),
+        json!({"uri":late,"range":{
+            "start":{"line":0,"character":0},"end":{"line":0,"character":45}
+        }})
+    );
+    assert_eq!(imported_location(&mut editor, &client, 51), Value::Null);
+
+    editor.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+        "textDocument":{"uri":late,"version":5},"contentChanges":[{"text":":: moved\ntheorem Bearing: 0 = 0 proof thus 0 = 0; end;\n"}]
+    }})));
+    assert_eq!(imported_location(&mut editor, &client, 44), Value::Null);
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, &client, 44), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_definition_visibility_and_caller_edits() {
+    let (mut editor, client, early, _) = navigation_workspace();
+    let root = editor.root.join("atlas");
+    let omitted = root.join("one/src/other.miz");
+    editor.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":format!("file://{}",omitted.display()),"languageId":"mizar","version":2,"text":fs::read_to_string(&omitted).unwrap()}
+    }})));
+    for (i, label) in [
+        "Early.Hidden",
+        "Early.Omitted",
+        "Bearing",
+        "Gate.Bearing",
+        "Early.Bearing",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let text = format!(
+            "import past.portal as Early, future.portal as Late;\ntheorem Route: 0 = 0 by {label};\n"
+        );
+        fs::write(root.join("src/chart.miz"), &text).unwrap();
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":5+i},"contentChanges":[{"text":text}]
+            }}),
+        ));
+        editor.assert_silent();
+        let result = imported_location(&mut editor, &client, 29);
+        if *label == "Early.Bearing" {
+            assert_eq!(result["uri"], early);
+        } else {
+            assert_eq!(result, Value::Null, "{label}");
+        }
+    }
+    editor.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+        "textDocument":{"uri":client,"version":10},"contentChanges":[{"text":":: no citation\n"}]
+    }})));
+    assert_eq!(imported_location(&mut editor, &client, 29), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn imported_definition_requires_current_forwarding_and_open_target() {
+    let (mut editor, client, early, late) = navigation_workspace();
+    assert_eq!(imported_location(&mut editor, &client, 31)["uri"], early);
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":early}
+        }}),
+    ));
+    assert_eq!(imported_location(&mut editor, &client, 31), Value::Null);
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, &client, 31), Value::Null);
+    assert_eq!(imported_location(&mut editor, &client, 46)["uri"], late);
+    fs::write(
+        editor.root.join("atlas/two/src/relay.miz"),
+        "import .pole as P, .other as O; export O;",
+    )
+    .unwrap();
+    assert_eq!(imported_location(&mut editor, &client, 46), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn authenticated_public_lemma_doc_and_definition() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("survey");
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let client = "import first.entry as Dawn, second.entry as Dusk;\ntheorem Sight: 6 = 6 by Dawn.Ray, Dusk.Ray;\n";
+    let mut documents = vec![(uri("src/map.miz"), client.to_owned())];
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "survey",
+            "0.4.0",
+            "[workspace]\nexclude=['east','west']\n[dependencies]\nfirst={package='optics',path='east'}\nsecond={package='optics',path='west'}",
+        ),
+        ("east", "optics", "3.0.0", ""),
+        ("west", "optics", "4.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        let src = package.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if dir.is_empty() {
+            fs::write(src.join("map.miz"), client).unwrap();
+            continue;
+        }
+        fs::write(
+            src.join("entry.miz"),
+            "import .lens as Glass; export Glass;",
+        )
+        .unwrap();
+        fs::write(src.join("lens.miz"), "import .light as Beam; export Beam;").unwrap();
+        let owner = format!(
+            "private lemma Veil: 6 = 6 proof thus 6 = 6; end;\n::: Original **{dir}**\npublic lemma Ray: 6 = 6 proof thus 6 = 6 by Veil; end;\n"
+        );
+        fs::write(src.join("light.miz"), &owner).unwrap();
+        documents.push((uri(&format!("{dir}/src/light.miz")), owner));
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='survey'\nversion='0.4.0'\ndependencies=['optics 3.0.0','optics 4.0.0']\n[[package]]\nname='optics'\nversion='3.0.0'\n[[package]]\nname='optics'\nversion='4.0.0'\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert_eq!(page.matches("Imported ").count(), 2);
+    assert!(page.contains("Verification: unknown") && !page.contains("Veil"));
+    assert!(!root.join("artifacts").exists());
+    editor.initialize(json!(format!("file://{}", root.display())));
+    for (url, text) in &documents {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":url,"languageId":"mizar","version":1,"text":text}
+            }}),
+        ));
+    }
+    editor.assert_silent();
+    let caller = &documents[0].0;
+    for (index, dir, alias, version) in [(1, "east", "Dawn", "3.0.0"), (2, "west", "Dusk", "4.0.0")]
+    {
+        assert!(page.contains(&format!("href=\"../{dir}/src/light.miz\">{alias}.Ray</a> from optics {version} · light<br><code>lemma Ray : 6 = 6</code> · Source: {dir}/src/light.miz:3")), "{page}");
+        assert!(
+            page.contains(&format!("Original <strong>{dir}</strong>")),
+            "{page}"
+        );
+        let column = client.lines().nth(1).unwrap().find(alias).unwrap() as u32 + 5;
+        assert_eq!(
+            imported_location(&mut editor, caller, column),
+            json!({
+                "uri":documents[index].0,"range":{
+                    "start":{"line":2,"character":7},
+                    "end":{"line":2,"character":"public lemma Ray: 6 = 6 proof thus 6 = 6 by Veil; end;".len()}
+                }
+            })
+        );
+    }
+    let private = client.replace("Dawn.Ray", "Dawn.Veil");
+    fs::write(root.join("src/map.miz"), &private).unwrap();
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":caller,"version":2},"contentChanges":[{"text":private}]
+        }}),
+    ));
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, caller, 30), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn open_forwarder_disk_switch_invalidates_imported_definitions() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("ridge");
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "ridge",
+            "0.1.0",
+            "[workspace]\nexclude=['low','high']\n[dependencies]\ntrail={path='trail'}",
+        ),
+        (
+            "trail",
+            "trail",
+            "0.2.0",
+            "[dependencies]\na={package='slope',path='../low'}\nb={package='slope',path='../high'}",
+        ),
+        ("low", "slope", "1.0.0", ""),
+        ("high", "slope", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='ridge'\nversion='0.1.0'\ndependencies=['trail']\n[[package]]\nname='trail'\nversion='0.2.0'\ndependencies=['slope 1.0.0','slope 2.0.0']\n[[package]]\nname='slope'\nversion='1.0.0'\n[[package]]\nname='slope'\nversion='2.0.0'\n").unwrap();
+    fs::write(
+        root.join("trail/src/pass.miz"),
+        "import .fork as Fork; export Fork;",
+    )
+    .unwrap();
+    let caller = "import trail.pass as Way;\ntheorem Path: 2 = 2 by Way.Peak, Way.Base;";
+    let fork = "import a.rock as A, b.rock as B; export A;";
+    let rock = "public theorem Base: 2 = 2 proof thus 2 = 2; end;\npublic lemma Peak: 2 = 2 proof thus 2 = 2 by Base; end;";
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let documents = [
+        ("src/path.miz", caller),
+        ("trail/src/fork.miz", fork),
+        ("low/src/rock.miz", rock),
+        ("high/src/rock.miz", rock),
+    ];
+    for (file, text) in documents {
+        fs::write(root.join(file), text).unwrap();
+    }
+    editor.initialize(json!(format!("file://{}", root.display())));
+    for (file, text) in documents {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri(file),"languageId":"mizar","version":1,"text":text}
+            }}),
+        ));
+    }
+    editor.assert_silent();
+    let client = uri("src/path.miz");
+    for (column, line) in [(27, 1), (37, 0)] {
+        assert_eq!(
+            imported_location(&mut editor, &client, column),
+            json!({"uri":uri("low/src/rock.miz"),"range":{
+                "start":{"line":line,"character":7},
+                "end":{"line":line,"character":rock.lines().nth(line).unwrap().len()}
+            }})
+        );
+    }
+    // The open buffer still selects A, but the saved closure now forwards B.
+    fs::write(
+        root.join("trail/src/fork.miz"),
+        fork.replace("export A", "export B"),
+    )
+    .unwrap();
+    assert_eq!(imported_location(&mut editor, &client, 27), Value::Null);
+    assert_eq!(imported_location(&mut editor, &client, 37), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unopened_prism_definitions_use_saved_owner_bytes() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("palette");
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let caller = "import cool.lens as Blue, warm.lens as Gold;\ntheorem Palette: 9 = 9 by Blue.Tint, Gold.Tint;\n";
+    let leaf = "::= 雪🌒 =:: public lemma Tint: 9 = 9 proof thus 9 = 9; end;\n";
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "palette",
+            "0.1.0",
+            "[workspace]\nexclude=['cobalt','ochre']\n[dependencies]\ncool={package='prism',path='cobalt'}\nwarm={package='prism',path='ochre'}",
+        ),
+        ("cobalt", "prism", "5.0.0", ""),
+        ("ochre", "prism", "6.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if dir.is_empty() {
+            fs::write(package.join("src/swatch.miz"), caller).unwrap();
+        } else {
+            fs::write(
+                package.join("src/lens.miz"),
+                "import .glass as Pane; export Pane;",
+            )
+            .unwrap();
+            let prefix = if dir == "ochre" { ":: amber\n" } else { "" };
+            fs::write(package.join("src/glass.miz"), format!("{prefix}{leaf}")).unwrap();
+        }
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='palette'\nversion='0.1.0'\ndependencies=['prism 5.0.0','prism 6.0.0']\n[[package]]\nname='prism'\nversion='5.0.0'\n[[package]]\nname='prism'\nversion='6.0.0'\n").unwrap();
+    let client = uri("src/swatch.miz");
+    editor.initialize(json!(format!("file://{}", root.display())));
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":client,"languageId":"mizar","version":1,"text":caller}
+        }}),
+    ));
+    editor.assert_silent();
+    // The lemma starts at byte 23, UTF-16 column 19, after the visibility marker.
+    for (column, dir, line) in [(32, "cobalt", 0), (43, "ochre", 1)] {
+        assert_eq!(
+            imported_location(&mut editor, &client, column),
+            json!({"uri":uri(&format!("{dir}/src/glass.miz")),"range":{
+                "start":{"line":line,"character":19},"end":{"line":line,"character":59}
+            }})
+        );
+    }
+    // Same length, declaration and location. Only the captured comment bytes differ.
+    fs::write(root.join("cobalt/src/glass.miz"), leaf.replace('雪', "冬")).unwrap();
+    assert_eq!(imported_location(&mut editor, &client, 32), Value::Null);
+    assert_eq!(imported_location(&mut editor, &client, 43), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn closing_workspace_alias_suppresses_transitive_disk_owner() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.clone();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers=['reader','relay','atlas']\nresolver='3'\n",
+    )
+    .unwrap();
+    for (name, dependencies) in [
+        ("reader", "relay={path='../relay'}"),
+        ("relay", "atlas={path='../atlas'}"),
+        ("atlas", ""),
+    ] {
+        let package = root.join(name);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n[dependencies]\n{dependencies}\n"
+        )).unwrap();
+    }
+    fs::write(root.join("Cargo.lock"), "version = 4\n[[package]]\nname='reader'\nversion='0.1.0'\ndependencies=['relay']\n[[package]]\nname='relay'\nversion='0.1.0'\ndependencies=['atlas']\n[[package]]\nname='atlas'\nversion='0.1.0'\n").unwrap();
+    let caller =
+        "import relay.first as A, relay.last as B;\ntheorem Route: 3 = 3 by A.Start, B.Finish;";
+    let theorem = "public theorem Start: 3 = 3 proof thus 3 = 3; end;";
+    let lemma = "public lemma Finish: 3 = 3 proof thus 3 = 3; end;";
+    let target = "atlas/src/goal.miz";
+    for (file, text) in [
+        ("reader/src/route.miz", caller),
+        ("relay/src/first.miz", theorem),
+        ("relay/src/last.miz", "import atlas.goal as G; export G;"),
+        (target, lemma),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+    }
+    std::os::unix::fs::symlink(target, root.join("shortcut.miz")).unwrap();
+    let uri = |file: &str| format!("file://{}", root.join(file).display());
+    let client = uri("reader/src/route.miz");
+    let open = |editor: &mut Process, file: &str, text: &str| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri(file),"languageId":"mizar","version":1,"text":text}
+            }}),
+        ));
+    };
+    editor.initialize(json!(format!("file://{}", root.display())));
+    open(&mut editor, "reader/src/route.miz", caller);
+    open(&mut editor, "relay/src/first.miz", theorem);
+    editor.assert_silent();
+    let location = json!({"uri":uri(target),"range":{
+        "start":{"line":0,"character":7},"end":{"line":0,"character":49}
+    }});
+    assert_eq!(imported_location(&mut editor, &client, 35), location);
+    open(&mut editor, "shortcut.miz", lemma);
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, &client, 35), Value::Null);
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":uri("shortcut.miz")}
+        }}),
+    ));
+    editor.assert_silent();
+    // The open theorem proves the remaining caller has a fresh publication.
+    assert_eq!(
+        imported_location(&mut editor, &client, 26),
+        json!({"uri":uri("relay/src/first.miz"),"range":{
+            "start":{"line":0,"character":7},"end":{"line":0,"character":50}
+        }})
+    );
+    assert_eq!(imported_location(&mut editor, &client, 35), Value::Null);
+    open(&mut editor, target, lemma);
+    editor.assert_silent();
+    assert_eq!(imported_location(&mut editor, &client, 35), location);
+    editor.shutdown();
+}

@@ -105,6 +105,7 @@ impl Server {
     }
 
     pub(super) fn admit_build(&mut self) {
+        self.imported_definitions = None;
         if let Some(bridge) = &mut self.build_bridge {
             let now = (bridge.clock)();
             match &mut bridge.slot {
@@ -224,6 +225,33 @@ impl Server {
                 .ok_or_else(|| BuildBridgeError::Capture("build generation exhausted".into()))?;
             let generation = BuildRequestGeneration::new(bridge.generation);
             let lane = bridge.lane;
+            // Locked Cargo sources have their own source-only publication. Keep the
+            // native workspace diagnostic and artifact pipeline independent.
+            if bridge.nonterminal
+                && !self.documents.is_empty()
+                && let Ok(Some(root)) = self.native_workspace_root()
+                && std::path::Path::new(root.as_str())
+                    .join("Cargo.lock")
+                    .is_file()
+                && !std::path::Path::new(root.as_str())
+                    .join("mizar.pkg")
+                    .exists()
+                && !std::path::Path::new(root.as_str())
+                    .join("mizar.workspace")
+                    .exists()
+            {
+                let buffers = self.documents.iter().map(|(uri, (version, text, _))| {
+                    mizar_session::SourceOriginInput::OpenBuffer {
+                        uri: uri.clone(),
+                        expected_version: i64::from(*version),
+                        actual_version: i64::from(*version),
+                        text: text.as_str().into(),
+                    }
+                });
+                self.imported_definitions =
+                    mizar_driver::request::ImportedDefinitions::publish(root, buffers);
+                return Ok(None);
+            }
             let (mut draft, index, sources, input) =
                 prepare(self, generation).map_err(BuildBridgeError::Capture)?;
             if sources.len() != self.documents.len()

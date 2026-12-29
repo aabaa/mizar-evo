@@ -47,6 +47,8 @@ pub struct Server {
     native_open_buffers: Option<std::sync::Arc<NativeOpenBufferSnapshot>>,
     diagnostic_overlays: BTreeMap<(String, i32), std::sync::Arc<LspDiagnosticOverlay>>,
     lsp_snapshot: Option<std::sync::Arc<LspSnapshot>>,
+    imported_definitions: Option<mizar_driver::request::ImportedDefinitions>,
+    closed_sources: std::collections::BTreeSet<std::path::PathBuf>,
     ranged_diagnostics: Option<std::sync::Arc<RangedDiagnosticPublication>>,
     pending_non_range_clear: std::sync::Mutex<Option<String>>,
     build_bridge: Option<build_bridge::BuildBridge>,
@@ -1912,6 +1914,20 @@ impl Server {
                     self.native_open_buffers = None;
                 }
                 if removed {
+                    // Closing a target must not turn it into a disk-only endpoint
+                    // for the remaining documents on the next publication.
+                    if self.documents.is_empty() {
+                        self.closed_sources.clear();
+                    } else if let Some(path) =
+                        mizar_session::source::file_path_from_document_uri(uri)
+                    {
+                        // A closed alias can suppress its canonical disk target,
+                        // but cannot authorize an open-buffer association.
+                        if let Ok(target) = path.canonicalize() {
+                            self.closed_sources.insert(target);
+                        }
+                        self.closed_sources.insert(path);
+                    }
                     self.invalidate_non_range_document(uri);
                     self.diagnostic_overlays.retain(|_, overlay| {
                         !overlay

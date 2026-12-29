@@ -853,7 +853,7 @@ fn source_layout_matches_snapshot(
     })
 }
 
-fn module_path_from_source_relative(file: &WorkspaceSourceFile) -> Option<String> {
+pub(crate) fn module_path_from_source_relative(file: &WorkspaceSourceFile) -> Option<String> {
     if file.normalized_path != format!("src/{}", file.source_relative_path) {
         return None;
     }

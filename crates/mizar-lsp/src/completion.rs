@@ -22,7 +22,7 @@ enum Context {
     Keywords,
 }
 
-fn byte_offset(text: &str, position: LspPosition) -> Option<usize> {
+pub(super) fn byte_offset(text: &str, position: LspPosition) -> Option<usize> {
     let (mut line, mut character) = (0, 0);
     let mut chars = text.char_indices().peekable();
     while let Some((offset, ch)) = chars.next() {
