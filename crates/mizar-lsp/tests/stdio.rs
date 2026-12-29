@@ -1071,6 +1071,56 @@ fn actual_output_failure_and_unwritable_stderr_exit_without_panicking() {
 }
 
 #[test]
+fn offline_doc_pairs_distinct_comments_with_wrapped_and_bare_items() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-marsh-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='reedmarsh'\nversion='2.1.3'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='reedmarsh'\nversion='2.1.3'\n",
+    )
+    .unwrap();
+    let mut source = String::from(
+        "::: Prefix only\ntheorem Silt: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Private note\nprivate lemma Reed: 1 = 1 proof thus 1 = 1; end;\n\
+         ::: Detached note\n\npublic theorem Pool: 2 = 2 proof thus 2 = 2; end;\n\
+         ::: Interrupted note\n:: Stop\ntheorem Bank: 3 = 3 proof thus 3 = 3; end;\n",
+    );
+    for i in 0..48 {
+        let kind = ["theorem", "public lemma", "public\ntheorem"][i % 3];
+        source.push_str(&format!(
+            "::: Sediment δ{i} [bed](Silt)\n{kind} Shoal{i}: 4 = 4 proof thus 4 = 4; end;\n"
+        ));
+    }
+    fs::write(root.join("src/wetland.miz"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(!page.contains("Reed") && !root.join("artifacts").exists());
+    assert_eq!(page.matches("<article ").count(), 51);
+    assert_eq!(page.matches("<blockquote>").count(), 48);
+    for i in 0..48 {
+        let (_, rest) = page.split_once(&format!(" Shoal{i}</h3>")).unwrap();
+        let (_, note) = rest.split_once("</article>\n").unwrap();
+        assert!(note.starts_with(&format!(
+            "<blockquote><p>Sediment δ{i} <a href=\"../src/wetland.miz\">bed</a></p>"
+        )));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_links_sibling_only_declaration_notes() {
     let root = std::env::temp_dir().join(format!(
         "mizar-doc-siblings-{}-{}",
