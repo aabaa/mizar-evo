@@ -2497,7 +2497,7 @@ mod tests {
         assert_eq!(preprocessed.comments.len(), 1);
         assert_eq!(
             preprocessed.comments[0].source_range,
-            range(id, 0, keyword.start)
+            range(id, exact_range(id, text, "::=::import").start, keyword.start)
         );
         assert_eq!(preprocessed.import_stubs.len(), 1);
         let stub = &preprocessed.import_stubs[0];
