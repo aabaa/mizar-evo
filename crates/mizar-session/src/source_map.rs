@@ -503,9 +503,23 @@ impl LoadingMap {
         let mut original_end = None;
         let mut kind = LoadedToOriginalRangeKind::Exact;
 
+        let mut segments = self.segments.as_slice();
         while cursor < loaded.end {
+            // Only discard an expired prefix. On unordered maps a segment starting
+            // ahead of the cursor can still win the first-match search later.
+            while let Some((segment, rest)) = segments.split_first() {
+                match segment {
+                    LoadingMapSegment::Original { loaded, .. }
+                    | LoadingMapSegment::NormalizedNewline { loaded, .. }
+                        if loaded.end > cursor =>
+                    {
+                        break;
+                    }
+                    _ => segments = rest,
+                }
+            }
             let Some((segment_loaded, segment_original, segment_kind)) =
-                self.segment_covering_loaded_offset(cursor)
+                Self::segment_covering_loaded_offset(segments, cursor)
             else {
                 return Err(SourceMapError::MissingLoadingMapSegment {
                     source_id,
@@ -548,10 +562,10 @@ impl LoadingMap {
     }
 
     fn segment_covering_loaded_offset(
-        &self,
+        segments: &[LoadingMapSegment],
         offset: usize,
     ) -> Option<(TextRange, TextRange, LoadedToOriginalRangeKind)> {
-        self.segments.iter().find_map(|segment| match segment {
+        segments.iter().find_map(|segment| match segment {
             LoadingMapSegment::Original { loaded, original }
                 if loaded.start <= offset && offset < loaded.end =>
             {

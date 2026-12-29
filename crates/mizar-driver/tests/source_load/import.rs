@@ -1191,6 +1191,86 @@ fn equal_snapshot_native_executions_on_distinct_lanes_keep_signals_and_outputs_i
 }
 
 #[test]
+fn superseded_drain_keeps_the_replacement_source_alive_until_frontend_finishes() {
+    let (fixture, ids, snapshots, old, input, snapshot) =
+        captured_native_execution_fixture("theorem ReplacementLease: x = x;\n");
+    let (loader, _, source) = &old.captured().native_sources().unwrap()[0];
+    let (mut draft, replacement_input) = fixture.submit_request(vec![], vec![]);
+    draft.source_inputs.versions.clear();
+    draft.generation = BuildRequestGeneration::new(1);
+    let replacement = draft
+        .capture_sources(&ids, &snapshots, vec![(loader.clone(), source.clone())])
+        .unwrap();
+    assert_eq!(replacement.captured().snapshot().id, snapshot);
+    let (mut driver, publisher) = import_discovered_native_index_driver(snapshot, &["main"]);
+    let (old_id, new_id) = (old.id(), replacement.id());
+    let mut task_count = 0;
+    for (session, input) in [(old, input), (replacement, replacement_input)] {
+        let id = session.id();
+        let accepted = driver
+            .start_captured(
+                session,
+                &ids,
+                &snapshots,
+                input,
+                SubmitOptions {
+                    diagnostic_index: Some(DiagnosticIndexMode::Native),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        task_count = accepted.task_graph.unwrap().tasks().len();
+        assert_eq!(driver.pending_task(id).unwrap().kind, TaskKind::SourceLoad);
+        assert!(driver.progress(id, &ids, &snapshots).unwrap().is_none());
+        assert_eq!(driver.pending_task(id).unwrap().kind, TaskKind::Frontend);
+    }
+    let frontend = driver.pending_task(new_id).unwrap().id.clone();
+    let drain = |driver: &mut CompilerDriver, id| {
+        (0..task_count)
+            .find_map(|_| driver.progress(id, &ids, &snapshots).unwrap())
+            .unwrap()
+    };
+    let stale = drain(&mut driver, old_id);
+    assert_eq!(
+        stale.session.state(),
+        BuildSessionState::Finished(BuildSessionOutcome::Superseded)
+    );
+    assert!(stale.diagnostic_index.is_none());
+    assert!(stale.scheduler_run.unwrap().phase_results.is_empty());
+    assert!(matches!(
+        stale.publication_decision,
+        mizar_driver::request::PublicationDecision::Suppressed(_)
+    ));
+    let collect = || {
+        publisher
+            .storage()
+            .collect(mizar_ir::storage::CollectInput {
+                snapshot,
+                protected_outputs: vec![],
+            })
+    };
+    let active = collect();
+    let current = drain(&mut driver, new_id);
+    let run = current.scheduler_run.unwrap();
+    assert_eq!(
+        run.phase_results
+            .get(&frontend)
+            .map(|results| results[0].status),
+        Some(PhaseStatus::Complete),
+        "{active:?}"
+    );
+    publisher
+        .storage()
+        .validate_handle(&run.phase_results[&frontend][0].output_refs[0])
+        .unwrap();
+    assert!(current.diagnostic_index.is_some());
+    assert!(active.retained_outputs > 0);
+    let released = collect();
+    assert_eq!(released.retained_outputs, 0);
+    assert!(released.outputs_dropped >= 2);
+}
+
+#[test]
 fn import_discovered_native_index_preserves_captured_import_runs_and_original_batches() {
     use mizar_diagnostics::aggregator::BuildDiagnosticIndex;
     for (origin, diagnostic, workers, order) in [

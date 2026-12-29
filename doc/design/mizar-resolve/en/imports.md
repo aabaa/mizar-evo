@@ -423,7 +423,7 @@ outside this profile fail at resolution with `name.unsupported-application`.
 
 For leaves containing a visibility-wrapped lemma, the source view reads theorem and lemma declarations together from the witnessed Frontend. Only plain named items with a written formula and proof block are supported here. Match each item to its unique original symbol, role, visibility, spelling and inner declaration range. Expose only public headers and identifier labels. Bind them to the versioned module and opaque symbol owner. Bodies confer no status or citation rights. Other leaves retain the existing summary producer.
 
-`source_comments` borrows the original Frontend comment metadata for a loaded module with documentation trivia. The witness is bound to the same parser output as the retained arena. Doc owns adjacency and presentation.
+`source_comments` borrows the Frontend witness bound to the retained arena for modules with documentation trivia or a loading map. For source browsing, `documentation_leaf_imports` uses the same leaf validation and `documentation_current` checks the locked graph against the exact original bytes. These checks grant no execution, citation or cache rights.
 
 For one CLI dispatch, Resolver’s `LockedWorkspace` exposes Build’s locked offline selection read-only. Driver can load single-source, dependency-free local members against that selection with the captured manifest and lock hashes and expected source. Imported entries still use fresh intake. The selection cannot replace any [freshness check](../../performance_optimization_roadmap.md#cargo-workspace-freshness). Extend the workspace process test to count queries and reject temporary sibling drift at each recheck without reporting sequents.
 

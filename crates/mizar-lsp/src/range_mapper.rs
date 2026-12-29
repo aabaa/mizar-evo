@@ -47,6 +47,23 @@ pub fn lsp_range_from_open_buffer(
     origin: &SourceOriginInput,
     range: SourceRange,
 ) -> Result<LspRange, RangeMapError> {
+    open_buffer_ranges(line_map, loading_map, origin, range).map(|(_, mapped)| mapped)
+}
+
+pub(crate) struct OpenBufferRanges<'a> {
+    line_map: &'a LineMap,
+    loading_map: Option<&'a LoadingMap>,
+    raw: RawLines<'a>,
+}
+
+/// Check the first range before admitting its source. Subsequent projections
+/// borrow exactly the same maps and raw text for the lifetime of this batch.
+pub(crate) fn open_buffer_ranges<'a>(
+    line_map: &'a LineMap,
+    loading_map: Option<&'a LoadingMap>,
+    origin: &'a SourceOriginInput,
+    range: SourceRange,
+) -> Result<(OpenBufferRanges<'a>, LspRange), RangeMapError> {
     line_map.validate_range(range)?;
     let SourceOriginInput::OpenBuffer {
         uri,
@@ -75,54 +92,96 @@ pub fn lsp_range_from_open_buffer(
     if line_map.source() != normalized || loading_map != expected_map.as_ref() {
         return Err(RangeMapError::InvalidOpenBufferContext);
     }
-    let loaded = TextRange {
-        start: range.start,
-        end: range.end,
+    let ranges = OpenBufferRanges {
+        line_map,
+        loading_map,
+        raw: RawLines::new(text),
     };
-    let original = match loading_map {
-        Some(map) => {
-            map.original_range_for_loaded(range.source_id, loaded)?
-                .original
-        }
-        None => loaded,
-    };
-    raw_lsp_range(text, original)
+    let mapped = ranges.project_validated(range)?;
+    Ok((ranges, mapped))
+}
+
+impl OpenBufferRanges<'_> {
+    pub(crate) fn project(&self, range: SourceRange) -> Result<LspRange, RangeMapError> {
+        self.line_map.validate_range(range)?;
+        self.project_validated(range)
+    }
+
+    fn project_validated(&self, range: SourceRange) -> Result<LspRange, RangeMapError> {
+        let loaded = TextRange {
+            start: range.start,
+            end: range.end,
+        };
+        let original = match self.loading_map {
+            Some(map) => {
+                map.original_range_for_loaded(range.source_id, loaded)?
+                    .original
+            }
+            None => loaded,
+        };
+        self.raw.range(original)
+    }
 }
 
 pub(crate) fn raw_lsp_range(text: &str, original: TextRange) -> Result<LspRange, RangeMapError> {
-    let [start, end] = [original.start, original.end].map(|offset| {
-        let (mut line, mut line_start, mut content_end) = (0, 0, text.len());
-        let mut scalars = text.char_indices().peekable();
-        while let Some((start, scalar)) = scalars.next() {
-            if !matches!(scalar, '\r' | '\n') {
-                continue;
-            }
-            let mut end = start + 1;
-            if scalar == '\r' && scalars.peek().is_some_and(|(_, next)| *next == '\n') {
-                scalars.next();
-                end += 1;
-            }
-            if offset < end {
-                content_end = start;
-                break;
-            }
-            line += 1;
-            line_start = end;
+    // Metadata supplies one validated range. Visit its prefix once, without an index.
+    let mut starts = raw_line_starts(text, original.end).enumerate().peekable();
+    let mut row = (0, 0);
+    raw_range(text, original, |offset| {
+        while let Some(next) = starts.next_if(|&(_, start)| start <= offset) {
+            row = next;
         }
-        Ok::<_, RangeMapError>(LspPosition {
-            line: u32_lsp_coordinate(line, MAX_LSP_POSITION)?,
-            character: u32_lsp_coordinate(
-                text[line_start..offset.min(content_end)]
-                    .encode_utf16()
-                    .count(),
-                MAX_LSP_POSITION,
-            )?,
-        })
-    });
-    Ok(LspRange {
-        start: start?,
-        end: end?,
+        row
     })
+}
+
+fn raw_line_starts(text: &str, through: usize) -> impl Iterator<Item = usize> + '_ {
+    let breaks = text[..through].match_indices(['\r', '\n']);
+    std::iter::once(0).chain(breaks.filter_map(move |(i, separator)| {
+        // Even if the prefix ends between CR and LF, only the LF starts a new line.
+        (separator != "\r" || text.as_bytes().get(i + 1) != Some(&b'\n')).then_some(i + 1)
+    }))
+}
+
+fn raw_range(
+    text: &str,
+    original: TextRange,
+    mut row_at: impl FnMut(usize) -> (usize, usize),
+) -> Result<LspRange, RangeMapError> {
+    let mut position = |offset| -> Result<_, RangeMapError> {
+        let (line, start) = row_at(offset);
+        // Only a CRLF interior can leave a trailing CR in this line prefix.
+        let prefix = text[start..offset].trim_end_matches('\r');
+        Ok(LspPosition {
+            line: u32_lsp_coordinate(line, MAX_LSP_POSITION)?,
+            character: u32_lsp_coordinate(prefix.encode_utf16().count(), MAX_LSP_POSITION)?,
+        })
+    };
+    Ok(LspRange {
+        start: position(original.start)?,
+        end: position(original.end)?,
+    })
+}
+
+struct RawLines<'a> {
+    text: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> RawLines<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            starts: raw_line_starts(text, text.len()).collect(),
+        }
+    }
+
+    fn range(&self, original: TextRange) -> Result<LspRange, RangeMapError> {
+        raw_range(self.text, original, |offset| {
+            let line = self.starts.partition_point(|&start| start <= offset) - 1;
+            (line, self.starts[line])
+        })
+    }
 }
 
 fn lsp_range_from_source_range_with_max_utf16_column(
@@ -199,6 +258,77 @@ mod tests {
         LspPosition, LspRange, RangeMapError, lsp_range_from_lexer_span,
         lsp_range_from_source_range, source_range_from_lexer_span,
     };
+
+    #[test]
+    fn standalone_endpoints_distinguish_lone_cr_from_a_split_crlf() {
+        let prefix = "\u{feff}e\u{301}🌘\r";
+        let point = |line, character| LspPosition { line, character };
+        for (suffix, end) in [
+            ("", point(1, 0)),
+            ("\r\n", point(1, 0)),
+            ("\nβ\r", point(0, 5)),
+        ] {
+            let text = format!("{prefix}{suffix}");
+            let batch = super::RawLines::new(&text);
+            for (start, from) in [(3, point(0, 1)), (prefix.len(), end)] {
+                let range = super::TextRange::new(start, prefix.len());
+                let expected = Ok(LspRange { start: from, end });
+                assert_eq!(super::raw_lsp_range(&text, range), expected);
+                assert_eq!(batch.range(range), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_range_crosses_breaks_from_crlf_interior_to_eof() {
+        let text = "雪\r\n\r\n\r🌒a\u{301}";
+        let range = super::TextRange::new(4, text.len());
+        let expected = Ok(LspRange {
+            start: LspPosition {
+                line: 0,
+                character: 1,
+            },
+            end: LspPosition {
+                line: 3,
+                character: 4,
+            },
+        });
+        assert_eq!(super::raw_lsp_range(text, range), expected);
+        assert_eq!(super::RawLines::new(text).range(range), expected);
+    }
+
+    #[test]
+    fn indexed_raw_ranges_clamp_both_crlf_bytes_and_keep_empty_lines() {
+        let raw = super::RawLines::new("\u{feff}🪐\r\n\r\r\ne\u{301}\n星\r");
+        // Raw byte offsets include the CRLF interiors, absent from loaded text.
+        let points = [
+            (0, 0, 0),
+            (3, 0, 1),
+            (7, 0, 3),
+            (8, 0, 3),
+            (9, 1, 0),
+            (10, 2, 0),
+            (11, 2, 0),
+            (12, 3, 0),
+            (13, 3, 1),
+            (15, 3, 2),
+            (16, 4, 0),
+            (19, 4, 1),
+            (20, 5, 0),
+        ];
+        for (i, &(start, line, character)) in points.iter().enumerate() {
+            let from = LspPosition { line, character };
+            for &(end, line, character) in &points[i..] {
+                assert_eq!(
+                    raw.range(super::TextRange { start, end }),
+                    Ok(LspRange {
+                        start: from,
+                        end: LspPosition { line, character },
+                    })
+                );
+            }
+        }
+    }
 
     #[test]
     fn lsp_range_uses_zero_based_utf16_columns_at_lsp_boundary() {
@@ -652,6 +782,49 @@ mod tests {
             }
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn batch_projection_matches_single_ranges_and_checks_each_before_source_errors() {
+        let origin = |version| super::SourceOriginInput::OpenBuffer {
+            uri: "file:///batch.miz".into(),
+            expected_version: 8,
+            actual_version: version,
+            text: "\u{feff}😀\r\nβ\rx".into(),
+        };
+        let current = origin(8);
+        let (lines, loading) = mizar_session::source::open_buffer_maps(&current).unwrap();
+        let len = lines.source().len();
+        let eof = source_range(&lines, len, len);
+        let admit =
+            |origin, range| super::open_buffer_ranges(&lines, loading.as_ref(), origin, range);
+        let (batch, _) = admit(&current, eof).unwrap();
+        let stale = origin(9);
+        assert_eq!(
+            admit(&stale, eof).err(),
+            Some(RangeMapError::InvalidOpenBufferContext)
+        );
+        let check = |range| {
+            let single =
+                super::lsp_range_from_open_buffer(&lines, loading.as_ref(), &current, range);
+            assert_eq!(batch.project(range), single);
+            if let Err(error) = lines.validate_range(range) {
+                assert_eq!(single, Err(RangeMapError::SourceMap(error)));
+                assert_eq!(
+                    admit(&stale, range).err(),
+                    Some(RangeMapError::SourceMap(error))
+                );
+            }
+        };
+        for start in 0..=len + 1 {
+            for end in 0..=len + 1 {
+                check(source_range(&lines, start, end));
+            }
+        }
+        check(SourceRange {
+            source_id: source_id(2),
+            ..eof
+        });
     }
 
     #[test]
