@@ -1676,6 +1676,7 @@ impl Server {
                         }
                         let mut data = Vec::new();
                         let (mut previous_line, mut previous_column) = (0, 0);
+                        let mut previous_start = 0;
                         for (span, kind) in spans {
                             if text.get(span.start..span.end).is_none() {
                                 return error(id.clone(), -32603, "Invalid token source range");
@@ -1692,7 +1693,14 @@ impl Server {
                                 if start >= end {
                                     continue;
                                 }
-                                let column = text[line_start..start].encode_utf16().count();
+                                // Reuse the last emitted start only within this raw line.
+                                // Starts stay ordered even if token ranges overlap.
+                                let column = if (line_start..=start).contains(&previous_start) {
+                                    previous_column as usize
+                                        + text[previous_start..start].encode_utf16().count()
+                                } else {
+                                    text[line_start..start].encode_utf16().count()
+                                };
                                 let length = text[start..end].encode_utf16().count();
                                 let coordinates = [line, column, length].map(|value| {
                                     u32::try_from(value)
@@ -1710,6 +1718,7 @@ impl Server {
                                 };
                                 data.extend([delta_line, delta_column, length, kind, 0]);
                                 (previous_line, previous_column) = (line, column);
+                                previous_start = start;
                             }
                         }
                         json!({"data": data})

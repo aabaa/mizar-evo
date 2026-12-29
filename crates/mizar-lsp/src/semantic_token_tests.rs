@@ -239,6 +239,27 @@ fn comments_unicode_bom_and_mixed_raw_newlines_use_utf16_coordinates() {
 }
 
 #[test]
+fn long_conjunction_keeps_raw_utf16_deltas_and_resets_after_line_breaks() {
+    let mut server = Server::default();
+    initialize(&mut server);
+    let uri = "file:///conjunction.miz";
+    let text = format!(
+        "1{} = ::=𝔸e\u{301}=:: 1 ;\r\n\r  22 = 22 ;",
+        " = 1 & 1".repeat(1024)
+    );
+    open(&mut server, uri, &text);
+
+    let mut data = vec![0, 0, 1, 2, 0];
+    for _ in 0..1024 {
+        data.extend([0, 2, 1, 1, 0, 0, 2, 1, 2, 0, 0, 2, 1, 1, 0, 0, 2, 1, 2, 0]);
+    }
+    // The comment takes ten UTF-16 units, then a space precedes the numeral.
+    data.extend([0, 2, 1, 1, 0, 0, 2, 10, 3, 0, 0, 11, 1, 2, 0, 0, 2, 1, 1, 0]);
+    data.extend([2, 2, 2, 2, 0, 0, 3, 1, 1, 0, 0, 2, 2, 2, 0, 0, 3, 1, 1, 0]);
+    assert_eq!(tokens(&mut server, 2, Some(uri)), json!({"data":data}));
+}
+
+#[test]
 fn incomplete_raw_input_keeps_recognized_tokens_and_omits_unknowns() {
     let mut server = Server::default();
     initialize(&mut server);
