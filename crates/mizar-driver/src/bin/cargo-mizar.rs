@@ -279,7 +279,11 @@ fn main() -> ExitCode {
             .map_err(|_| "invalid version")?;
         let inputs =
             default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
-        let packages = read_cargo_workspace(&workspace, &toolchain)?;
+        let packages = match read_cargo_workspace(&workspace, &toolchain) {
+            Ok(packages) => packages,
+            // A changed manifest or lock can still produce the same workspace error.
+            Err(error) => return Ok((inputs, Err(error))),
+        };
         let mut pending = packages
             .iter()
             .filter(|(k, p)| p.workspace_member && package.is_none_or(|name| name == k.name))
@@ -307,7 +311,7 @@ fn main() -> ExitCode {
                 );
             }
         }
-        Ok::<_, String>((inputs, packages, manifests, sources))
+        Ok::<_, String>((inputs, Ok((packages, manifests, sources))))
     };
     let mut previous = None;
     let result = loop {
@@ -318,7 +322,7 @@ fn main() -> ExitCode {
         }
         let result = match &before {
             _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
-            Some(Err(error)) => Err(error.clone().into()),
+            Some(Err(error) | Ok((_, Err(error)))) => Err(error.clone().into()),
             _ => dispatch(if watch { "check" } else { command }, package),
         };
         if watch && before != Some(observe()) {
