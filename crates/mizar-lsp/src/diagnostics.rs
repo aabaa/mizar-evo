@@ -741,15 +741,13 @@ fn convert_index_with_non_range(
             return Err("diagnostic source is not an OpenBuffer".into());
         };
         let version = i32::try_from(*actual_version).map_err(|_| "diagnostic version overflow")?;
-        if by_source
-            .insert(loaded.source_id, (loaded, input, uri))
-            .is_some()
+        if by_source.contains_key(&loaded.source_id)
             || by_uri.insert(uri, (version, Vec::new())).is_some()
         {
             return Err("duplicate diagnostic source or URI".into());
         }
         let eof = loaded.line_map.source().len();
-        crate::lsp_range_from_open_buffer(
+        let (ranges, _) = crate::range_mapper::open_buffer_ranges(
             &loaded.line_map,
             loaded.loading_map.as_ref(),
             &input.origin,
@@ -760,6 +758,7 @@ fn convert_index_with_non_range(
             },
         )
         .map_err(|error| format!("invalid diagnostic source map: {error:?}"))?;
+        by_source.insert(loaded.source_id, (ranges, uri));
     }
     let convert_span = |span: &DiagnosticSpan| -> Result<(&String, Value), String> {
         if span.freshness() != SpanFreshness::Current {
@@ -783,16 +782,12 @@ fn convert_index_with_non_range(
             },
             _ => return Err("unsupported diagnostic anchor".into()),
         };
-        let (loaded, input, uri) = by_source
+        let (ranges, uri) = by_source
             .get(&range.source_id)
             .ok_or("unknown diagnostic source")?;
-        let range = crate::lsp_range_from_open_buffer(
-            &loaded.line_map,
-            loaded.loading_map.as_ref(),
-            &input.origin,
-            range,
-        )
-        .map_err(|error| format!("invalid diagnostic span: {error:?}"))?;
+        let range = ranges
+            .project(range)
+            .map_err(|error| format!("invalid diagnostic span: {error:?}"))?;
         Ok((
             uri,
             json!({"start": {"line": range.start.line, "character": range.start.character},
@@ -2118,6 +2113,67 @@ mod tests {
             };
             assert_eq!(diagnostic["range"], expected);
         }
+    }
+
+    #[test]
+    fn diagnostic_batch_keeps_distinct_raw_maps_for_equal_loaded_text() {
+        let fixture = CapturedFixture::new(&[
+            ("file:///a.miz", "\u{feff}😀\r\nx", 37),
+            ("file:///b.miz", "😀\nx", 38),
+        ]);
+        assert_eq!(loaded_text(&fixture, 0), loaded_text(&fixture, 1));
+        let convert = |notes| {
+            let emoji = |i: usize, role| {
+                let anchor = ordinary_range(fixture.source_ids[i], 0, 4);
+                span(anchor, role, None, None)
+            };
+            let draft = syntax_draft(
+                fixture.snapshot(),
+                1,
+                "batch",
+                "unsaved",
+                emoji(0, DiagnosticSpanRole::Primary),
+                vec![
+                    emoji(1, DiagnosticSpanRole::Related),
+                    emoji(0, DiagnosticSpanRole::Secondary),
+                ],
+                notes,
+            );
+            convert_index(&index(fixture.snapshot(), vec![draft]), &fixture.captured)
+        };
+        let frames = convert(vec![]).unwrap();
+        let params = &frames[0]["params"];
+        assert_eq!(params["uri"], fixture.uri(0));
+        assert_eq!(params["version"], 37);
+        let diagnostic = &params["diagnostics"][0];
+        let related = &diagnostic["relatedInformation"];
+        let range = |start: usize| {
+            json!({
+                "start": {"line": 0, "character": start},
+                "end": {"line": 0, "character": start + 2}
+            })
+        };
+        assert_eq!(diagnostic["range"], range(1));
+        assert_eq!(
+            related[0]["location"],
+            json!({"uri": fixture.uri(1), "range": range(0)})
+        );
+        assert_eq!(
+            related[1]["location"],
+            json!({"uri": fixture.uri(0), "range": range(1)})
+        );
+
+        let invalid = ordinary_range(fixture.source_ids[1], 1, 4);
+        let note = DiagnosticNote::new(
+            DiagnosticNoteKind::Note,
+            "inside emoji",
+            Some(span(invalid, DiagnosticSpanRole::Related, None, None)),
+        );
+        assert!(
+            convert(vec![note])
+                .unwrap_err()
+                .starts_with("invalid diagnostic span: SourceMap(OffsetNotUtf8Boundary")
+        );
     }
 
     #[test]
