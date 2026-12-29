@@ -368,9 +368,6 @@ impl Server {
         mizar_driver::driver::DriverSubmitError,
     > {
         let association = capture.snapshot.clone();
-        let eligible = self
-            .native_open_buffer_snapshot()
-            .is_some_and(|current| std::sync::Arc::ptr_eq(&current, &association));
         let session = capture
             .session
             .take()
@@ -382,11 +379,29 @@ impl Server {
             submission.status,
             mizar_driver::driver::DriverSubmissionStatus::SourceLoadFailed
         );
-        if !eligible
-            || (!source_load_failed
-                && self
-                    .completed_native_diagnostics(driver, snapshots, &submission)
-                    .is_none())
+        if !source_load_failed
+            && self
+                .completed_native_diagnostics(driver, snapshots, &submission)
+                .is_none()
+        {
+            return Ok((submission, false));
+        }
+        let selected = self
+            .select_diagnostic_publication(driver, snapshots, &submission, &association)
+            .is_some();
+        Ok((submission, selected))
+    }
+
+    // Both callers supply the original submission after completed diagnostics validation
+    // (or the explicit captured SourceLoad failure). Return the preflighted ranged frames.
+    fn select_diagnostic_publication<A: mizar_session::SessionIdAllocator>(
+        &mut self,
+        driver: &mizar_driver::driver::CompilerDriver,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        submission: &mizar_driver::driver::BuildSubmission,
+        association: &std::sync::Arc<NativeOpenBufferSnapshot>,
+    ) -> Option<Vec<Value>> {
+        if !std::sync::Arc::ptr_eq(&self.native_open_buffer_snapshot()?, association)
             || self.initialized.is_none()
             || self.shutdown
             || self.exit_code.is_some()
@@ -394,16 +409,17 @@ impl Server {
                 .validate_current_native_diagnostics(submission.session.id(), snapshots)
                 .is_err()
         {
-            return Ok((submission, false));
+            return None;
         }
-        let Some(index) = submission.diagnostic_index.clone() else {
-            return Ok((submission, false));
-        };
-        let valid = if source_load_failed {
+        let index = submission.diagnostic_index.clone()?;
+        let frames = if matches!(
+            submission.status,
+            mizar_driver::driver::DriverSubmissionStatus::SourceLoadFailed
+        ) {
             use mizar_diagnostics::failure_record::{
                 DiagnosticFreshness, DiagnosticPrimaryLocation,
             };
-            index.snapshot() == association.captured.snapshot().id
+            let valid = index.snapshot() == association.captured.snapshot().id
                 && index.obsolete_drafts().is_empty()
                 && !index.records().is_empty()
                 && index.records().iter().all(|record| {
@@ -415,13 +431,11 @@ impl Server {
                             == &DiagnosticFreshness::Current {
                                 source_snapshot: index.snapshot(),
                             }
-                })
+                });
+            valid.then(Vec::new)?
         } else {
-            crate::diagnostics::convert_index(&index, &association.captured).is_ok()
+            crate::diagnostics::convert_index(&index, &association.captured).ok()?
         };
-        if !valid {
-            return Ok((submission, false));
-        }
         let sources = association
             .captured
             .native_sources()
@@ -439,16 +453,13 @@ impl Server {
         }
         static NEXT_DIAGNOSTIC_PUBLICATION: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(0);
-        let Some(id) = NEXT_DIAGNOSTIC_PUBLICATION
+        let id = NEXT_DIAGNOSTIC_PUBLICATION
             .try_update(
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
                 |id| id.checked_add(1),
             )
-            .ok()
-        else {
-            return Ok((submission, false));
-        };
+            .ok()?;
         let candidate = std::sync::Arc::new(RangedDiagnosticPublication {
             session: submission.session.id(),
             index,
@@ -509,7 +520,7 @@ impl Server {
             .expect("non-range clear lock poisoned")
             .take();
         self.deferred_fixes = registrations;
-        Ok((submission, true))
+        Some(frames)
     }
 
     /// Reads the selected producer-owned retained context without a caller-supplied store.
@@ -2212,22 +2223,40 @@ impl Server {
                         .submitted
                         .iter()
                         .find(|(id, _, _)| *id == submission.session.id())
-                        .map(|(_, _, original)| original)
+                        .map(|(_, _, original)| original.clone())
                 });
                 if let Some(association) = association
-                    && self.native_association_current(association)
+                    && self.native_association_current(&association)
                 {
-                    let notifications = self.completed_native_frontend_diagnostics(
+                    let mut notifications = self.completed_native_frontend_diagnostics(
                         &driver,
                         &snapshots,
                         &submission,
                     );
+                    // Keep ordinary frontend frames lightweight. A clean replacement
+                    // also retires the previous publication's retained handles.
+                    let payload = submission.diagnostic_index.as_ref().is_some_and(|index| {
+                        index.records().iter().any(|record| {
+                            !record.fixes().is_empty() || record.explanation().is_some()
+                        })
+                    });
+                    if notifications.is_some() && (payload || self.ranged_diagnostics.is_some()) {
+                        let ranged = self.select_diagnostic_publication(
+                            &driver,
+                            &snapshots,
+                            &submission,
+                            &association,
+                        );
+                        if payload {
+                            notifications = ranged.or(notifications);
+                        }
+                    }
                     self.write_native_notifications(
                         &driver,
                         &snapshots,
                         &submission,
                         notifications,
-                        Some(association),
+                        Some(&association),
                         output,
                     )?;
                 }
