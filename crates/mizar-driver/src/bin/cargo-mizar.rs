@@ -630,7 +630,9 @@ impl Analysis {
                 }
                 for row in &surface.exported_symbols {
                     let item = (&names[&origin], row.origin_id.as_str());
-                    if symbols.insert(item) && row.declaration_kind == "theorem" {
+                    if symbols.insert(item)
+                        && matches!(row.declaration_kind.as_str(), "theorem" | "lemma")
+                    {
                         theorems += 1;
                     }
                     if forwarding {
@@ -747,7 +749,10 @@ fn formula(
 }
 
 impl Analysis {
-    fn surface(&self, checkout: &Path) -> AnalysisResult<BTreeMap<String, mizar_session::Hash>> {
+    fn surface(
+        &self,
+        checkout: &Path,
+    ) -> AnalysisResult<BTreeMap<(String, &str), mizar_session::Hash>> {
         use mizar_checker::source_sequent::{check_definition_interfaces, check_public_statement};
         use mizar_resolve::env::SymbolKind;
         let package_origin = |id: &ModuleId| -> AnalysisResult<String> {
@@ -792,14 +797,13 @@ impl Analysis {
             for id in modules {
                 let g = self.graphs.get(&id).ok_or("missing re-export source")?;
                 let (_, symbols) = g.source(&id).ok_or("missing API source")?;
+                // A dotted package directory and a nested module can render identically.
+                // Retain the declaring module path separately for pairing.
+                let module = g.entry().path().as_str();
                 let mut prefix = format!("{}.{}", self.owner.name, owner.path().as_str());
                 if &id != owner {
-                    prefix = format!(
-                        "{prefix} export {}.{}",
-                        package_origin(&id)?,
-                        id.path().as_str()
-                    );
-                    api.insert(prefix.clone(), hash_text("module"));
+                    prefix = format!("{prefix} export {}.{module}", package_origin(&id)?);
+                    api.insert((prefix.clone(), module), hash_text("module"));
                 }
                 let inventory = g.public_inventory().ok_or("incomplete public inventory")?;
                 let mut definitions = BTreeMap::new();
@@ -850,7 +854,7 @@ impl Analysis {
                         .rsplit("::")
                         .next()
                         .ok_or("missing name")?;
-                    let identity = format!("{prefix} {} {name}", row.declaration_kind);
+                    let element = format!("{prefix} {} {name}", row.declaration_kind);
                     let value = match row.declaration_kind.as_str() {
                         "type-alias" => hash_text(&json!(row.rendered_signature).to_string()),
                         "predicate" | "functor" | "attribute" | "mode" => definitions
@@ -865,7 +869,7 @@ impl Analysis {
                         }
                         _ => return Err("incomplete public interface".into()),
                     };
-                    if api.insert(identity, value).is_some() {
+                    if api.insert((element, module), value).is_some() {
                         return Err("ambiguous public identity".into());
                     }
                 }
@@ -970,14 +974,15 @@ impl Analysis {
             old.current(&base_root)?;
             let mut changes = Vec::new();
             let mut major = false;
-            for (element, hash) in &before {
-                if now.get(element) != Some(hash) {
+            for (key, hash) in &before {
+                if now.get(key) != Some(hash) {
                     major = true;
-                    changes.push(json!({"code":"W0301","element":element,"change":if now.contains_key(element) {"changed"} else {"removed"},"bump":"MAJOR"}));
+                    changes.push(json!({"code":"W0301","element":key.0,"change":if now.contains_key(key) {"changed"} else {"removed"},"bump":"MAJOR"}));
                 }
             }
             for key in now.keys().filter(|k| !before.contains_key(*k)) {
-                changes.push(json!({"code":"W0302","element":key,"change":"added","bump":"MINOR"}));
+                changes
+                    .push(json!({"code":"W0302","element":key.0,"change":"added","bump":"MINOR"}));
             }
             if self.packages[&self.owner].edition.as_str()
                 > old.packages[&old.owner].edition.as_str()

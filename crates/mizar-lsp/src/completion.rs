@@ -4,7 +4,7 @@ use mizar_artifact::{
     module_summary::ModuleSummary,
     store::{CanonicalJson, canonical_json_string},
 };
-use mizar_lexer::{ExportedSymbolShape, UserSymbolKind};
+use mizar_lexer::{ExportedSymbolShape, SourcePreprocessDiagnosticCode, UserSymbolKind};
 use mizar_resolve::{imports::PublishedImportView, symbols::SourceNotationView};
 use serde_json::{Value, json};
 
@@ -54,36 +54,49 @@ fn completion_context(text: &str, position: LspPosition) -> Option<(Context, Str
         comment.span.start <= offset
             && offset <= comment.span.end
             && if comment.kind == mizar_lexer::CommentKind::MultiLine {
-                offset < comment.span.end || !comment.lexeme.ends_with("=::")
+                offset < comment.span.end
+                    || source.diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code
+                            == SourcePreprocessDiagnosticCode::UnterminatedMultiLineComment
+                            && diagnostic.span == comment.span
+                    })
             } else {
                 !raw[..offset].ends_with('\n')
             }
     }) {
         return None;
     }
-    let (mut quote, mut escaped, mut previous) = (None, false, None);
-    let current_prefix = mizar_lexer::preprocess_source_for_lexing(&raw[..offset]);
-    for ch in current_prefix.lexical_text.chars() {
-        if let Some(delimiter) = quote {
-            if ch == '\n' {
-                quote = None;
-                escaped = false;
-            } else if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == delimiter {
-                quote = None;
+    // A newline resets quote state. On a line with quotes, truncating the input
+    // can change which delimiters the lexer treats as string contents.
+    let quoted_line = raw[..offset]
+        .rsplit('\n')
+        .next()
+        .is_some_and(|line| line.contains(['\'', '"']));
+    if quoted_line {
+        let (mut quote, mut escaped, mut previous) = (None, false, None);
+        let current_prefix = mizar_lexer::preprocess_source_for_lexing(&raw[..offset]);
+        for ch in current_prefix.lexical_text.chars() {
+            if let Some(delimiter) = quote {
+                if ch == '\n' {
+                    quote = None;
+                    escaped = false;
+                } else if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == delimiter {
+                    quote = None;
+                }
+            } else if matches!(ch, '\'' | '"') && matches!(previous, Some('(' | ',')) {
+                quote = Some(ch);
             }
-        } else if matches!(ch, '\'' | '"') && matches!(previous, Some('(' | ',')) {
-            quote = Some(ch);
+            if !ch.is_whitespace() {
+                previous = Some(ch);
+            }
         }
-        if !ch.is_whitespace() {
-            previous = Some(ch);
+        if quote.is_some() {
+            return None;
         }
-    }
-    if quote.is_some() {
-        return None;
     }
     let mut start = text[..offset]
         .char_indices()
@@ -103,11 +116,27 @@ fn completion_context(text: &str, position: LspPosition) -> Option<(Context, Str
         start += arrow + 2;
     }
     let mut prefix = text[start..offset].to_owned();
-    // Lex only the prefix preceding the incomplete name, after comment preprocessing.
-    let prefix_source = mizar_lexer::preprocess_source_for_lexing(&raw[..start]);
-    let raw = mizar_lexer::RawTokenStream::new(
-        mizar_lexer::scan_raw_recoverable(&prefix_source.lexical_text).tokens,
-    );
+    // Inside an original run, cutting after a copied byte also keeps exactly
+    // the comment separators the producer would emit for the shorter input.
+    // At the run's start a synthetic space may depend on the next byte.
+    let segments = &source.preprocess_map.segments;
+    let prefix_source;
+    let lexical_prefix = if !quoted_line
+        && let Some(end) = segments.iter().rev().find_map(|segment| match segment {
+            mizar_lexer::SourcePreprocessMapSegment::Original { lexical, source }
+                if source.start < start && start <= source.end =>
+            {
+                Some(lexical.start + (start - source.start))
+            }
+            _ => None,
+        }) {
+        &source.lexical_text[..end]
+    } else {
+        prefix_source = mizar_lexer::preprocess_source_for_lexing(&raw[..start]);
+        &prefix_source.lexical_text
+    };
+    let raw =
+        mizar_lexer::RawTokenStream::new(mizar_lexer::scan_raw_recoverable(lexical_prefix).tokens);
     let environment =
         mizar_lexer::build_lexical_environment(&[], &[]).expect("empty lexical environment");
     let scopes = mizar_lexer::build_scope_skeleton(&raw);
