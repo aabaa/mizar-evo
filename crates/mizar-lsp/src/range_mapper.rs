@@ -47,7 +47,17 @@ pub fn lsp_range_from_open_buffer(
     origin: &SourceOriginInput,
     range: SourceRange,
 ) -> Result<LspRange, RangeMapError> {
+    // The single-range API reports native errors before checking the descriptor.
     line_map.validate_range(range)?;
+    open_buffer_projector(line_map, loading_map, origin)?(range)
+}
+
+/// Check the complete normalization once for one immutable source in this read.
+pub(crate) fn open_buffer_projector(
+    line_map: &LineMap,
+    loading_map: Option<&LoadingMap>,
+    origin: &SourceOriginInput,
+) -> Result<impl Fn(SourceRange) -> Result<LspRange, RangeMapError>, RangeMapError> {
     let SourceOriginInput::OpenBuffer {
         uri,
         expected_version,
@@ -75,18 +85,21 @@ pub fn lsp_range_from_open_buffer(
     if line_map.source() != normalized || loading_map != expected_map.as_ref() {
         return Err(RangeMapError::InvalidOpenBufferContext);
     }
-    let loaded = TextRange {
-        start: range.start,
-        end: range.end,
-    };
-    let original = match loading_map {
-        Some(map) => {
-            map.original_range_for_loaded(range.source_id, loaded)?
-                .original
-        }
-        None => loaded,
-    };
-    raw_lsp_range(text, original)
+    Ok(move |range: SourceRange| {
+        line_map.validate_range(range)?;
+        let loaded = TextRange {
+            start: range.start,
+            end: range.end,
+        };
+        let original = match loading_map {
+            Some(map) => {
+                map.original_range_for_loaded(range.source_id, loaded)?
+                    .original
+            }
+            None => loaded,
+        };
+        raw_lsp_range(text, original)
+    })
 }
 
 pub(crate) fn raw_lsp_range(text: &str, original: TextRange) -> Result<LspRange, RangeMapError> {

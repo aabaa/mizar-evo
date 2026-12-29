@@ -1576,7 +1576,17 @@ impl Server {
                             text: text.into(),
                         };
                         mizar_driver::BufferOutline::parse(&origin)
-                            .and_then(|outline| document_symbols(&outline, outline.declarations()))
+                            .and_then(|outline| {
+                                if outline.declarations().is_empty() {
+                                    return Some(Value::Array(Vec::new()));
+                                }
+                                let (lines, loading, origin) = outline.source();
+                                let project = crate::range_mapper::open_buffer_projector(
+                                    lines, loading, origin,
+                                )
+                                .ok()?;
+                                document_symbols(outline.declarations(), &project)
+                            })
                             .unwrap_or(Value::Null)
                     }
                     "textDocument/semanticTokens/full" => {
@@ -2263,15 +2273,13 @@ impl Server {
 }
 
 fn document_symbols(
-    outline: &mizar_driver::BufferOutline<'_>,
     declarations: &[mizar_driver::OutlineDeclaration],
+    project: &impl Fn(mizar_session::SourceRange) -> Result<crate::LspRange, crate::RangeMapError>,
 ) -> Option<Value> {
     use mizar_driver::OutlineKind::*;
 
-    let (lines, loading, origin) = outline.source();
-    let project = |span| {
-        let range =
-            crate::range_mapper::lsp_range_from_open_buffer(lines, loading, origin, span).ok()?;
+    let json_range = |span| {
+        let range = project(span).ok()?;
         Some(json!({
             "start": {"line":range.start.line, "character":range.start.character},
             "end": {"line":range.end.line, "character":range.end.character}
@@ -2296,10 +2304,10 @@ fn document_symbols(
         };
         let mut symbol = json!({
             "name":item.name, "kind":kind, "detail":detail,
-            "range":project(item.range)?, "selectionRange":project(item.selection)?
+            "range":json_range(item.range)?, "selectionRange":json_range(item.selection)?
         });
         if !item.children.is_empty() {
-            symbol["children"] = document_symbols(outline, &item.children)?;
+            symbol["children"] = document_symbols(&item.children, project)?;
         }
         symbols.push(symbol);
     }

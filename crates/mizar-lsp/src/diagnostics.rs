@@ -741,25 +741,29 @@ fn convert_index_with_non_range(
             return Err("diagnostic source is not an OpenBuffer".into());
         };
         let version = i32::try_from(*actual_version).map_err(|_| "diagnostic version overflow")?;
-        if by_source
-            .insert(loaded.source_id, (loaded, input, uri))
-            .is_some()
-            || by_uri.insert(uri, (version, Vec::new())).is_some()
-        {
-            return Err("duplicate diagnostic source or URI".into());
+        let duplicate = "duplicate diagnostic source or URI";
+        let std::collections::hash_map::Entry::Vacant(slot) = by_source.entry(loaded.source_id)
+        else {
+            return Err(duplicate.into());
+        };
+        if by_uri.insert(uri, (version, Vec::new())).is_some() {
+            return Err(duplicate.into());
         }
-        let eof = loaded.line_map.source().len();
-        crate::lsp_range_from_open_buffer(
+        let invalid_map = |error| format!("invalid diagnostic source map: {error:?}");
+        let project = crate::range_mapper::open_buffer_projector(
             &loaded.line_map,
             loaded.loading_map.as_ref(),
             &input.origin,
-            SourceRange {
-                source_id: loaded.source_id,
-                start: eof,
-                end: eof,
-            },
         )
-        .map_err(|error| format!("invalid diagnostic source map: {error:?}"))?;
+        .map_err(invalid_map)?;
+        let eof = loaded.line_map.source().len();
+        project(SourceRange {
+            source_id: loaded.source_id,
+            start: eof,
+            end: eof,
+        })
+        .map_err(invalid_map)?;
+        slot.insert((project, uri));
     }
     let convert_span = |span: &DiagnosticSpan| -> Result<(&String, Value), String> {
         if span.freshness() != SpanFreshness::Current {
@@ -783,16 +787,11 @@ fn convert_index_with_non_range(
             },
             _ => return Err("unsupported diagnostic anchor".into()),
         };
-        let (loaded, input, uri) = by_source
+        let (project, uri) = by_source
             .get(&range.source_id)
             .ok_or("unknown diagnostic source")?;
-        let range = crate::lsp_range_from_open_buffer(
-            &loaded.line_map,
-            loaded.loading_map.as_ref(),
-            &input.origin,
-            range,
-        )
-        .map_err(|error| format!("invalid diagnostic span: {error:?}"))?;
+        let range =
+            project(range).map_err(|error| format!("invalid diagnostic span: {error:?}"))?;
         Ok((
             uri,
             json!({"start": {"line": range.start.line, "character": range.start.character},
@@ -2456,6 +2455,71 @@ mod tests {
             };
             assert_eq!(text.as_ref(), expected_raw);
         }
+    }
+
+    #[test]
+    fn n2_coordinates_distinguish_equal_loaded_sources() {
+        let fixture = CapturedFixture::new(&[
+            ("file:///a.miz", "\u{feff}😀e\u{301}Q\r\n中\r🧭z\n", 3),
+            ("file:///b.miz", "😀e\u{301}Q\n中\r🧭z\r\n", 7),
+        ]);
+        assert_eq!(loaded_text(&fixture, 0), loaded_text(&fixture, 1));
+        let first = loaded_range(&fixture, 0, "Q");
+        let second = loaded_range(&fixture, 1, "Q");
+        let across = loaded_range(&fixture, 0, "Q\n中\r🧭");
+        let draft = syntax_draft(
+            fixture.snapshot(),
+            1,
+            "equal_loaded_sources",
+            "distinct raw positions",
+            DiagnosticSpan::primary(first, None).unwrap(),
+            vec![
+                DiagnosticSpan::secondary(second, None).unwrap(),
+                DiagnosticSpan::secondary(across, None).unwrap(),
+            ],
+            vec![],
+        );
+        let index = index(fixture.snapshot(), vec![draft]);
+        let notifications = convert_index(&index, &fixture.captured).unwrap();
+        let params = &notifications[0]["params"];
+        assert_eq!(params["uri"], fixture.uri(0));
+        assert_eq!(params["version"], 3);
+        let diagnostic = &params["diagnostics"][0];
+        assert_eq!(
+            diagnostic["range"],
+            json!({
+                "start":{"line":0,"character":5},"end":{"line":0,"character":6}
+            })
+        );
+        let related = &diagnostic["relatedInformation"];
+        assert_eq!(
+            related[0]["location"],
+            json!({"uri":fixture.uri(1),"range":{
+                "start":{"line":0,"character":4},"end":{"line":0,"character":5}
+            }})
+        );
+        assert_eq!(
+            related[1]["location"],
+            json!({"uri":fixture.uri(0),"range":{
+                "start":{"line":0,"character":5},"end":{"line":2,"character":2}
+            }})
+        );
+
+        let sources = fixture.captured.native_sources().unwrap();
+        let (_, loaded, input) = &sources[0];
+        let bind =
+            |map| crate::range_mapper::open_buffer_projector(&loaded.line_map, map, &input.origin);
+        let project = bind(loaded.loading_map.as_ref()).unwrap();
+        assert!(matches!(
+            project(second),
+            Err(crate::RangeMapError::SourceMap(
+                mizar_session::SourceMapError::UnknownSourceId { .. }
+            ))
+        ));
+        assert!(matches!(
+            bind(sources[1].1.loading_map.as_ref()),
+            Err(crate::RangeMapError::InvalidOpenBufferContext)
+        ));
     }
 
     #[test]

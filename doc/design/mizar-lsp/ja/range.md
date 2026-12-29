@@ -34,3 +34,7 @@ Session 正規化は維持する。
 も native map に従う。text と ID は変更しない。
 公開入力は算術的整合性のみを表し、実 source・URI/version・currentness の束縛と
 edit applicability の検査は引き続き snapshot bridge の責務である。
+
+`open_buffer_projector` は1回の読み取りで、対応する OpenBuffer とマップの組ごとに
+正規化の整合性を1回検査する。個々の範囲は毎回その LineMap で検査する。
+読み込み後のテキストが同じでも、異なるソースや読み取りの間で共有しない。
