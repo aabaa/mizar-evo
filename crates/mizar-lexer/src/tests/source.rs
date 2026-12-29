@@ -340,6 +340,58 @@ fn preprocess_map_records_removed_comments_and_synthetic_newlines() {
 }
 
 #[test]
+fn preprocess_map_preserves_removal_runs_in_segment_order_on_unordered_input() {
+    use SourcePreprocessMapSegment::{Original, RemovedComment, SyntheticWhitespace};
+
+    let span = SourceSpan::new;
+    let removed = |start| RemovedComment {
+        source: span(start, start + 2),
+        kind: CommentKind::MultiLine,
+    };
+    let map = crate::SourcePreprocessMap {
+        segments: vec![
+            Original {
+                lexical: span(4, 7),
+                source: span(30, 33),
+            },
+            removed(8),
+            removed(10),
+            SyntheticWhitespace {
+                lexical: span(2, 3),
+                anchor: span(12, 13),
+            },
+            removed(16),
+            removed(18),
+        ],
+    };
+    let project = |start, end| map.source_ranges_for_lexical(span(start, end));
+
+    // The next lexical start wins even when it precedes the previous end.
+    assert_eq!(
+        project(2, 2),
+        Some(vec![span(8, 10), span(10, 12), span(12, 13)])
+    );
+    assert_eq!(project(2, 3), Some(vec![span(12, 13)]));
+    // A trailing run instead shares the preceding end.
+    assert_eq!(
+        project(3, 3),
+        Some(vec![span(12, 13), span(16, 18), span(18, 20)])
+    );
+    assert_eq!(
+        project(1, 7),
+        Some(vec![
+            span(30, 33),
+            span(8, 10),
+            span(10, 12),
+            span(12, 13),
+            span(16, 18),
+            span(18, 20)
+        ])
+    );
+    assert_eq!(project(1, 8), None);
+}
+
+#[test]
 fn preprocess_map_maps_ranges_spanning_removed_comments() {
     let source = "alpha::= hidden =::beta";
     let preprocessed = preprocess_source_for_lexing(source);

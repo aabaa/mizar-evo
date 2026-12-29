@@ -316,8 +316,16 @@ impl SourcePreprocessMap {
         if lexical.start > lexical.end {
             return None;
         }
-        let source_len = self.lexical_len();
-        if lexical.end > source_len {
+        // A public map can be out of order. Any covering end witnesses the
+        // bound, usually the last non-comment segment of a produced map.
+        if lexical.end != 0
+            && !self
+                .segments
+                .iter()
+                .rev()
+                .filter_map(preprocess_segment_lexical_range)
+                .any(|range| range.end >= lexical.end)
+        {
             return None;
         }
         if lexical.start == lexical.end {
@@ -325,6 +333,7 @@ impl SourcePreprocessMap {
         }
 
         let mut ranges = Vec::new();
+        let mut removed_anchor = None;
         for (index, segment) in self.segments.iter().enumerate() {
             match segment {
                 SourcePreprocessMapSegment::Original {
@@ -343,10 +352,13 @@ impl SourcePreprocessMap {
                     );
                 }
                 SourcePreprocessMapSegment::RemovedComment { source, .. } => {
-                    let Some(anchor) = self.lexical_anchor_for_removed_comment(index) else {
+                    if lexical.end - lexical.start == 1 {
                         continue;
-                    };
-                    if lexical.start < anchor && anchor < lexical.end {
+                    }
+                    removed_anchor = self.lexical_anchor_for_removed_comment(index, removed_anchor);
+                    if removed_anchor
+                        .is_some_and(|anchor| lexical.start < anchor && anchor < lexical.end)
+                    {
                         push_mapped_source_range(&mut ranges, *source);
                     }
                 }
@@ -368,17 +380,9 @@ impl SourcePreprocessMap {
         }
     }
 
-    fn lexical_len(&self) -> SourcePos {
-        self.segments
-            .iter()
-            .filter_map(preprocess_segment_lexical_range)
-            .map(|range| range.end)
-            .max()
-            .unwrap_or(0)
-    }
-
     fn source_insertion_point_for_lexical(&self, offset: SourcePos) -> Option<Vec<SourceRange>> {
         let mut ranges = Vec::new();
+        let mut removed_anchor = None;
         for (index, segment) in self.segments.iter().enumerate() {
             match segment {
                 SourcePreprocessMapSegment::Original { lexical, source }
@@ -398,10 +402,11 @@ impl SourcePreprocessMap {
                 {
                     push_insertion_source_anchor(&mut ranges, *anchor);
                 }
-                SourcePreprocessMapSegment::RemovedComment { source, .. }
-                    if self.lexical_anchor_for_removed_comment(index) == Some(offset) =>
-                {
-                    push_insertion_source_anchor(&mut ranges, *source);
+                SourcePreprocessMapSegment::RemovedComment { source, .. } => {
+                    removed_anchor = self.lexical_anchor_for_removed_comment(index, removed_anchor);
+                    if removed_anchor == Some(offset) {
+                        push_insertion_source_anchor(&mut ranges, *source);
+                    }
                 }
                 _ => {}
             }
@@ -412,12 +417,20 @@ impl SourcePreprocessMap {
         (!ranges.is_empty()).then_some(ranges)
     }
 
-    fn lexical_anchor_for_removed_comment(&self, index: usize) -> Option<SourcePos> {
-        let previous = self.segments[..index]
-            .iter()
-            .rev()
-            .find_map(preprocess_segment_lexical_range)
-            .map(|range| range.end);
+    fn lexical_anchor_for_removed_comment(
+        &self,
+        index: usize,
+        last_anchor: Option<SourcePos>,
+    ) -> Option<SourcePos> {
+        // Consecutive removals share the next lexical start, or the previous
+        // end at EOF. Only the first in each run needs to search ahead.
+        let previous = if index == 0 {
+            None
+        } else if let Some(range) = preprocess_segment_lexical_range(&self.segments[index - 1]) {
+            Some(range.end)
+        } else {
+            return last_anchor;
+        };
         let next = self.segments[index + 1..]
             .iter()
             .find_map(preprocess_segment_lexical_range)
