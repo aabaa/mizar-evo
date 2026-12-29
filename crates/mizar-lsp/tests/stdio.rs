@@ -1232,6 +1232,113 @@ fn offline_doc_follows_forwarded_owner() {
     assert!(!root.join("artifacts").exists() && !root.join("target").exists());
 }
 
+#[test]
+fn offline_doc_indexes_mixed_qualified_paths_per_consumer() {
+    let root = std::env::temp_dir().join(format!(
+        "mizar-doc-gazette-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, value, extra) in [
+        (
+            "",
+            "gazette",
+            "0.2.0",
+            7,
+            "[workspace]\nexclude=['past','recent']\n[dependencies]\nprior={package='gazetteer',path='past'}\nlatest={package='gazetteer',path='recent'}",
+        ),
+        ("past", "gazetteer", "1.3.0", 8, ""),
+        ("recent", "gazetteer", "2.5.0", 9, ""),
+    ] {
+        let package = root.join(dir);
+        let src = package.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        let role = if dir.is_empty() { "theorem" } else { "lemma" };
+        let entries = format!(
+            "private {role} Shroud: 1 = 1 proof thus 1 = 1; end;\n\
+             public {role} Mark: {value} = {value} proof thus {value} = {value}; end;\n"
+        );
+        fs::write(src.join("entries.miz"), entries).unwrap();
+    }
+    let lock = "version = 4
+[[package]]
+name='gazette'
+version='0.2.0'
+dependencies=['gazetteer 1.3.0','gazetteer 2.5.0']
+[[package]]
+name='gazetteer'
+version='1.3.0'
+[[package]]
+name='gazetteer'
+version='2.5.0'
+";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    for (module, first, last) in [("east", "prior", "latest"), ("west", "latest", "prior")] {
+        fs::write(
+            root.join(format!("src/{module}.miz")),
+            format!(
+                "import {last}.entries as Zenith, .entries as Home, {first}.entries as Aster;\n\
+                 ::: `Home.Mark` [first](Aster.Mark) `Mark` `Home.Shroud` `Home.mark`\n\
+                 :::\n::: @see Zenith.Mark\npublic theorem Guide: 7 = 7 by Home.Mark;\n"
+            ),
+        )
+        .unwrap();
+    }
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let past = ("past/", "gazetteer 1.3.0", "lemma", 8);
+    let recent = ("recent/", "gazetteer 2.5.0", "lemma", 9);
+    let home = ("", "gazette 0.2.0", "theorem", 7);
+    for (module, first, last) in [("east", past, recent), ("west", recent, past)] {
+        let section = page
+            .split_once(&format!("<section id=\"{module}\">"))
+            .unwrap()
+            .1
+            .split_once("</section>")
+            .unwrap()
+            .0;
+        let mut rows = section
+            .lines()
+            .filter(|line| line.starts_with("<p>Imported "));
+        for (access, display, (dir, owner, role, value)) in [
+            ("Aster.Mark", "first", first),
+            ("Home.Mark", "<code>Home.Mark</code>", home),
+            ("Zenith.Mark", "Zenith.Mark", last),
+        ] {
+            let file = format!("{dir}src/entries.miz");
+            assert_eq!(
+                rows.next().unwrap(),
+                format!(
+                    "<p>Imported <a href=\"../{file}\">{access}</a> from {owner} · entries<br><code>{role} Mark : {value} = {value}</code> · Source: {file}:2</p>"
+                )
+            );
+            assert!(
+                section.contains(&format!("<a href=\"../{file}\">{display}</a>")),
+                "{section}"
+            );
+        }
+        assert!(rows.next().is_none());
+        assert_eq!(section.matches("<a ").count(), 7, "{section}");
+        assert!(
+            section.contains("<code>Mark</code> <code>Home.Shroud</code> <code>Home.mark</code>")
+        );
+    }
+    assert!(!page.contains("lemma Shroud") && !page.contains("theorem Shroud"));
+    assert!(page.contains("Verification: unknown") && page.contains("Used by: unavailable"));
+}
+
 // EN §§12, 23, 24.1–2. Cargo edges, local bindings and original owners differ.
 fn comment_workspace() -> (PathBuf, &'static str, &'static str) {
     let root = std::env::temp_dir().join(format!(

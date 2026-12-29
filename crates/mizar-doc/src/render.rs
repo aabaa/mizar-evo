@@ -138,13 +138,13 @@ pub fn source_documentation(
             imports = graph
                 .source_leaf_imports()
                 .ok_or("unsupported source imports")?;
-            for (_, target, item, access) in imports
+            let mut visible = imports
                 .visible_symbols()
-                .ok_or("unavailable source imports")?
-            {
-                if target.package_id == owner.package_id {
-                    continue;
-                }
+                .ok_or("unavailable source imports")?;
+            // Index the consumer's complete visible paths, including sibling modules.
+            // Import order is not a lookup priority.
+            visible.sort_by(|a, b| a.3.cmp(&b.3));
+            for (_, target, item, access) in visible {
                 let (key, leaf) = locked
                     .packages()
                     .iter()
