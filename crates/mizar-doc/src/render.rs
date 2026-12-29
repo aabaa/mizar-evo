@@ -1,6 +1,11 @@
 //! Isolated documentation fragments and local asset readiness.
 
-use std::{collections::BTreeMap, fmt::Write, ops::Range, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    ops::Range,
+    path::Path,
+};
 
 use mizar_artifact::{
     manifest::PackageIdentity, module_summary::ModuleSummaryIdentity, store::CanonicalJson,
@@ -57,6 +62,8 @@ pub fn source_documentation(
         "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
     );
     let mut body = String::new();
+    let mut declarations = BTreeMap::new();
+    let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     for graph in modules {
         let summary = graph.summary();
         let owner = &summary.module;
@@ -93,7 +100,7 @@ pub fn source_documentation(
                     && label.source_range == item.source_range
                     && label.visibility == item.visibility
             });
-            let heading = match (labels.next(), labels.next()) {
+            let (heading, name) = match (labels.next(), labels.next()) {
                 (Some(label), None) => {
                     let href =
                         encode_doc_href(&format!("../{}", source.normalized_path.as_str()), None);
@@ -101,9 +108,20 @@ pub fn source_documentation(
                         .entry((graph.entry().clone(), label.label.clone()))
                         .and_modify(|target| *target = None)
                         .or_insert(Some(href));
-                    format!("{} {}", item.declaration_kind, label.label)
+                    (
+                        format!("{} {}", item.declaration_kind, label.label),
+                        label.label.clone(),
+                    )
                 }
-                _ => item.declaration_kind.clone(),
+                _ => {
+                    // Display the local public spelling without exposing Cargo's disk identity.
+                    let prefix = format!("{}::{}::", owner.package_id, owner.module_path);
+                    let name = item
+                        .fully_qualified_name
+                        .strip_prefix(&prefix)
+                        .unwrap_or(&item.rendered_signature);
+                    (item.declaration_kind.clone(), name.to_owned())
+                }
             };
             rows.push((
                 graph.entry().clone(),
@@ -111,6 +129,7 @@ pub fn source_documentation(
                 item,
                 source.normalized_path.as_str(),
                 heading,
+                name,
                 None,
             ));
         }
@@ -118,19 +137,16 @@ pub fn source_documentation(
         let external = summaries
             .iter()
             .any(|s| s.module.package_id != owner.package_id && s.module.package_version.is_some());
-        let sibling_notes = summaries
+        let sibling = summaries
             .iter()
-            .any(|s| s.module.package_id == owner.package_id)
-            && graph
-                .source_comments(graph.entry())
-                .is_some_and(|w| !w.comments().is_empty());
-        let imports = if external || sibling_notes {
+            .any(|s| s.module.package_id == owner.package_id);
+        let imports = if external || sibling {
             graph.documentation_leaf_imports()
         } else {
             None
         };
         // Only external imports require a listing. Without a complete view,
-        // sibling-only notes keep their text but gain no import links.
+        // sibling-only modules keep their declarations but gain no access paths.
         if external && imports.is_none() {
             return Err("unsupported source imports".into());
         }
@@ -154,7 +170,7 @@ pub fn source_documentation(
             // Index the consumer's complete visible paths, including sibling modules.
             // Import order is not a lookup priority.
             visible.sort_by(|a, b| a.3.cmp(&b.3));
-            for (_, target, item, access) in visible {
+            for (binding, target, item, access) in visible {
                 let (key, leaf) = locked
                     .packages()
                     .iter()
@@ -187,10 +203,20 @@ pub fn source_documentation(
                 let link = encode_doc_href(&format!("../{path}"), None);
                 // Resolver pairs each source theorem with its actual declared label.
                 // The consumer alias is not in scope inside the original owner's comment.
-                let label = access.last().ok_or("missing source access path")?;
+                let label = access.last().ok_or("missing source access path")?.clone();
                 links.insert((id.clone(), label.clone()), Some(link.clone()));
                 let access = access.join(".");
                 links.insert((graph.entry().clone(), access.clone()), Some(link));
+                let via = if binding.target() == &id {
+                    String::new()
+                } else {
+                    let relay = escape(binding.target().path().as_str(), true);
+                    format!(" (re-export via {relay})")
+                };
+                paths
+                    .entry((target.clone(), item.source_range))
+                    .or_default()
+                    .insert((module.clone(), escape(&access, true), via));
                 if !external {
                     continue;
                 }
@@ -200,11 +226,11 @@ pub fn source_documentation(
                     key.version,
                     escape(&target.module_path, true)
                 );
-                rows.push((id, unit, item, path, access, Some(from)));
+                rows.push((id, unit, item, path, access, label, Some((target, from))));
             }
         }
         let mut original_lines = std::collections::HashMap::new();
-        for (id, source, item, path, heading, from) in rows {
+        for (id, source, item, path, heading, name, from) in rows {
             // Resolver shells and comment boundaries share the loaded frame.
             // Only the displayed coordinates refer to the original file.
             let loaded = TextRange {
@@ -240,7 +266,25 @@ pub fn source_documentation(
             let heading = escape(&heading, true);
             let signature = escape(&item.rendered_signature, true);
             let path = escape(path, true);
-            if let Some(from) = from {
+            // Local and replayed symbols have different opaque IDs. Within this
+            // snapshot the owning module and original shell identify the declaration.
+            let mut indexed = false;
+            if from.is_none() || id.package() != graph.entry().package() {
+                let (target, display) = match &from {
+                    Some((target, display)) => (*target, display.clone()),
+                    None => (owner, format!("{title} · {module}")),
+                };
+                let anchor = format!("source-{}", declarations.len());
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    declarations.entry((target.clone(), item.source_range))
+                {
+                    writeln!(body, "<div id=\"{anchor}\">").unwrap();
+                    let kind = escape(&item.declaration_kind, true);
+                    entry.insert((name, anchor, format!("{kind} · {display} · {path}:{line}")));
+                    indexed = true;
+                }
+            }
+            if let Some((_, from)) = from {
                 writeln!(body, "<p>Imported <a href=\"{link}\">{heading}</a> from {from}<br><code>{signature}</code> · Source: {path}:{line}</p>").unwrap();
             } else {
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre><a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
@@ -256,10 +300,30 @@ pub fn source_documentation(
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
             }
+            if indexed {
+                body.push_str("</div>\n");
+            }
         }
         body.push_str("</section>\n");
     }
-    Ok(format!("{page}</ul></nav>\n{body}</html>\n"))
+    page.push_str("</ul></nav>\n<h2>Declaration index</h2>\n<p>Use browser Find for a name or access path. Only available import paths are shown. Actual usage: unavailable.</p>\n<ul>\n");
+    let mut entries: Vec<_> = declarations.into_iter().collect();
+    entries.sort_by(|(_, a), (_, b)| a.0.cmp(&b.0));
+    for (origin, (name, anchor, description)) in entries {
+        let name = escape(&name, true);
+        write!(page, "<li><a href=\"#{anchor}\">{name}</a> · {description}").unwrap();
+        if let Some(accesses) = paths.remove(&origin) {
+            for (consumer, access, via) in accesses {
+                write!(
+                    page,
+                    "<br>In {consumer}: <a href=\"#{anchor}\">{access}</a>{via}"
+                )
+                .unwrap();
+            }
+        }
+        page.push_str("</li>\n");
+    }
+    Ok(format!("{page}</ul>\n{body}</html>\n"))
 }
 
 /// Composes complete selected-publication search data with canonical version-1 bytes.
