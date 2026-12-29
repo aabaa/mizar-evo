@@ -655,6 +655,35 @@ fn interactive_stdio_preserves_lifecycle_and_silent_unicode_document_notificatio
     assert!(errors.is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn framed_semantic_tokens_keep_dense_comment_boundaries_and_raw_columns() {
+    let mut process = Process::new(&["lsp".into()], false);
+    process.initialize(Value::Null);
+    let uri = "untitled:FoxFerry.miz";
+    let text = "theorem::=🦊=::17 :: 星\r\n::=舟\r🌊=::for X\n".repeat(128);
+    for message in [
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":text}}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}}),
+    ] {
+        process.send(&frame(message));
+    }
+    // The inline comment occupies eight UTF-16 units. The block splits at
+    // lone CR and its closing line occupies five units before 'for'.
+    let mut data = Vec::new();
+    for i in 0..128 {
+        data.extend([i32::from(i != 0), 0, 7, 0, 0]);
+        data.extend([0, 7, 8, 3, 0, 0, 8, 2, 2, 0, 0, 3, 4, 3, 0]);
+        data.extend([1, 0, 4, 3, 0, 1, 0, 5, 3, 0, 0, 5, 3, 0, 0]);
+    }
+    assert_eq!(
+        process.response(),
+        json!({"jsonrpc":"2.0","id":2,"result":{"data":data}})
+    );
+    process.shutdown();
+}
+
 #[test]
 fn buffer_outline_stdio_reprojects_equal_text_and_survives_unsaved_recovery() {
     let mut process = Process::new(&["lsp".into()], false);

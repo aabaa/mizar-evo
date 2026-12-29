@@ -176,6 +176,40 @@ theorem"#,
 }
 
 #[test]
+fn ordered_token_projection_matches_whole_map_for_every_interval() {
+    use mizar_lexer::{SourceSpan, preprocess_source_for_lexing};
+
+    for text in [
+        ":: only",
+        "::=a=::::=b=::for::=🌙=::17 ::=x=::::=y=:: end:: tail",
+        "1::=a\n\nb=::2 ::: doc\n3::=unfinished\n",
+    ] {
+        let source = preprocess_source_for_lexing(text);
+        let len = source.lexical_text.len();
+        let mut map = source.preprocess_map;
+        for reversed in [false, true] {
+            if reversed {
+                map.segments.reverse();
+            }
+            let mut project = super::semantic_token_projection(&map);
+            for start in 0..=len {
+                for end in start..=len + 1 {
+                    let span = SourceSpan::new(start, end);
+                    assert_eq!(
+                        project(span),
+                        map.source_ranges_for_lexical(span),
+                        "{text:?} {span:?} reversed={reversed}"
+                    );
+                }
+            }
+            // A backwards query must still see the prefix the cursor passed.
+            let whole = SourceSpan::new(0, len);
+            assert_eq!(project(whole), map.source_ranges_for_lexical(whole));
+        }
+    }
+}
+
+#[test]
 fn comments_unicode_bom_and_mixed_raw_newlines_use_utf16_coordinates() {
     let mut server = Server::default();
     initialize(&mut server);
