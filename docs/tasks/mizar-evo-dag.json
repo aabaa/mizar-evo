@@ -296,7 +296,14 @@
     {"id":"CHECK231","kind":"unit","title":"#231 既存成果と未達の照合","priority":"P1","order":294,"source":"https://github.com/aabaa/mizar-evo/issues/231"},
     {"id":"MERGED-238","kind":"unit","title":"#238 の統合確認","priority":"P1","order":295,"source":"https://github.com/aabaa/mizar-evo/pull/238"},
     {"id":"MERGED-240","kind":"unit","title":"#240 の統合確認","priority":"P1","order":296,"source":"https://github.com/aabaa/mizar-evo/pull/240"},
-    {"id":"MERGED-178","kind":"unit","title":"#178 の統合確認","priority":"P1","order":297,"source":"https://github.com/aabaa/mizar-evo/pull/178"}
+    {"id":"MERGED-178","kind":"unit","title":"#178 の統合確認","priority":"P1","order":297,"source":"https://github.com/aabaa/mizar-evo/pull/178"},
+    {"id":"TD-GATE-LOG","kind":"unit","title":"Gate8保存ログの完全名・個別結果・終了値照合","priority":"P1","order":298,"source":"https://github.com/aabaa/mizar-evo/issues/373"},
+    {"id":"TD-GATE-PRE","kind":"unit","title":"正式検査と重複しない事前検査の切り分け","priority":"P1","order":299,"source":"https://github.com/aabaa/mizar-evo/issues/373"},
+    {"id":"TD-GATE-CHECK","kind":"unit","title":"事前検査と保存ログ照合の独立検収","priority":"P1","order":300,"source":"https://github.com/aabaa/mizar-evo/issues/373"},
+    {"id":"TD-VIEW","kind":"unit","title":"CargoとBuildが同一原本を共有できる条件の調査","priority":"P1","order":301,"source":"https://github.com/aabaa/mizar-evo/issues/374#issuecomment-8201610883"},
+    {"id":"TD-INPUT","kind":"unit","title":"全memberの選択根拠と除外根拠の保持","priority":"P1","order":302,"source":"https://github.com/aabaa/mizar-evo/issues/374"},
+    {"id":"TD-FRESH","kind":"unit","title":"除外memberの初回追加を含む失効と再公開","priority":"P1","order":303,"source":"https://github.com/aabaa/mizar-evo/issues/374"},
+    {"id":"TD-LSP-RANGE","kind":"unit","title":"複数参照位置の原文単位の座標変換","priority":"P2","order":304,"source":"https://github.com/aabaa/mizar-evo/issues/375"}
   ],
   "edges": [
     {"from":"PLAN.I","to":"PLAN.F","type":"depends_on"},
@@ -967,6 +974,10 @@
     {"from":"D12C","to":"MERGED-178","type":"depends_on"},
     {"from":"MERGED-238","to":"P2a","type":"depends_on"},
     {"from":"MERGED-240","to":"A3","type":"depends_on"},
-    {"from":"MERGED-178","to":"D12B","type":"depends_on"}
+    {"from":"MERGED-178","to":"D12B","type":"depends_on"},
+    {"from":"TD-GATE-CHECK","to":"TD-GATE-LOG","type":"depends_on"},
+    {"from":"TD-GATE-CHECK","to":"TD-GATE-PRE","type":"depends_on"},
+    {"from":"TD-INPUT","to":"TD-VIEW","type":"depends_on"},
+    {"from":"TD-FRESH","to":"TD-INPUT","type":"depends_on"}
   ]
 }
