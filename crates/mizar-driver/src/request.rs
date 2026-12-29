@@ -377,6 +377,19 @@ impl ImportedDefinitions {
             .iter()
             .map(|(root, _)| root.join("src"))
             .collect::<Vec<_>>();
+        // A Rust-only root can gain its first caller without Cargo edits.
+        // Build scans src recursively, so an indexed file beneath an omitted
+        // root proves it is virtual. An empty nested member does not.
+        let root_src = self.workspace.0.join("src");
+        if !directories.contains(&root_src)
+            && !expected.keys().any(|path| path.starts_with(&root_src))
+        {
+            match root_src.symlink_metadata() {
+                Ok(_) => directories.push(root_src),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+        }
         while let Some(dir) = directories.pop() {
             if !dir.symlink_metadata().ok()?.is_dir() || dir.canonicalize().ok()? != dir {
                 return None;

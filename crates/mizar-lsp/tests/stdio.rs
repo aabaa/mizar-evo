@@ -3210,3 +3210,114 @@ fn sibling_index_and_references_share_the_raw_owner() {
     );
     editor.shutdown();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn n15_first_root_caller_invalidates_member_references() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("observer");
+    let uri = |path: &str| format!("file://{}", root.join(path).display());
+    let north = uri("north/src/beacon.miz");
+    let south = uri("south/src/beacon.miz");
+    let owner = "theorem Signal: 0 = 0 proof thus 0 = 0; end;\ntheorem Local: 0 = 0 by Signal;\n";
+    let manifest = "[package]\nname='observer'\nversion='0.1.0'\nedition='2024'\n\
+                    [workspace]\nmembers=['north','south','src/empty']\n\
+                    [dependencies]\nnorth={path='north'}\nsouth={path='south'}\n";
+    let edition = "[package.metadata.mizar]\nedition='2026'\n";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='empty'\nversion='0.1.0'\n\
+         [[package]]\nname='north'\nversion='0.1.0'\n\
+         [[package]]\nname='observer'\nversion='0.1.0'\ndependencies=['north','south']\n\
+         [[package]]\nname='south'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    // An indexed member under src need not own any Mizar sources yet.
+    for (dir, name) in [
+        ("north", "north"),
+        ("south", "south"),
+        ("src/empty", "empty"),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n{edition}"),
+        )
+        .unwrap();
+        if name != "empty" {
+            fs::write(package.join("src/beacon.miz"), owner).unwrap();
+        }
+    }
+    editor.initialize(json!(format!("file://{}", root.display())));
+    for uri in [&north, &south] {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":owner}
+            }}),
+        ));
+    }
+    editor.assert_silent();
+    for uri in [&north, &south] {
+        let local = reference_location(uri, 1, 24, 30);
+        assert_eq!(
+            reference_result(&mut editor, uri, 0, 8, false),
+            json!([local])
+        );
+        assert_eq!(
+            reference_result(&mut editor, uri, 0, 8, true),
+            json!([reference_location(uri, 0, 8, 14), local])
+        );
+    }
+
+    // The first Mizar source in the root changes the selection without a Cargo edit.
+    let caller = root.join("src/caller.miz");
+    let qualified = "import north.beacon as N;\ntheorem Caller: 0 = 0 by N.Signal;\n";
+    fs::write(&caller, qualified).unwrap();
+    for uri in [&north, &south] {
+        assert_eq!(reference_result(&mut editor, uri, 0, 8, false), Value::Null);
+    }
+    for version in 2..=5 {
+        match version {
+            2 => {} // The default root edition still lacks a complete projection.
+            3 => fs::write(root.join("Cargo.toml"), format!("{manifest}{edition}")).unwrap(),
+            4 => fs::write(
+                &caller,
+                "import north.beacon as N, south.beacon as S;\ntheorem Caller: 0 = 0 by Signal;\n",
+            )
+            .unwrap(),
+            _ => fs::write(&caller, qualified).unwrap(),
+        }
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":north,"version":version},"contentChanges":[{"text":owner}]
+            }}),
+        ));
+        editor.assert_silent();
+        if version == 2 || version == 4 {
+            for uri in [&north, &south] {
+                assert_eq!(reference_result(&mut editor, uri, 0, 8, true), Value::Null);
+            }
+            continue;
+        }
+        let local = reference_location(&north, 1, 24, 30);
+        let remote = reference_location(&uri("src/caller.miz"), 1, 25, 33);
+        assert_eq!(
+            reference_result(&mut editor, &north, 0, 8, false),
+            json!([local, remote])
+        );
+        assert_eq!(
+            reference_result(&mut editor, &north, 0, 8, true),
+            json!([reference_location(&north, 0, 8, 14), local, remote])
+        );
+        assert_eq!(
+            reference_result(&mut editor, &south, 0, 8, false),
+            json!([reference_location(&south, 1, 24, 30)])
+        );
+    }
+    editor.shutdown();
+}

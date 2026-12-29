@@ -87,6 +87,11 @@ Normalize bound variables by position. In each definition fingerprint, replace
 applications with the original module and package, checked fingerprint and
 ordered arguments before sorting enumeration elements. Ordinary imports add no API rows. Retain private dependencies but pair only
 public rows. Refuse unsupported declarations or missing evidence.
+For an explicit re-export reaching the virtual `core`, pair the module and
+its `in` predicate once per exporting module. Resolve supplies the TG digest
+in the prelude summary's source hash. Authenticate the declaration against
+that digest and fingerprint its edition, digest, module and selector.
+Aliases only provide access paths. Real modules named `core` retain their locked origins.
 Report structural changes, edition increases and short bumps under §22.6.6.
 Only `--check` gates an insufficient increment. Exercise both output modes,
 edited versions, unresolved graphs and policy failures in CLI process tests.
