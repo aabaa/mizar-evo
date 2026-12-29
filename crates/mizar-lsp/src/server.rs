@@ -9010,6 +9010,72 @@ mod native_payload_producer_tests {
     }
 
     #[test]
+    fn source_load_replacement_retires_versioned_export_actions() {
+        use super::genuine_source_load_diagnostic_host_tests::{source_load_capture, submit};
+
+        let mut fixture = RegistryFixture::new();
+        enable_native_action_capabilities(&mut fixture);
+        fixture.driver = fixture.frontend_only_driver();
+        let uri = fixture.sources[0].2.clone();
+        let leaf = fixture.sources[1].2.clone();
+        let prefix = "export Orbit ::=🪐e\u{301}=:: ";
+        fixture.did_change_text(&uri, 17, format!(":: 星\r\n{prefix}theorem Transit;"));
+        let capture = fixture.capture();
+        submit(&mut fixture, capture);
+        let (diagnostic, local, command) = native_actions(&mut fixture, &uri);
+        let column = prefix.encode_utf16().count();
+        let point = json!({"line":1,"character":column});
+        assert_eq!(
+            diagnostic["range"],
+            json!({"start":point,"end":{"line":1,"character":column + "theorem".len()}})
+        );
+        assert_eq!(
+            resolve(&mut fixture, &local, 21)["edit"]["documentChanges"],
+            json!([{"textDocument":{"uri":uri,"version":17},
+                "edits":[{"range":{"start":point,"end":point},"newText":";"}]}])
+        );
+        let operation = resolve(&mut fixture, &command, 22)["command"].clone();
+        let request = |fixture: &mut RegistryFixture, id: u64, method: &str, params: Value| {
+            fixture
+                .server
+                .handle_message_with_diagnostic_commands(
+                    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+                    &fixture.driver,
+                    &fixture.snapshots,
+                    &|| false,
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            request(
+                &mut fixture,
+                23,
+                "workspace/executeCommand",
+                operation.clone()
+            )["result"]["status"],
+            "available"
+        );
+
+        fixture.did_change_text(&leaf, 8, ":: revised orbit chart 🌐\n".to_owned());
+        let capture = source_load_capture(&mut fixture, "src/ephemeris.miz", "Ephemeris");
+        assert!(matches!(
+            submit(&mut fixture, capture).status,
+            mizar_driver::driver::DriverSubmissionStatus::SourceLoadFailed
+        ));
+        let responses = [
+            request(&mut fixture, 24, "codeAction/resolve", local),
+            request(&mut fixture, 25, "codeAction/resolve", command),
+            request(&mut fixture, 26, "workspace/executeCommand", operation),
+        ];
+        assert_eq!(
+            responses.each_ref().map(|reply| &reply["error"]["code"]),
+            [&json!(-32801); 3],
+            "{responses:?}"
+        );
+        assert_eq!(code_actions(&mut fixture, &uri, 27), json!([]));
+    }
+
+    #[test]
     fn stale_genuine_payload_refuses_actions_but_retains_original_explanation() {
         for transition in [
             "version-only",
