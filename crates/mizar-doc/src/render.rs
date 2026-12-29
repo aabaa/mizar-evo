@@ -84,7 +84,6 @@ pub fn source_documentation(
             .ok_or("incomplete public source inventory")?;
         let mut rows = Vec::new();
         let mut links = std::collections::HashMap::new();
-        let imports;
         for item in exports {
             if item.visibility != "public" || item.proof_status.is_some() {
                 return Err("unsupported source export".into());
@@ -116,12 +115,27 @@ pub fn source_documentation(
                 None,
             ));
         }
-        if graph
-            .imports()
-            .summaries()
+        let summaries = graph.imports().summaries();
+        let external = summaries
             .iter()
-            .any(|s| s.module.package_id != owner.package_id && s.module.package_version.is_some())
-        {
+            .any(|s| s.module.package_id != owner.package_id && s.module.package_version.is_some());
+        let sibling_notes = summaries
+            .iter()
+            .any(|s| s.module.package_id == owner.package_id)
+            && graph
+                .source_comments(graph.entry())
+                .is_some_and(|w| !w.comments().is_empty());
+        let imports = if external || sibling_notes {
+            graph.source_leaf_imports()
+        } else {
+            None
+        };
+        // Only external imports require a listing. Without a complete view,
+        // sibling-only notes keep their text but gain no import links.
+        if external && imports.is_none() {
+            return Err("unsupported source imports".into());
+        }
+        if let Some(imports) = &imports {
             let root = source
                 .file_path
                 .ancestors()
@@ -135,9 +149,6 @@ pub fn source_documentation(
                 &WorkspaceRoot::new(root.to_str().ok_or("invalid source root")?),
                 None,
             )?;
-            imports = graph
-                .source_leaf_imports()
-                .ok_or("unsupported source imports")?;
             let mut visible = imports
                 .visible_symbols()
                 .ok_or("unavailable source imports")?;
@@ -182,6 +193,9 @@ pub fn source_documentation(
                 links.insert((id.clone(), label.clone()), Some(link.clone()));
                 let access = access.join(".");
                 links.insert((graph.entry().clone(), access.clone()), Some(link));
+                if !external {
+                    continue;
+                }
                 let from = format!(
                     "{} {} · {}",
                     escape(&key.name, true),
