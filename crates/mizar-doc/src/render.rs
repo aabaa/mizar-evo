@@ -70,7 +70,6 @@ pub fn source_documentation(
             || owner.module_path != source.module_path.as_str()
             || owner.language_edition != source.edition.as_str()
             || summary.source_hash != source.source_hash
-            || source.loading_map.is_some()
             || !summary.reexports.is_empty()
         {
             return Err("unsupported source documentation binding".into());
@@ -126,7 +125,7 @@ pub fn source_documentation(
                 .source_comments(graph.entry())
                 .is_some_and(|w| !w.comments().is_empty());
         let imports = if external || sibling_notes {
-            graph.source_leaf_imports()
+            graph.documentation_leaf_imports()
         } else {
             None
         };
@@ -174,7 +173,6 @@ pub fn source_documentation(
                     || target.package_version.as_deref() != Some(&key.version.to_string())
                     || target.language_edition != unit.edition.as_str()
                     || leaf.root.join(unit.normalized_path.as_str()) != unit.file_path
-                    || unit.loading_map.is_some()
                     || item.visibility != "public"
                     || item.proof_status.is_some()
                 {
@@ -205,15 +203,36 @@ pub fn source_documentation(
                 rows.push((id, unit, item, path, access, Some(from)));
             }
         }
+        let mut original_lines = std::collections::HashMap::new();
         for (id, source, item, path, heading, from) in rows {
-            let start = usize::try_from(item.source_range.start_byte)
-                .map_err(|_| "invalid source start")?;
-            let end =
-                usize::try_from(item.source_range.end_byte).map_err(|_| "invalid source end")?;
-            validate_coordinate_range(&source.source_text, TextRange { start, end })
+            // Resolver shells and comment boundaries share the loaded frame.
+            // Only the displayed coordinates refer to the original file.
+            let loaded = TextRange {
+                start: usize::try_from(item.source_range.start_byte)
+                    .map_err(|_| "invalid source start")?,
+                end: usize::try_from(item.source_range.end_byte)
+                    .map_err(|_| "invalid source end")?,
+            };
+            validate_coordinate_range(&source.source_text, loaded)
                 .map_err(|_| "invalid declaration range")?;
-            let line = source
-                .line_map
+            let (original, lines) = if let Some(map) = &source.loading_map {
+                let witness = graph.source_comments(&id).ok_or("missing source witness")?;
+                let raw = witness.original_text();
+                let original = map
+                    .original_range_for_loaded(source.source_id, loaded)
+                    .map_err(|_| "invalid source projection")?
+                    .original;
+                validate_coordinate_range(raw, original)
+                    .map_err(|_| "invalid original declaration range")?;
+                let lines = original_lines
+                    .entry(source.source_id)
+                    .or_insert_with(|| mizar_session::LineMap::new(source.source_id, raw));
+                (original, &*lines)
+            } else {
+                (loaded, &source.line_map)
+            };
+            let TextRange { start, end } = original;
+            let line = lines
                 .line_column_for_source(source.source_id, start)
                 .map_err(|_| "invalid declaration line")?
                 .line;
@@ -227,8 +246,7 @@ pub fn source_documentation(
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre><a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
             if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
-                && let Some(lines) =
-                    crate::comments::source_lines(graph, &id, TextRange { start, end })
+                && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
             {
                 let block = MarkdownBlock::from_source_lines(lines);
                 let html = block

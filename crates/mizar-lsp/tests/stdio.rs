@@ -1100,6 +1100,170 @@ fn actual_output_failure_and_unwritable_stderr_exit_without_panicking() {
 }
 
 #[test]
+fn offline_doc_projects_original_locked_declarations() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-glaze-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (path, name, extra) in [
+        (
+            "",
+            "glazeworks",
+            "[workspace]\n[dependencies]\nhues={package='pigment',path='kiln #7'}",
+        ),
+        ("kiln #7", "pigment", ""),
+    ] {
+        let dir = root.join(path);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='1.2.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='glazeworks'\nversion='1.2.0'\ndependencies=['pigment']\n[[package]]\nname='pigment'\nversion='1.2.0'\n";
+    let bom = "\u{feff}theorem Opal: 1 = 1;\n";
+    let crlf = "private theorem Clay: 2 = 2;\r\n::: 焼成 **bleu**\r\npublic theorem Cobalt:\r\n  2 = 2 by Clay;\r\n";
+    let both = "\u{feff}import hues.tint as Dye;\r\n::: 釉薬 [色](Dye.Ochre)\r\npublic theorem Enamel: 0 = 0 by Dye.Ochre;\r\n";
+    let leaf = "\u{feff}::: module prose\r\nprivate theorem Chalk: 0 = 0 proof thus 0 = 0; end;\r\n::: 顔料 `Ochre` and `Dye.Ochre`\r\npublic theorem Ochre: 0 = 0 proof thus 0 = 0 by Chalk; end;\r\n";
+    let inputs = [
+        ("Cargo.lock", lock),
+        ("src/opal.miz", bom),
+        ("src/blue.miz", crlf),
+        ("src/tint.miz", both),
+        ("kiln #7/src/tint.miz", leaf),
+    ];
+    for (path, raw) in inputs {
+        fs::write(root.join(path), raw).unwrap();
+    }
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    for (raw, name, location) in [
+        (bom, "Opal", "opal.miz:1"),
+        (crlf, "Cobalt", "blue.miz:3"),
+        (both, "Enamel", "tint.miz:3"),
+    ] {
+        let start = raw.find(&format!("theorem {name}")).unwrap();
+        let end = raw.trim_end().len();
+        let marker =
+            format!("<article data-start=\"{start}\" data-end=\"{end}\"><h3>theorem {name}</h3>");
+        let (_, rest) = page.split_once(&marker).expect(&page);
+        assert!(
+            rest.split_once("</article>")
+                .unwrap()
+                .0
+                .contains(&format!("Source: src/{location}</a>"))
+        );
+    }
+    let href = "../kiln%20%237/src/tint.miz";
+    assert!(page.contains("焼成 <strong>bleu</strong>"));
+    assert!(page.contains(&format!("釉薬 <a href=\"{href}\">色</a>")));
+    assert!(page.contains(&format!(
+        "href=\"{href}\">Dye.Ochre</a> from pigment 1.2.0 · tint"
+    )));
+    assert!(page.contains("Source: kiln #7/src/tint.miz:4"));
+    assert!(page.contains(&format!(
+        "顔料 <a href=\"{href}\"><code>Ochre</code></a> and <code>Dye.Ochre</code>"
+    )));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    for hidden in ["module prose", "Chalk", "Clay", "accepted"] {
+        assert!(!page.contains(hidden));
+    }
+    for (path, raw) in inputs {
+        assert_eq!(fs::read(root.join(path)).unwrap(), raw.as_bytes());
+    }
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_rejects_shifted_crlf_in_locked_owner_before_publish() {
+    use mizar_driver::cli::{CliInvocation, run_source_doc};
+
+    let root = std::env::temp_dir().join(format!("mizar-doc-vein-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (path, name, extra) in [
+        (
+            "",
+            "foundry",
+            "[workspace]\n[dependencies]\nore={path='quarry'}",
+        ),
+        ("quarry", "ore", ""),
+    ] {
+        let dir = root.join(path);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+        fs::write(dir.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='0.4.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='foundry'\nversion='0.4.0'\ndependencies=['ore']\n[[package]]\nname='ore'\nversion='0.4.0'\n";
+    let client =
+        "import ore.vein as Rock;\n::: 金属 `Rock.Zinc`\ntheorem Brass: 0 = 0 by Rock.Zinc;";
+    const BEFORE: &str = "\u{feff}:: 鉱物\r\npublic theorem Zinc: 0 = 0 proof thus 0 = 0; end;\n";
+    const AFTER: &str = "\u{feff}:: 鉱物\npublic theorem Zinc: 0 = 0 proof thus 0 = 0; end;\r\n";
+    assert_eq!(BEFORE.len(), AFTER.len());
+    assert_eq!(
+        mizar_session::normalize_source_text(BEFORE).0,
+        mizar_session::normalize_source_text(AFTER).0
+    );
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    fs::write(root.join("src/alloy.miz"), client).unwrap();
+    let owner = root.join("quarry/src/vein.miz");
+    fs::write(&owner, BEFORE).unwrap();
+    fs::copy(&owner, root.join("original")).unwrap();
+    let invocation = CliInvocation::parse([
+        "doc",
+        "--locked",
+        "--offline",
+        "--workspace",
+        root.to_str().unwrap(),
+    ])
+    .unwrap();
+    let error = run_source_doc(&invocation, |package, graphs| {
+        let page = mizar_doc::render::source_documentation(package, graphs)?;
+        assert!(
+            page.contains("金属 <a href=\"../quarry/src/vein.miz\"><code>Rock.Zinc</code></a>")
+        );
+        let graph = &graphs[0];
+        assert!(graph.source_leaf_imports().is_none());
+        let source = graph
+            .source(graph.entry())
+            .unwrap()
+            .0
+            .source_context()
+            .unwrap();
+        let owner = source
+            .file_path
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("quarry/src/vein.miz");
+        assert_eq!(fs::read(&owner).unwrap(), BEFORE.as_bytes());
+        fs::write(owner, AFTER).unwrap();
+        Ok(page)
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "stale documentation inputs");
+    assert_eq!(fs::read(&owner).unwrap(), AFTER.as_bytes());
+    assert_eq!(fs::read(root.join("original")).unwrap(), BEFORE.as_bytes());
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert_eq!(
+        fs::read_to_string(root.join("src/alloy.miz")).unwrap(),
+        client
+    );
+    assert!(!root.join("docs").exists());
+    assert!(
+        !root
+            .join(format!(".mizar-doc-{}", std::process::id()))
+            .exists()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_pairs_distinct_comments_with_wrapped_and_bare_items() {
     let root = std::env::temp_dir().join(format!("mizar-doc-marsh-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
