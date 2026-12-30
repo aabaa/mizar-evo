@@ -86,6 +86,19 @@ An initial null hover gets one retry. If all replies are null, the client
 can distinguish a miss from lost readiness only by probing a previously
 successful position. With no such position, try a known citation.
 
+Saved CRLF callers work across direct imports and re-exports. Run
+`node --test --test-name-pattern='^saved CRLF ' examples/stdio-explorer/navigation.test.mjs`
+to follow `Red.Pulse` to `Key.Pulse` and back in a temporary workspace.
+Both paths lead to the same `chime 1.2.0` lemma in `brass/src/tone.miz`.
+Changing only CRLF to LF invalidates the client's saved selection and
+return position. This rejection says nothing about server readiness.
+
+The Doc check puts 🎺🎵 before that lemma and runs `mizar doc --locked --offline`.
+The original heading starts at line 2, column 19 in one-based Unicode scalars.
+The explorer shows the definition starting at `1:20` in zero-based UTF-16
+and the name alone at `[1:26, 1:31)`. Regenerate the static HTML after
+changing the saved source, even when only the line endings changed.
+
 Before a jump the client rechecks the issuing result and saved sources.
 Before display it checks both positions again, including the selected
 UTF-16 range, hover, definition and both lists. A missing imported hover

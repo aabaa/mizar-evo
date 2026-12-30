@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -13,6 +15,10 @@ const echo = 'import bass.tone as Reed, alto.tone as Key;\n' +
   '::= 🪘 =:: lemma Echo: 3 = 3 by Reed.Pulse, Key.Pulse;\n';
 
 function session(t, commands, { target = echo, ...options } = {}) {
+  return run(recital(t, target), 'src/entry.miz', commands, options);
+}
+
+function recital(t, target) {
   const root = mkdtempSync(join(tmpdir(), 'caller-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const path of ['Cargo.toml', 'Cargo.lock', 'brass', 'wood', 'src/lib.rs']) {
@@ -20,10 +26,10 @@ function session(t, commands, { target = echo, ...options } = {}) {
   }
   writeFileSync(join(root, 'src/entry.miz'), entry);
   writeFileSync(join(root, 'src/echo.miz'), target);
-  return run(root, 'src/entry.miz', commands, options);
+  return root;
 }
 
-async function run(root, caller, commands, { editAfter, edit, next } = {}) {
+async function run(root, caller, commands, { editAfter, edit, lfOnly, next } = {}) {
   const child = spawn(process.execPath, [
     join(import.meta.dirname, 'client.mjs'), join(process.env.CARGO_TARGET_DIR, 'debug/mizar'),
     root, caller,
@@ -35,7 +41,12 @@ async function run(root, caller, commands, { editAfter, edit, next } = {}) {
   for await (const line of createInterface({ input: child.stdout })) {
     lines.push(line);
     if (editAfter && line.startsWith(editAfter)) {
-      appendFileSync(join(root, edit), ':: edit\n');
+      const file = join(root, edit);
+      if (lfOnly) {
+        const raw = readFileSync(file, 'utf8');
+        assert.ok(raw.includes('\r\n'));
+        writeFileSync(file, raw.replaceAll('\r\n', '\n'));
+      } else appendFileSync(file, ':: edit\n');
       child.stdin.end(next + '\nquit\n');
     }
   }
@@ -81,10 +92,131 @@ test('back refuses an edited original caller', async t => {
   assert.equal(out.match(/Accessed as Red/g).length, 1);
 });
 
-test('a listed CRLF caller without published imported hover cannot be followed', async t => {
-  const out = await session(t, '1 35\nref 1\nback', { target: echo.replaceAll('\n', '\r\n') });
-  assert.match(out, /ref 1  "src\/echo.miz".*stale publication.*\nInvalid position or expired selection/s);
-  assert.equal(out.match(/Index ready/g).length, 1);
+const savedEcho = echo.replaceAll('\n', '\r\n');
+const brass = 'brass/src/tone.miz';
+
+function pulse(alias, number, raw) {
+  const red = `"src/entry.miz" [1:33, 1:42) ${JSON.stringify(entry.split('\n')[1])}`;
+  const key = `"src/echo.miz" [1:44, 1:53) ${JSON.stringify(echo.split('\n')[1])}`;
+  const lines = raw.trimEnd().split(/\r?\n/);
+  const line = lines.findIndex(s => s.includes('lemma Pulse'));
+  const start = lines[line].indexOf('lemma Pulse');
+  const name = lines[line].indexOf('Pulse');
+  const excerpt = JSON.stringify(lines[line]);
+  const definition = `"${brass}" [${line}:${start}, ${lines.length - 1}:${lines.at(-1).length}) ${excerpt}`;
+  const label = `"${brass}" [${line}:${name}, ${line}:${name + 'Pulse'.length}) ${excerpt}`;
+  return [
+    'Index ready.', 'Hover', '"lemma Pulse : 3 = 3"', '"Declared in chime 1.2.0 · tone"',
+    `"Accessed as ${alias}.Pulse"`, alias === 'Red' ? red : key, 'Definition', definition,
+    'References (includeDeclaration=false)',
+    alias === 'Red' ? `ref ${number}  ${key}` : key, alias === 'Key' ? `ref ${number}  ${red}` : red,
+    'References (includeDeclaration=true)', label, key, red,
+  ].join('\n');
+}
+
+function replies(out) {
+  // Omit the prompt, initial source listing and optional retry notice only.
+  return out.split('\n').slice(1 + entry.split('\n').length)
+    .filter(line => line !== 'Waiting for publication. Retrying hover once.').join('\n');
+}
+
+test('saved CRLF caller follows Red.Pulse to Key.Pulse and back to Red.Pulse', async t => {
+  const root = recital(t, savedEcho);
+  const raw = readFileSync(join(root, brass), 'utf8');
+  const out = await run(root, 'src/entry.miz', '1 35\nref 1\nback');
+  assert.equal(readFileSync(join(root, 'src/echo.miz'), 'utf8'), savedEcho);
+  assert.equal(replies(out), [pulse('Red', 1, raw), pulse('Key', 2, raw), pulse('Red', 3, raw)].join('\n'));
+});
+
+test('saved CRLF initial null is inconclusive and a raw edit expires the published selection', async t => {
+  const root = recital(t, savedEcho);
+  const raw = readFileSync(join(root, brass), 'utf8');
+  const out = await run(root, 'src/entry.miz', '0 0\n1 35', {
+    editAfter: 'ref 1 ', edit: 'src/echo.miz', lfOnly: true, next: 'ref 1\nref 1',
+  });
+  assert.equal(readFileSync(join(root, 'src/echo.miz'), 'utf8'), echo);
+  assert.equal(replies(out), [
+    'Publication unavailable or no match. Try a known citation.',
+    pulse('Red', 1, raw),
+    'Incomplete or stale publication. Results discarded. Restart.',
+    'Invalid position or expired selection. Use a listed ref or a valid position.',
+  ].join('\n'));
+});
+
+test('saved CRLF caller loses its saved citation position on a newline-only edit', async t => {
+  const root = recital(t, savedEcho);
+  const raw = readFileSync(join(root, brass), 'utf8');
+  const out = await run(root, 'src/entry.miz', '1 35\nref 1\nsymbols', {
+    editAfter: '"Echo" lemma ', edit: 'src/echo.miz', lfOnly: true, next: 'return\nback',
+  });
+  const [before, ...outline] = replies(out).split('\nSyntax outline for ');
+  assert.equal(before, [pulse('Red', 1, raw), pulse('Key', 2, raw)].join('\n'));
+  assert.equal(outline.length, 1);
+  assert.match(outline[0], /^"src\/echo\.miz" v1\./);
+  assert.match(outline[0], /"Echo" lemma .*\nStale or unreadable source or outline\. Results discarded\. Restart\.$/);
+});
+
+test('saved CRLF Doc and explorer identify the same original Pulse across versions', async t => {
+  const root = recital(t, savedEcho);
+  const file = join(root, brass);
+  const raw = ':: Brass section\r\n::= 🎺🎵 =:: public lemma Pulse: 3\r\n  = 3 proof thus 3 = 3; end;\r\n';
+  writeFileSync(file, raw);
+  const binary = join(process.env.CARGO_TARGET_DIR, 'debug/mizar');
+  const html = join(root, 'docs/index.html');
+  execFileSync(binary, ['doc', '--locked', '--offline'], { cwd: root });
+  const original = readFileSync(html);
+  // Keep the first page beyond recital's workspace cleanup, even if regeneration fails.
+  const evidence = join(mkdtempSync(join(tmpdir(), 'pulse-crlf-')), 'index.html');
+  writeFileSync(evidence, original);
+  t.diagnostic(`Original CRLF HTML saved at ${evidence}`);
+  assert.deepEqual(readFileSync(evidence), original);
+  const page = original.toString('utf8');
+  const rows = [...page.matchAll(/<li><a id="index-(source-\d+)" href="#\1">Pulse<\/a> · (.*?)<\/li>/g)];
+  assert.equal(rows.length, 2);
+  const owner = 'chime 1.2.0 · tone';
+  const start = raw.indexOf('lemma Pulse');
+  // Doc counts scalars from one. pulse() counts UTF-16 units from zero in the saved lines.
+  const prefix = raw.slice(0, start).split('\r\n');
+  const location = `${owner} · ${brass}:${prefix.length}`;
+  const column = [...prefix.at(-1)].length + 1;
+  const heading = raw.slice(start, raw.indexOf(' proof'));
+  const [, anchor, row] = rows.find(([, , text]) => text.startsWith(`lemma · ${location}<br>`));
+  const [, other, wood] = rows.find(([, , text]) =>
+    text.startsWith('theorem · chime 2.1.0 · tone · wood/src/tone.miz:1<br>'));
+  assert.notEqual(anchor, other);
+  for (const [id, text, direct, via] of [[anchor, row, 'Key', 'Red'], [other, wood, 'Reed', 'Blue']]) {
+    assert.equal(text.split('<br>In ').length, 3);
+    assert.ok(text.includes(`In echo: <a href="#${id}">${direct}.Pulse</a> · `));
+    assert.ok(text.includes(`In entry: <a href="#${id}">${via}.Pulse</a> (re-export via score)`));
+  }
+  const parts = page.split(`<div id="${anchor}">`);
+  assert.equal(parts.length, 2);
+  const detail = parts[1].split('</div>')[0];
+  assert.ok(detail.includes(`Original declaration · ${location}:${column}</summary><pre><code>${heading}</code>`));
+  for (const alias of ['Red', 'Key']) {
+    assert.ok(page.includes(`href="../${brass}">${alias}.Pulse</a> from ${owner}<br><code>lemma Pulse : 3 = 3</code>`));
+  }
+
+  assert.equal(readFileSync(file, 'utf8'), raw);
+  const out = await run(root, 'src/entry.miz', '1 35\nref 1', {
+    editAfter: 'ref 2 ', edit: brass, lfOnly: true, next: 'back',
+  });
+  assert.equal(replies(out), [pulse('Red', 1, raw), pulse('Key', 2, raw),
+    'Incomplete or stale publication. Results discarded. Restart.'].join('\n'));
+  // The old static page still exists, but its CRLF heading no longer witnesses this source.
+  assert.equal(readFileSync(file, 'utf8'), raw.replaceAll('\r\n', '\n'));
+  assert.equal(readFileSync(html, 'utf8'), page);
+  const archive = join(root, 'docs-crlf');
+  assert.equal(lstatSync(archive, { throwIfNoEntry: false }), undefined);
+  renameSync(join(root, 'docs'), archive);
+  const archived = join(archive, 'index.html');
+  assert.deepEqual(readFileSync(archived), original);
+  execFileSync(binary, ['doc', '--locked', '--offline'], { cwd: root });
+  assert.deepEqual(readFileSync(archived), original);
+  const current = readFileSync(html, 'utf8');
+  assert.ok(!current.includes(heading));
+  const refreshed = heading.replace('\r\n', '\n');
+  assert.ok(current.includes(`Original declaration · ${location}:${column}</summary><pre><code>${refreshed}</code>`));
 });
 
 test('caller outline returns to the citation only while both callers are current', async t => {
