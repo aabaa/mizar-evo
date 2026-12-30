@@ -1,8 +1,34 @@
 # Explore a saved Mizar file in a locked Cargo workspace
 
-Use Node 22 on Linux with procfs and a trusted local `mizar`. Run these
-examples from the repository root with the isolated target directory set
+For the live examples use Node 22 on Linux with procfs and a trusted local
+`mizar`. Run them from the repository root with the isolated target directory set
 and the server already built.
+
+## Read captured uses offline
+
+With Python 3.9+ and a trusted client capture, list uses by exact file URI
+or pass a one-based number to visit a single use. Advance to the next number
+in the same capture. Ranges are half-open, zero-based UTF-16. Each `>` marks
+a matching line, with one surrounding line on either side when available.
+
+```sh
+python3 examples/stdio-explorer/reference_context.py < capture.json
+python3 examples/stdio-explorer/reference_context.py 2 < capture.json
+```
+
+Supply a JSON array `[openedAtRequest, request, reply, openedAtDisplay]`.
+Use the original JSON-RPC bodies for one locked-workspace
+`textDocument/references` exchange with `includeDeclaration: false`. Both
+open lists contain the authorized LSP `TextDocumentItem` objects (`uri`,
+`languageId`, `version`, raw `text`) from that same uninterrupted session.
+Keep this input private. The live example does not record it.
+
+Only supply documents you may excerpt. The reader compares both lists,
+including versions and exact text, before displaying anything. Unopened
+targets get locations only. No URI is opened. A null reply or changed
+snapshot is unavailable. Only `[]` means no uses. Locations carry no
+version, so the reader relies on the client to pair the records correctly.
+It cannot verify a capture's origin or tell whether files have since changed.
 
 ## Find a declaration in the current file
 
