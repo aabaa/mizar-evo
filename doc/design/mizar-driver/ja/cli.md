@@ -51,6 +51,12 @@ Cargo ワークスペースのルートで `cargo mizar check`（`verify`）、`
 では標準出力にコマンドの状態として出し、診断コードや範囲は生成しない。
 使い方の誤りと再入は終了値 2、失敗は 1、現在の入力での成功は 0 とする。
 
+`--workspace` 指定時もワークスペースのルートで実行する。Cargo の
+`default-members` は Mizar の選択範囲を制限しない。成功時の人間向け表示では
+選択方法と対象パッケージの名前・バージョンを標準エラーに出す。`watch` の
+入力が安定した時点の結果、`fmt --check`、`clean` も同様。証明の判定は
+シーケントの要約で別に示す。
+
 `cargo mizar --help` でコマンド一覧を表示する。分析・編集ツールはそれぞれ
 単独の `--help` と [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)
 のオプションを受け付ける。保留中の `--rdeps`、重複指定、選択範囲や編集モードの

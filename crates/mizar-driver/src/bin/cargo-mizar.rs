@@ -103,11 +103,22 @@ fn main() -> ExitCode {
         return ExitCode::from(CliExitCode::UnavailableOwner.process_code() as u8);
     }
     let tool = TOOLS.iter().find(|(name, _)| *name == command);
+    let deps = matches!(command, "deps" | "deps-check");
+    let analysis = deps || command == "semver-check";
     let list = command == "--help" && args.len() == 0;
     if list || tool.is_some() && args.clone().eq([Some("--help")]) {
         if list {
             println!("{USAGE}");
             println!("  cargo mizar doc [--locked] [--offline]");
+            println!("\nWorkspace selection");
+            println!("  The current directory must be the workspace root with Cargo.toml");
+            println!("  and Cargo.lock. From a member, change to the root first.");
+            println!("  --workspace does not search parent directories.");
+            println!("  check, verify, diagnostics, build, watch and fmt --check select");
+            println!("  all Mizar members by default or with --workspace. Cargo's");
+            println!("  default-members setting does not limit this selection.");
+            println!("  --package NAME selects one Mizar member by exact name. clean requires it.");
+            println!("  doc targets the root package only and requires a Mizar package there.\n");
         }
         println!("Analysis and refinement (invalid usage exits 2):");
         for (name, flags) in TOOLS {
@@ -130,17 +141,16 @@ fn main() -> ExitCode {
             }
             println!();
         }
-        let deps = matches!(command, "deps" | "deps-check");
-        let analysis = deps || command == "semver-check";
         if list || analysis {
             println!("\nRead-only analysis");
             println!("  Run at the workspace root with a Mizar package and Cargo.lock.");
+            println!("  Analysis starts from the root package only.");
             println!("  Missing Cargo.lock makes analysis unavailable (exit 3).");
             println!("  With Cargo.lock present, analysis errors exit 1.");
         }
         if list || deps {
             println!("\nDependency analysis");
-            println!("  Select all package modules with --all (default) or one owned source");
+            println!("  Select all root package modules with --all (default) or one owned source");
             println!("  with --file. Analysis follows dependencies from those modules.");
             println!("  A null footprint metric means unavailable. It neither indicates");
             println!("  zero nor causes analysis to fail.");
@@ -238,8 +248,7 @@ fn main() -> ExitCode {
         return usage();
     }
 
-    if matches!(command, "deps" | "deps-check" | "semver-check") && Path::new("Cargo.lock").exists()
-    {
+    if analysis && Path::new("Cargo.lock").exists() {
         let result = (|| -> AnalysisResult<Value> {
             let root = env::current_dir()?;
             let graph =
@@ -418,10 +427,16 @@ fn main() -> ExitCode {
             std::thread::sleep(std::time::Duration::from_millis(250));
             continue;
         }
+        let mut targets = None;
         let result = match &before {
             _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
             Some(Err(error) | Ok((_, Err(error)))) => Err(error.clone().into()),
-            _ => dispatch(if watch { "check" } else { command }, package, json),
+            _ => dispatch(
+                if watch { "check" } else { command },
+                package,
+                json,
+                &mut targets,
+            ),
         };
         if watch && before != Some(observe()) {
             continue;
@@ -472,6 +487,14 @@ fn main() -> ExitCode {
         let mut sequents = Vec::new();
         let mut summaries = Vec::new();
         if let Ok(claims) = &result {
+            if let Some(targets) = &targets {
+                let mode = match (workspace, package) {
+                    (true, _) => "--workspace",
+                    (_, Some(_)) => "--package",
+                    _ => "default",
+                };
+                eprintln!("cargo mizar: selected ({mode}): {targets}");
+            }
             for (package, claim) in claims {
                 let closure = claim.record();
                 for decision in &closure.decisions {
@@ -513,6 +536,11 @@ fn main() -> ExitCode {
             println!("{status}");
         } else if let Err(error) = &result {
             eprintln!("cargo mizar: {error}");
+            if targets.is_none() && (tool.is_none() || analysis) {
+                eprintln!(
+                    "cargo mizar: run from the workspace root with Cargo.toml and Cargo.lock"
+                );
+            }
         } else if !summaries.is_empty() {
             let action = if watch { "check" } else { command };
             eprintln!("cargo mizar: {action} passed ({})", summaries.join(", "));
@@ -1339,6 +1367,7 @@ fn dispatch(
     command: &str,
     package: Option<&str>,
     json: bool,
+    targets: &mut Option<String>,
 ) -> Result<Vec<(String, EvaluatedClaimClosure)>, Box<dyn std::error::Error>> {
     let root = env::current_dir()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
@@ -1347,6 +1376,15 @@ fn dispatch(
     let selection = LockedWorkspace::read(&workspace, package)?;
     let packages = selection.packages();
     let members = selection.members().collect::<Vec<_>>();
+    if !json {
+        *targets = Some(
+            members
+                .iter()
+                .map(|(key, _, _)| format!("{}@{}", key.name, key.version))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
     if members.is_empty() || package.is_some() && members.len() != 1 {
         return Err("expected a matching Mizar workspace member".into());
     }
