@@ -302,13 +302,12 @@ pub fn source_documentation(
             let heading = escape(&heading, true);
             let signature = escape(&item.rendered_signature, true);
             let path = escape(path, true);
-            let lines = match item.declaration_kind.as_str() {
+            let (lines, attached) = match item.declaration_kind.as_str() {
                 "theorem" | "lemma" => crate::comments::source_lines(graph, &id, loaded),
                 _ => None,
-            };
-            let block = lines
-                .filter(|lines| !lines.is_empty())
-                .map(MarkdownBlock::from_source_lines);
+            }
+            .unwrap_or_default();
+            let block = (!lines.is_empty()).then(|| MarkdownBlock::from_source_lines(lines));
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
@@ -327,11 +326,13 @@ pub fn source_documentation(
                     let label = escape(&name, true);
                     // Count only the original detail, never another path to it.
                     let describe = |[present, empty, missing, unknown]: &mut [usize; 4]| {
-                        let (count, status) = match &block {
-                            Some(block) if block.text.trim().is_empty() => (empty, "Empty"),
-                            Some(_) => (present, "Present"),
-                            None if lines.is_some() => (missing, "Missing"),
-                            None => (unknown, "Unknown"),
+                        let (count, status) = match (attached, &block) {
+                            (Some(true), Some(block)) if block.text.trim().is_empty() => {
+                                (empty, "Empty")
+                            }
+                            (Some(true), Some(_)) => (present, "Present"),
+                            (Some(false), _) => (missing, "Missing"),
+                            _ => (unknown, "Unknown"),
                         };
                         *count += 1;
                         status

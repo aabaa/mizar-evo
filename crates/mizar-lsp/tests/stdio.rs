@@ -2066,6 +2066,44 @@ fn offline_doc_counts_descriptions_at_original_declarations() {
 }
 
 #[test]
+fn offline_doc_counts_only_continuously_annotated_descriptions() {
+    let (root, _, _) = comment_workspace();
+    fs::write(
+        root.join("src/coast.miz"),
+        "theorem First: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Detached\n@[tag]\n\ntheorem Second: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Attached\n@[tag]\ntheorem Third: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Interrupted\n@[tag]\n:: stop\n@[more]\nlemma Fourth: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Blocked\n@[tag] :: stop\nlemma Fifth: 0 = 0 proof thus 0 = 0; end;\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, coast) = page.split_once("Public API of coast\"").unwrap();
+    let (menu, _) = coast.split_once("</nav>").unwrap();
+    for (name, status, preview) in [
+        ("Second", "Missing", "Detached"),
+        ("Third", "Present", "Attached"),
+        ("Fourth", "Missing", "Interrupted"),
+        ("Fifth", "Missing", "Blocked"),
+    ] {
+        let (_, detail) = page
+            .split_once(&format!("Declaration index for {name} ·"))
+            .unwrap();
+        let (detail, _) = detail.split_once("</div>").unwrap();
+        assert!(detail.contains(&format!("<blockquote><p>{preview}</p>")));
+        assert!(menu.contains(&format!(">{name}</a> · {status}")), "{menu}");
+    }
+    assert!(menu.contains("Present: 1 · Empty: 0 · Missing: 4 · Unknown: 0"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_filters_import_names_by_consumer_and_distinct_owner() {
     let (root, _, _) = comment_workspace();
     let src = root.join("src");
