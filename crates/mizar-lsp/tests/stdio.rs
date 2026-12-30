@@ -2115,6 +2115,131 @@ fn offline_doc_returns_to_the_exact_declaration_and_owning_module() {
 }
 
 #[test]
+fn offline_doc_navigates_public_kinds_by_original_owner() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-kinds-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "quays",
+            "0.3.0",
+            "[workspace]\nexclude=['old','new']\n[dependencies]\nfirst={package='charts',path='old'}\nsecond={package='charts',path='new'}",
+        ),
+        ("old", "charts", "1.2.0", ""),
+        ("new", "charts", "2.2.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='quays'\nversion='0.3.0'\ndependencies=['charts 1.2.0','charts 2.2.0']\n[[package]]\nname='charts'\nversion='1.2.0'\n[[package]]\nname='charts'\nversion='2.2.0'\n",
+    )
+    .unwrap();
+    for dir in ["old", "new"] {
+        fs::write(
+            root.join(dir).join("src/marks.miz"),
+            "private lemma Veil: 5 = 5 proof thus 5 = 5; end;\npublic lemma Point: 5 = 5 proof thus 5 = 5 by Veil; end;\n",
+        )
+        .unwrap();
+    }
+    fs::write(
+        root.join("old/src/portal.miz"),
+        "import .marks as Pins; export Pins;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/quay'.miz"),
+        "import first.portal as Relay, first.marks as Direct, second.marks as Next;\n\
+         public lemma Point: 5 = 5 proof thus 5 = 5; end;\n\
+         public theorem Course: 5 = 5 proof thus 5 = 5 by Point; end;\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, menu) = page.split_once("<h2>Declarations by kind</h2>").unwrap();
+    let (menu, rest) = menu.split_once("</nav>").unwrap();
+    let (_, index) = rest.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = index.split_once("</ul>").unwrap();
+    assert_eq!(menu.matches("<summary>").count(), 2);
+    assert_eq!(menu.matches("<a ").count(), 4);
+    assert_eq!(index.matches("<li>").count(), 4);
+    let local = "quays 0.3.0 · quay&#39;";
+    for (kind, name, scope, owner, file) in [
+        ("lemma", "Point", "Local", local, "src/quay&#39;.miz:2"),
+        ("theorem", "Course", "Local", local, "src/quay&#39;.miz:3"),
+        (
+            "lemma",
+            "Point",
+            "External",
+            "charts 1.2.0 · marks",
+            "old/src/marks.miz:2",
+        ),
+        (
+            "lemma",
+            "Point",
+            "External",
+            "charts 2.2.0 · marks",
+            "new/src/marks.miz:2",
+        ),
+    ] {
+        let (_, group) = menu
+            .split_once(&format!("<summary>{kind}</summary>"))
+            .unwrap();
+        let (group, _) = group.split_once("</details>").unwrap();
+        let (before, _) = group
+            .split_once(&format!("\">{name} · {scope} · {owner}</a>"))
+            .unwrap();
+        let (_, target) = before.rsplit_once("href=\"#").unwrap();
+        let id = format!("id=\"{target}\"");
+        assert_eq!(page.matches(&id).count(), 1);
+        let (_, row) = index.split_once(&id).unwrap();
+        let (row, _) = row.split_once("</li>").unwrap();
+        let (_, link) = row.split_once("href=\"#").unwrap();
+        let (anchor, _) = link.split_once('"').unwrap();
+        assert!(row.contains(&format!(">{name}</a> · {kind} · {owner} · {file}")));
+        if file.starts_with("old/") {
+            assert!(
+                row.contains("Direct.Point</a>")
+                    && row.contains("Relay.Point</a> (re-export via portal)")
+            );
+        }
+        assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+        let (_, detail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+        assert!(
+            detail
+                .split_once("</div>")
+                .unwrap()
+                .0
+                .contains(&format!("Source: {file}"))
+        );
+    }
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(page.contains("Actual usage: unavailable"));
+    for hidden in [
+        "Veil",
+        "quay'",
+        "<script",
+        "search.json",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};
 

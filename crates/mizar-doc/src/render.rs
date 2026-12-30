@@ -63,6 +63,7 @@ pub fn source_documentation(
     );
     let mut body = String::new();
     let mut declarations = BTreeMap::new();
+    let mut by_kind = BTreeMap::<_, String>::new();
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     let mut filters = BTreeMap::new();
     for graph in modules {
@@ -307,7 +308,14 @@ pub fn source_documentation(
                         .unwrap();
                     }
                     navigation.push_str("</nav>");
-                    entry.insert((name, anchor, format!("{kind} · {display} · {path}:{line}")));
+                    let description = format!("{kind} · {display} · {path}:{line}");
+                    let scope = if from.is_none() { "Local" } else { "External" };
+                    writeln!(
+                        by_kind.entry(kind).or_default(),
+                        "<li><a href=\"#index-{anchor}\">{label} · {scope} · {display}</a></li>"
+                    )
+                    .unwrap();
+                    entry.insert((name, anchor, description));
                 }
             }
             if let Some((_, from)) = from {
@@ -334,6 +342,17 @@ pub fn source_documentation(
         body.push_str("</section>\n");
     }
     page.push_str("</ul></nav>\n");
+    if !by_kind.is_empty() {
+        page.push_str("<nav aria-label=\"Declarations by kind\">\n<h2>Declarations by kind</h2>\n");
+        for (kind, links) in by_kind {
+            writeln!(
+                page,
+                "<details><summary>{kind}</summary>\n<ul>\n{links}</ul>\n</details>"
+            )
+            .unwrap();
+        }
+        page.push_str("</nav>\n");
+    }
     // A sibling's own row can follow its consumers. Join only after all rows exist.
     for (origin, accesses) in &paths {
         for (consumer, access, via, label) in accesses {
