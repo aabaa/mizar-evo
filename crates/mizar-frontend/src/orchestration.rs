@@ -1491,7 +1491,7 @@ mod tests {
     #[test]
     fn malformed_export_tail_keeps_the_next_reserve_and_its_semicolon() {
         let fixture = PackageFixture::new();
-        let text = "export Aspen 87\nreserve fern for Tree;";
+        let text = "export Aspen 87\nreserve fern for set;";
         fixture.write("src/fern.miz", text);
         let output = frontend_for_fixture(&fixture, MizarParserSeam)
             .run(
