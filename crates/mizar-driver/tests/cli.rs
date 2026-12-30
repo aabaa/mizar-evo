@@ -1038,6 +1038,128 @@ dependency policy violation: {limit}
 }
 
 #[test]
+fn cargo_deps_human_forwarded_footprints() {
+    use serde_json::{Value, from_slice, json};
+
+    let f = locked_lemma_versions();
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]\n\
+             deny=[{{from='client.panel',to='algebra.laws'}}]\n"
+        ),
+    );
+    for dir in ["v1", "v2"] {
+        f.write(
+            &format!("{dir}/src/laws.miz"),
+            "public lemma Bronze: for x being set holds x = x;",
+        );
+    }
+    f.write("src/side.miz", "import older.laws as Echo; export Echo;");
+    let file = "src/panel.miz";
+    f.write(file, "import .side; import .api as Shelf; export Shelf;");
+    let read = |command, path, code| {
+        from_slice::<Value>(&f.cargo(&["mizar", command, "--file", path, "--json"], code, ""))
+            .unwrap()
+    };
+    let deps = read("deps", file, 0);
+    let check = read("deps-check", file, 1);
+    assert_eq!(deps["modules"], check["modules"]);
+    assert_eq!(deps["modules"].as_array().unwrap().len(), 1);
+    let module = &deps["modules"][0];
+    let source = module["module"].as_str().unwrap();
+    assert!(source.starts_with("client.panel@1.0.0#"));
+    let [old, new, api, side, core] = module["reachable"].as_array().unwrap().as_slice() else {
+        panic!("{module}");
+    };
+    let [old, new, api, side, core] = [old, new, api, side, core].map(|id| id.as_str().unwrap());
+    assert!(old.starts_with("algebra.laws@1.0.0#"));
+    assert!(new.starts_with("algebra.laws@2.0.0#"));
+    assert!(api.starts_with("client.api@"));
+    assert!(side.starts_with("client.side@"));
+    assert_eq!(core, "core");
+    assert_eq!(module["direct_count"], 3);
+    assert_eq!(module["transitive_count"], 5);
+    assert_eq!(
+        module["direct"],
+        json!({(api): ["import", "re-export"], (side): ["import"], "core": ["import"]})
+    );
+    let fp = &module["footprint"];
+    assert_eq!(fp["complete"], false);
+    assert_eq!(fp["visible_theorems"], 2);
+    assert_eq!(fp["other_declarations"], 1);
+    assert_eq!(fp["reexport_count"], 2);
+    assert_eq!(fp["reexported_items"].as_array().unwrap().len(), 2);
+    for field in ["registrations_by_kind", "cited_theorems", "used_theorems"] {
+        assert_eq!(fp.get(field), Some(&Value::Null));
+    }
+    let bytes = fp["interface_bytes"].as_u64().unwrap();
+    assert!(bytes > 0);
+    let mut expected = format!(
+        "{source}: 3 direct, 5 reachable
+  Direct (import, re-export): {api}
+  Direct (import): {side}
+  Direct (import): core
+  Reachable: {old}
+  Reachable: {new}
+  Reachable: {api}
+  Reachable: {side}
+  Reachable: core
+  Footprint (complete: false, null = unavailable):
+    Visible public theorems: 2
+    Other public declarations: 1
+    Interface bytes: {bytes}
+    Registrations by kind: null
+    Cited theorems: null
+    Used theorems: null
+    Re-exported items: 2\n"
+    );
+    let mut errors = String::new();
+    let rule = "deny client.panel -> algebra.laws";
+    assert_eq!(check["violations"].as_array().unwrap().len(), 2);
+    for (i, target) in [old, new].into_iter().enumerate() {
+        let item = &fp["reexported_items"][i];
+        assert_eq!(item[0], target);
+        let symbol = item[1].as_str().unwrap();
+        assert!(symbol.contains(":name=Bronze:"));
+        expected.push_str(&format!("      {symbol} from {target}\n"));
+        assert_eq!(
+            check["violations"][i],
+            json!({"rule":rule, "source":source, "target":target, "witness":[source, api, target]})
+        );
+        errors.push_str(&format!(
+            "dependency policy violation: {rule}\n  source: {source}\n  target: {target}\n  witness: {source} -> {api} -> {target}\n"
+        ));
+    }
+    expected.push_str("Reverse counts in selected closure:\n");
+    for (id, node) in deps["nodes"].as_object().unwrap() {
+        expected.push_str(&format!("  {} {id}\n", node["reverse_count"]));
+    }
+    assert_eq!(
+        f.cargo(&["mizar", "deps", "--file", file], 0, ""),
+        expected.as_bytes()
+    );
+    assert_eq!(
+        f.cargo(&["mizar", "deps-check", "--file", file], 1, &errors),
+        expected.as_bytes()
+    );
+
+    f.write("src/leaf.miz", "reserve z for set;");
+    f.write("src/partial.miz", "import .leaf;");
+    for (path, count) in [("src/leaf.miz", json!(0)), ("src/partial.miz", Value::Null)] {
+        let report = read("deps-check", path, 0);
+        let fp = &report["modules"][0]["footprint"];
+        assert_eq!(fp["visible_theorems"], count);
+        assert_eq!(fp["reexport_count"], count);
+        let text =
+            String::from_utf8(f.cargo(&["mizar", "deps-check", "--file", path], 0, "")).unwrap();
+        assert!(text.contains(&format!("Visible public theorems: {count}\n")));
+        assert!(text.contains(&format!("Re-exported items: {count}\n")));
+    }
+}
+
+#[test]
 fn cargo_deps_counts_public_lemma_once_across_aliases() {
     let f = SourcePathFixture::new();
     f.write(

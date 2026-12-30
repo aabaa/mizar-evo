@@ -264,12 +264,41 @@ fn main() -> ExitCode {
                     module["transitive_count"]
                 );
                 for (target, kinds) in module["direct"].as_object().unwrap() {
-                    println!("  {kinds} {target}");
+                    let kinds = kinds
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|kind| kind.as_str().unwrap())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    println!("  Direct ({kinds}): {target}");
                 }
+                for target in module["reachable"].as_array().unwrap() {
+                    println!("  Reachable: {}", target.as_str().unwrap());
+                }
+                let footprint = &module["footprint"];
                 println!(
-                    "  Reachable: {}\n  Footprint (null = unavailable): {}",
-                    module["reachable"], module["footprint"]
+                    "  Footprint (complete: {}, null = unavailable):",
+                    footprint["complete"]
                 );
+                for (label, field) in [
+                    ("Visible public theorems", "visible_theorems"),
+                    ("Other public declarations", "other_declarations"),
+                    ("Interface bytes", "interface_bytes"),
+                    ("Registrations by kind", "registrations_by_kind"),
+                    ("Cited theorems", "cited_theorems"),
+                    ("Used theorems", "used_theorems"),
+                    ("Re-exported items", "reexport_count"),
+                ] {
+                    println!("    {label}: {}", footprint[field]);
+                }
+                if let Some(items) = footprint["reexported_items"].as_array() {
+                    for item in items {
+                        let origin = item[0].as_str().unwrap();
+                        let symbol = item[1].as_str().unwrap();
+                        println!("      {symbol} from {origin}");
+                    }
+                }
             }
             println!("Reverse counts in selected closure:");
             for (name, node) in report["nodes"].as_object().unwrap() {
