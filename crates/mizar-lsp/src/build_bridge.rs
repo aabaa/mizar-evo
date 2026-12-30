@@ -185,8 +185,13 @@ impl Server {
             String,
         >,
     {
-        let response = message
-            .and_then(|message| self.handle_message_with_metadata(message, driver, snapshots));
+        let response = message.and_then(|message| {
+            if message["method"] == "mizar/explain" && self.ranged_diagnostics.is_some() {
+                self.handle_message_with_native_explanations(message, driver, snapshots, &|| false)
+            } else {
+                self.handle_message_with_metadata(message, driver, snapshots)
+            }
+        });
         let result = (|| {
             let Some(bridge) = &mut self.build_bridge else {
                 return Ok(None);
