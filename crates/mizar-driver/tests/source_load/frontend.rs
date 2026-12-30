@@ -340,6 +340,61 @@ fn frontend_computation_scope_unicode_relocation_retains_current_readable_sites(
 }
 
 #[test]
+fn tabbed_computation_related_display() {
+    let text = concat!(
+        "definition let p be expr of boolean; algorithm decide(p) -> expr of boolean do return p; end; end;\n",
+        "theorem Reflection:\n",
+        "\tfor x being object holds x = x\n",
+        "\tby computation( :: α\n",
+        "\n",
+        "\t\tdecide(x = x)\n",
+        "\t);\n",
+    );
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let submission = fixture.submit(&ids, &SnapshotRegistry::new());
+    let snapshot = submission.session.captured().snapshot().id;
+    let (source, publisher) = execute(&submission, &ids, usize::MAX);
+    let result = execute_frontend(
+        &submission,
+        &ids,
+        &publisher,
+        source.output_refs,
+        (source_key(&fixture.version), Vec::new()),
+        Vec::new(),
+        None,
+    );
+    assert_eq!(result.status, PhaseStatus::Recoverable);
+    assert!(result.output_refs.is_empty());
+    let index = BuildDiagnosticIndex::from_batches(snapshot, result.diagnostics).unwrap();
+    assert_eq!(index.records().len(), 2);
+    for options in [RenderOptions::plain(), RenderOptions::ansi()] {
+        let rendered = render_diagnostics(DiagnosticRenderInput::new(
+            index.records(),
+            &fixture,
+            options,
+        ));
+        assert_eq!(rendered.matches("error[E0206]").count(), 2);
+        let (first, second) = rendered.split_once("\n\n").unwrap();
+        for (block, column) in [(first, 10), (second, 14)] {
+            let padding = " ".repeat(column - 1);
+            assert!(block.contains(&format!(
+                "  --> alpha/src/main.miz:6:{column}\n   |\n 6 |   decide(x = x)\n   | {padding}^ "
+            )));
+            assert!(block.ends_with(concat!(
+                "  --> alpha/src/main.miz:4:2\n   |\n",
+                " 4 |  by computation( :: α\n",
+                "   |  -------------------- computation insertion\n",
+                "   | ...\n 7 |  );\n   | --\n",
+                "  --> alpha/src/main.miz:3:6\n   |\n",
+                " 3 |  for x being object holds x = x\n",
+                "   |      - unavailable quantified declaration `x`",
+            )));
+        }
+    }
+}
+
+#[test]
 fn frontend_publishes_only_clean_loaded_source_with_parent_and_storage_maps() {
     for threshold in [usize::MAX, 3] {
         let fixture = Fixture::new(b"\xef\xbb\xbfdefinition\r\nend;\r\n");
