@@ -2842,6 +2842,69 @@ fn imported_location(editor: &mut Process, uri: &str, character: u32) -> Value {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn completion_preserves_raw_utf16_across_citation_and_syntax_edits() {
+    let (mut editor, client, early, _) = navigation_workspace();
+    let caller = format!(
+        "import past.portal as Early, future.portal as Late;\n{}::= 🌏 =:: theorem Trace: 0 = 0 by Early.Bearing;",
+        ":: preceding comment 🌏\n".repeat(4096)
+    );
+    fs::write(editor.root.join("atlas/src/chart.miz"), &caller).unwrap();
+    let change = |editor: &mut Process, version: i32, text: &str| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":version},"contentChanges":[{"text":text}]
+            }}),
+        ));
+    };
+    let check = |editor: &mut Process, line: i32, character: i32, items: Value| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","id":26,"method":"textDocument/completion","params":{
+                "textDocument":{"uri":client},"position":{"line":line,"character":character}
+            }}),
+        ));
+        assert_eq!(
+            editor.response(),
+            json!({"jsonrpc":"2.0","id":26,"result":items})
+        );
+    };
+    change(&mut editor, 5, &caller);
+    editor.assert_silent();
+    let identity = json!([
+        "compass 1.0.0 · pole",
+        early.strip_prefix("file://").unwrap(),
+        67,
+        120
+    ]);
+    check(
+        &mut editor,
+        4097,
+        44,
+        json!([{
+            "label":"Bearing","kind":6,"insertText":"Bearing","insertTextFormat":1,"sortText":"00000000",
+            "detail":format!("Source: {client} (version 5)\nlemma Bearing : 0 = 0\nDeclared in compass 1.0.0 · pole\nAccessed as Early.Bearing"),
+            "data":{"rank":1,"accessPath":"Early.Bearing","identity":identity.to_string()}
+        }]),
+    );
+    let object = json!([{
+        "label":"object","kind":14,"insertText":"object","insertTextFormat":1,"sortText":"00000000",
+        "detail":"keyword","data":{"rank":2,"identity":"object"}
+    }]);
+    change(
+        &mut editor,
+        6,
+        ":: 😀 be ob\r\n:: comment\r::= 🌏 =:: let x be ob",
+    );
+    check(&mut editor, 0, 11, json!([]));
+    check(&mut editor, 2, 5, json!([]));
+    check(&mut editor, 2, 22, object.clone());
+    check(&mut editor, 2, 23, json!([]));
+    change(&mut editor, 7, "be ob");
+    check(&mut editor, 0, 5, object);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn imported_definition_forwarded_lemma() {
     let (mut editor, client, early, _) = navigation_workspace();
     assert_eq!(

@@ -842,6 +842,51 @@ fn genuine_frontend_notation_filters_modes_functors_and_predicates_by_context() 
 }
 
 #[test]
+fn completion_uses_retained_offsets_after_a_utf16_width_preserving_edit() {
+    let mut fixture = RegistryFixture::new();
+    assert!(fixture.build().1);
+    let uri = fixture.sources[0].2.clone();
+    let end = fixture
+        .server
+        .document(&uri)
+        .unwrap()
+        .1
+        .encode_utf16()
+        .count();
+    let query = |fixture: &mut RegistryFixture, character: usize| {
+        fixture
+            .server
+            .handle_message_with_metadata(
+                json!({"jsonrpc":"2.0","id":13,"method":"textDocument/completion","params":{
+                    "textDocument":{"uri":uri},"position":{"line":0,"character":character}
+                }}),
+                &fixture.driver,
+                &fixture.snapshots,
+            )
+            .unwrap()
+    };
+    // The retained declaration ends just after the M in the edited buffer.
+    let ascii = format!(
+        "::= xx =:: {}by Main",
+        " ".repeat(end - "::= xx =:: by M".len())
+    );
+    fixture.did_change_text(&uri, 2, ascii.clone());
+    let expected = query(&mut fixture, end);
+    assert_eq!(labels(expected["result"].as_array().unwrap()), ["Main"]);
+    assert!(
+        expected["result"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("stale_artifact: ")
+    );
+    fixture.did_change_text(&uri, 3, ascii.replace("xx", "🌏"));
+    let empty = json!({"jsonrpc":"2.0","id":13,"result":[]});
+    assert_eq!(query(&mut fixture, end - 1), empty);
+    assert_eq!(query(&mut fixture, end), expected);
+    assert_eq!(query(&mut fixture, end + 1), empty);
+}
+
+#[test]
 fn selected_snapshot_completion_keeps_stale_source_identity_and_current_syntax_fallback() {
     let mut fixture = RegistryFixture::new();
     let (_, activated) = fixture.build();

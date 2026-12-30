@@ -46,10 +46,14 @@ pub(super) fn byte_offset(text: &str, position: LspPosition) -> Option<usize> {
 }
 
 fn completion_context(text: &str, position: LspPosition) -> Option<(Context, String)> {
-    let offset = byte_offset(text, position)?;
+    completion_context_at(text, byte_offset(text, position)?)
+}
+
+fn completion_context_at(text: &str, offset: usize) -> Option<(Context, String)> {
     // Replacing CR preserves bytes while giving line comments their raw newline boundary.
-    let raw = text.replace('\r', "\n");
-    let source = mizar_lexer::preprocess_source_for_lexing(&raw);
+    let normalized = text.contains('\r').then(|| text.replace('\r', "\n"));
+    let raw = normalized.as_deref().unwrap_or(text);
+    let source = mizar_lexer::preprocess_source_for_lexing(raw);
     if source.comments.iter().any(|comment| {
         comment.span.start <= offset
             && offset <= comment.span.end
@@ -498,7 +502,10 @@ impl Server {
         let Some((version, text)) = self.document(uri) else {
             return Vec::new();
         };
-        let Some(context) = completion_context(text, position) else {
+        let Some(byte) = byte_offset(text, position) else {
+            return Vec::new();
+        };
+        let Some(context) = completion_context_at(text, byte) else {
             return Vec::new();
         };
         let mut items = syntax_items(&context);
@@ -506,7 +513,6 @@ impl Server {
         // possible names. Only complete the access path witnessed at this site.
         if let Some(publication) = &self.imported_definitions {
             if context.0 == Context::Citations
-                && let Some(byte) = byte_offset(text, position)
                 && let Some((_, origin, target, _, access, signature, owner)) = publication
                     .definition(uri, byte, |uri, version, text| {
                         self.document(uri)
@@ -561,7 +567,13 @@ impl Server {
         else {
             unreachable!("filtered open buffer");
         };
-        let Some(raw_offset) = byte_offset(text, position) else {
+        // Current snapshots authenticate the exact open text. Stale coordinates
+        // must be resolved independently against the retained buffer.
+        let raw_offset = if freshness == super::LspSnapshotFreshness::Current {
+            byte
+        } else if let Some(offset) = byte_offset(text, position) {
+            offset
+        } else {
             return sort_items(items, &context.1);
         };
         let native_offset = if let Some(map) = &loaded.loading_map {

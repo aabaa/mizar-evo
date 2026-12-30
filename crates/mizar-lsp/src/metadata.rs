@@ -223,13 +223,18 @@ impl Server {
         snapshots: &SnapshotRegistry<A>,
     ) -> Option<Value> {
         let method = message.get("method").and_then(Value::as_str);
+        if method == Some("textDocument/completion") {
+            // Snapshot completion already computes the current buffer's syntax items.
+            return self.handle_message_with_completion(message, &|server, uri, position| {
+                server.snapshot_completion(driver, snapshots, uri, position)
+            });
+        }
         if !matches!(
             method,
             Some(
                 "textDocument/hover"
                     | "textDocument/definition"
                     | "textDocument/references"
-                    | "textDocument/completion"
                     | "textDocument/codeAction"
                     | "codeAction/resolve"
             )
@@ -261,19 +266,6 @@ impl Server {
                 self.snapshot_definition(driver, snapshots, uri, position)
             }
             .unwrap_or(Value::Null);
-            return Some(response);
-        }
-        if method == Some("textDocument/completion") {
-            let params = &message["params"];
-            response["result"] = json!(self.snapshot_completion(
-                driver,
-                snapshots,
-                params["textDocument"]["uri"].as_str()?,
-                LspPosition {
-                    line: u32::try_from(params["position"]["line"].as_u64()?).ok()?,
-                    character: u32::try_from(params["position"]["character"].as_u64()?).ok()?,
-                }
-            ));
             return Some(response);
         }
         if method != Some("textDocument/hover") {

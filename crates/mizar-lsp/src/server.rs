@@ -1453,6 +1453,14 @@ impl Server {
 
     /// Handles a JSON-RPC message without creating compiler snapshots.
     pub fn handle_message(&mut self, message: Value) -> Option<Value> {
+        self.handle_message_with_completion(message, &Self::completion)
+    }
+
+    fn handle_message_with_completion(
+        &mut self,
+        message: Value,
+        complete_at_position: &dyn Fn(&Self, &str, crate::LspPosition) -> Vec<Value>,
+    ) -> Option<Value> {
         if self.exit_code.is_some() {
             return None;
         }
@@ -1824,23 +1832,20 @@ impl Server {
                             return error(id.clone(), -32602, "Invalid params");
                         }
                         let params = params.expect("validated params");
-                        json!(
-                            self.completion(
-                                params["textDocument"]["uri"]
-                                    .as_str()
-                                    .expect("validated URI"),
-                                crate::LspPosition {
-                                    line: params["position"]["line"]
-                                        .as_u64()
-                                        .expect("validated line")
-                                        as u32,
-                                    character: params["position"]["character"]
-                                        .as_u64()
-                                        .expect("validated character")
-                                        as u32,
-                                }
-                            )
-                        )
+                        json!(complete_at_position(
+                            self,
+                            params["textDocument"]["uri"]
+                                .as_str()
+                                .expect("validated URI"),
+                            crate::LspPosition {
+                                line: params["position"]["line"].as_u64().expect("validated line")
+                                    as u32,
+                                character: params["position"]["character"]
+                                    .as_u64()
+                                    .expect("validated character")
+                                    as u32,
+                            }
+                        ))
                     }
                     "textDocument/hover"
                     | "textDocument/definition"
