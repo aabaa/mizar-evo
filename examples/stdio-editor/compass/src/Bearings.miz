@@ -1,0 +1,2 @@
+:: Re-export the prelude before the first declaration.
+export core ::= 🧭 =:: theorem BearingIdentity: for b being object holds b = b;
