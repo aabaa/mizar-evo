@@ -41,6 +41,53 @@ change just a line ending in the temporary file from another terminal, then
 repeat `go 2 19`. The client rechecks the raw file before display and discards
 the result. Restart to load the changed file. Use `quit` or EOF to exit.
 
+## Open an original declaration from public Doc
+
+This local example uses one trusted, dependency-free package and one saved
+module. Keep the generation record separately. It consists of four GNU
+`sha256sum` lines and a single JSON line transcribed from the two public
+Doc entries (line, column, display name, original heading). Check the
+entries against **Original declaration** in the new page, preserving the
+source line endings in the transcription. Use a fresh directory with no
+other writers.
+
+```sh
+mizar="$CARGO_TARGET_DIR/debug/mizar"
+work=$(mktemp -d)
+(
+  set -eu
+  cd "$work"
+  mkdir src
+  touch src/lib.rs
+  printf '[package]\nname = "beacon"\nversion = "0.3.0"\nedition = "2024"\n\n[package.metadata.mizar]\nedition = "2026"\n' > Cargo.toml
+  cargo generate-lockfile --offline
+  printf ':: Lights\r\n::= 🧭🌟 =:: public lemma North: 9\r\n  = 9 proof thus 9 = 9; end;\r\npublic theorem South: 8 = 8 proof thus 8 = 8; end;\r\n' > src/lantern.miz
+  sha256sum Cargo.toml Cargo.lock src/lantern.miz > inputs
+  "$mizar" doc --locked --offline
+  sha256sum -c inputs
+  sha256sum docs/index.html >> inputs
+  printf '%s\n' '[[2,19,"North","lemma North: 9\r\n  = 9"],[4,8,"South","theorem South: 8 = 8"]]' >> inputs
+)
+record=$(cat "$work/inputs")
+node examples/stdio-explorer/client.mjs "$mizar" "$work" src/lantern.miz --doc "$record"
+```
+
+Enter `2:19 North` or `4:8 South`. Doc counts Unicode scalars from one.
+For North the two emoji put `lemma` at UTF-16 position `1:20`. The fresh
+outline for this file includes `public` from `1:13` and selects the name
+at `[1:26, 1:31)`. The terminal shows the heading and a local excerpt of
+the whole declaration, including its proof. Use `quit` to exit.
+
+Only the recorded top-level `public lemma` and `public theorem` forms with
+the spacing and proof delimiter above are supported. Try `2:19 South` for
+a rejected selection. Changing CRLF to LF or changing the package version
+invalidates the saved record. Never reconstruct it from later files. The
+client checks the path and exact bytes at startup and before display.
+It trusts the local transcription and generation procedure, cannot detect
+changes reverted between reads, and gives no verification credit. It does
+not interpret HTML or follow a link. Run just this case with
+`node --test --test-name-pattern='^original Doc positions ' examples/stdio-explorer/navigation.test.mjs`.
+
 ## Follow a citation
 
 For the original citation workflow (#402 R1, `7ca954fc3`), run

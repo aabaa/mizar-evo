@@ -29,10 +29,10 @@ function recital(t, target) {
   return root;
 }
 
-async function run(root, caller, commands, { editAfter, edit, lfOnly, next } = {}) {
+async function run(root, caller, commands, { editAfter, edit, lfOnly, next, record } = {}) {
   const child = spawn(process.execPath, [
     join(import.meta.dirname, 'client.mjs'), join(process.env.CARGO_TARGET_DIR, 'debug/mizar'),
-    root, caller,
+    root, caller, ...(record ? ['--doc', record] : []),
   ], { stdio: ['pipe', 'pipe', 'inherit'], timeout: 15000 });
   const closed = once(child, 'close');
   const lines = [];
@@ -247,5 +247,66 @@ test('caller outline returns to the citation only while both callers are current
     });
     assert.match(stale, /Declaration .*\nStale .*Results discarded\. Restart\.$/);
     assert.doesNotMatch(stale, /Returned to/);
+  }
+});
+
+test('original Doc positions select only the saved public headings in their own outline', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'lantern-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src/lib.rs'), '');
+  writeFileSync(join(root, 'Cargo.toml'),
+    '[package]\nname = "beacon"\nversion = "0.3.0"\nedition = "2024"\n\n[package.metadata.mizar]\nedition = "2026"\n');
+  execFileSync('cargo', ['generate-lockfile', '--offline'], { cwd: root });
+  const file = 'src/lantern.miz';
+  const north = 'lemma North: 9\r\n  = 9', south = 'theorem South: 8 = 8';
+  const first = `public ${north} proof thus 9 = 9; end;`;
+  const second = `public ${south} proof thus 8 = 8; end;`;
+  const raw = `:: Lights\r\n::= 🧭🌟 =:: ${first}\r\n${second}\r\n`;
+  writeFileSync(join(root, file), raw);
+  const inputs = ['Cargo.toml', 'Cargo.lock', file];
+  const before = execFileSync('sha256sum', inputs, { cwd: root });
+  const binary = join(process.env.CARGO_TARGET_DIR, 'debug/mizar');
+  execFileSync(binary, ['doc', '--locked', '--offline'], { cwd: root });
+  assert.deepEqual(execFileSync('sha256sum', inputs, { cwd: root }), before);
+  const page = readFileSync(join(root, 'docs/index.html'), 'utf8');
+  const entries = [[2, 19, 'North', north], [4, 8, 'South', south]];
+  for (const [line, column, label, heading] of entries) {
+    assert.ok(page.includes(`>${label}</a> · `));
+    assert.ok(page.includes(`Original declaration · beacon 0.3.0 · lantern · ${file}:${line}:${column}` +
+      `</summary><pre><code>${heading}</code>`));
+  }
+  const sums = before.toString() + execFileSync('sha256sum', ['docs/index.html'], { cwd: root });
+  const record = sums + JSON.stringify(entries);
+  const out = await run(root, file, '2:19 South\n2:21 North\n2:19 North\n4:8 South', { record });
+  assert.ok(out.endsWith([
+    'Unsupported or ambiguous Doc entry.', 'Unsupported or ambiguous Doc entry.',
+    `Heading ${JSON.stringify(north)} selectionRange [1:26, 1:31) range [1:13, 2:28)`,
+    `Declaration ${JSON.stringify(first)}`,
+    `Heading "${south}" selectionRange [3:15, 3:20) range [3:0, 3:50)`,
+    `Declaration "${second}"`,
+  ].join('\n')));
+  assert.ok(!out.includes(root));
+  const wrong = await run(root, file, '2:19 North\n4:8 South', {
+    record: sums + JSON.stringify([[2, 19, 'North', north.replace('9', '8')], entries[1], entries[1]]),
+  });
+  assert.match(wrong, /No unique matching declaration.*\nUnsupported or ambiguous Doc entry\.$/);
+  assert.doesNotMatch(wrong, /Heading |Declaration /);
+  const stale = await run(root, file, '4:8 South', {
+    record, editAfter: 'Declaration ', edit: file, lfOnly: true, next: '2:19 North',
+  });
+  assert.match(stale, /Declaration "public theorem South.*\nStale Doc or source\. Results discarded\. Restart\.$/);
+  assert.doesNotMatch(stale, /North/);
+  assert.equal(readFileSync(join(root, file), 'utf8'), raw.replaceAll('\r\n', '\n'));
+  for (const changed of [file, 'Cargo.toml']) {
+    if (changed === 'Cargo.toml') {
+      writeFileSync(join(root, file), raw);
+      const manifest = join(root, changed);
+      writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('0.3.0', '0.4.0'));
+    }
+    assert.throws(() => execFileSync(process.execPath, [
+      join(import.meta.dirname, 'client.mjs'), binary, root, file, '--doc', record,
+    ], { input: '2:19 North\nquit\n', timeout: 15000 }), error =>
+      error.status === 1 && error.stdout.toString() === 'Stale or unsupported Doc generation. No declaration selected.\n');
   }
 });
