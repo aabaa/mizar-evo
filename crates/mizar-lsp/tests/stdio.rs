@@ -2628,6 +2628,154 @@ public lemma Seed: 8 = 8 proof thus 8 = 8; end;",
 }
 
 #[test]
+fn offline_doc_navigates_external_originals_and_workspace_paths() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-canal-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "canal",
+            "0.1.0",
+            "[workspace]\nexclude=['upper','lower']\n[dependencies]\nold={package='locks',path='upper'}\nnewer={package='locks',path='lower'}",
+        ),
+        ("upper", "locks", "1.2.0", ""),
+        ("lower", "locks", "2.3.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    let gate = "private lemma Bolt: 4 = 4 proof thus 4 = 4; end;
+public theorem Gate: 4 = 4 proof thus 4 = 4 by Bolt; end;";
+    for (file, input) in [
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname='canal'\nversion='0.1.0'\ndependencies=['locks 1.2.0','locks 2.3.0']\n[[package]]\nname='locks'\nversion='1.2.0'\n[[package]]\nname='locks'\nversion='2.3.0'\n",
+        ),
+        ("upper/src/pool.miz", gate),
+        ("upper/src/bank.miz", gate),
+        ("lower/src/pool.miz", gate),
+        ("src/pool.miz", gate),
+        ("upper/src/lift.miz", "import .pool as Water; export Water;"),
+        (
+            "src/boat'.miz",
+            "import old.lift as A, old.pool as B, newer.pool as C, old.bank as D, .pool as E;",
+        ),
+        ("src/dock.miz", "import newer.pool as B, old.pool as C;"),
+    ] {
+        fs::write(root.join(file), input).unwrap();
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mizar"));
+    command
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"]);
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let docs = root.join("docs");
+    let page = fs::read_to_string(docs.join("index.html")).unwrap();
+    let (views, declarations) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = declarations.split_once("</ul>").unwrap();
+    let (_, external) = views.split_once("<h2>External declarations</h2>").unwrap();
+    let (external, _) = external.split_once("</nav>").unwrap();
+    assert_eq!(external.matches("<summary>").count(), 3);
+    assert_eq!(external.matches("href=").count(), 3);
+    assert_eq!(index.matches(">Gate</a>").count(), 4);
+    assert_eq!(body.matches("href=\"#access-").count(), 6);
+    let boat = "boat&#39;";
+    for (owner, file, paths) in [
+        (
+            "locks 1.2.0 · pool",
+            "upper/src/pool.miz",
+            &[
+                (boat, "A", " (re-export via lift)"),
+                (boat, "B", ""),
+                ("dock", "C", ""),
+            ][..],
+        ),
+        (
+            "locks 1.2.0 · bank",
+            "upper/src/bank.miz",
+            &[(boat, "D", "")][..],
+        ),
+        (
+            "locks 2.3.0 · pool",
+            "lower/src/pool.miz",
+            &[(boat, "C", ""), ("dock", "B", "")][..],
+        ),
+    ] {
+        let (_, group) = external
+            .split_once(&format!("<summary>{owner}</summary>"))
+            .unwrap();
+        let (group, _) = group.split_once("</details>").unwrap();
+        let (_, link) = group.split_once("href=\"#").unwrap();
+        let (anchor, _) = link.split_once("\">theorem Gate</a>").unwrap();
+        let (_, detail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+        let (detail, rest) = detail.split_once("</div>\n").unwrap();
+        assert!(detail.contains(&format!("Source: {file}:2")));
+        assert!(detail.contains(&format!("href=\"#index-{anchor}\"")));
+        let (_, entry) = index.split_once(&format!("id=\"index-{anchor}\"")).unwrap();
+        let (entry, _) = entry.split_once("</li>").unwrap();
+        assert!(entry.contains(&format!(
+            "href=\"#{anchor}\">Gate</a> · theorem · {owner} · {file}:2"
+        )));
+        let routes = rest
+            .strip_prefix("<nav aria-label=\"Import paths in this workspace\">")
+            .unwrap();
+        let (routes, _) = routes.split_once("</nav>").unwrap();
+        assert_eq!(routes.matches("href=").count(), paths.len());
+        for (consumer, alias, via) in paths {
+            let (before, _) = routes
+                .split_once(&format!("\">{consumer}: {alias}.Gate</a>{via}</li>"))
+                .unwrap();
+            let (_, target) = before.rsplit_once("href=\"#").unwrap();
+            assert!(entry.contains(&format!("href=\"#{target}\">Imports in {consumer}</a>")));
+            let (_, imports) = views
+                .split_once(&format!("<summary>Imports in {consumer}</summary>"))
+                .unwrap();
+            let (imports, _) = imports.split_once("</details>").unwrap();
+            assert!(imports.contains(&format!(
+                "id=\"{target}\" href=\"#{anchor}\">{alias}.Gate</a>{via} · "
+            )));
+        }
+    }
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(page.contains("Actual usage: unavailable"));
+    assert!(!page.contains("Bolt") && !page.contains("<script"));
+    fs::rename(&docs, root.join("original")).unwrap();
+    let boat = root.join("src/boat'.miz");
+    for (name, reason) in [("Bolt", "name.private"), ("Absent", "name.unresolved")] {
+        fs::write(
+            &boat,
+            format!("import old.pool as Lock; theorem Sail: 4 = 4 by Lock.{name};"),
+        )
+        .unwrap();
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+        assert!(!docs.exists());
+    }
+    fs::write(boat, "import .pool as Local;").unwrap();
+    fs::write(root.join("src/dock.miz"), "").unwrap();
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let local = fs::read_to_string(docs.join("index.html")).unwrap();
+    assert!(local.contains("Local.Gate") && local.contains("<h2>Declaration index</h2>"));
+    assert!(
+        !local.contains("External declarations")
+            && !local.contains("Import paths in this workspace")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};
 
