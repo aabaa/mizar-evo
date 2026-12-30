@@ -88,10 +88,14 @@ try:
                 or report["units"]["counts"] != "distinct identities"
                 or type(report["policy_active"]) is not bool or report["violations"] != []):
             raise ValueError("inconsistent deps metadata")
+    package_versions = {}
     for key, direct in edges.items():
         node = nodes[key]
         if key != f'{text(node["path"])}@{text(node["version"])}#{text(node["package"])}':
             raise ValueError("inconsistent module identity")
+        version = node["version"]
+        if package_versions.setdefault(node["package"], version) != version:
+            raise ValueError("inconsistent versions for the same package ID")
         if pair_source is not None:
             aliases = node["core_aliases"]
             if (not re.fullmatch(r"[0-9a-f]{64}", node["source_hash"])
