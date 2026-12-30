@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from urllib.parse import unquote_to_bytes
 
 
 def require(condition):
@@ -18,7 +19,9 @@ def unique(pairs):
 
 def file_uri(item):
     uri = item["uri"]
-    require(isinstance(uri, str) and uri.startswith("file:///") and uri.endswith(".miz"))
+    require(isinstance(uri, str) and re.match(r"file://(?ai:localhost)?/", uri) and uri.endswith(".miz"))
+    require(not re.search(r"[?#]|%(?![0-9a-fA-F]{2})", uri))
+    unquote_to_bytes(uri).decode("utf-8")  # Validate escapes without changing the grouping key.
     return uri
 
 
@@ -53,8 +56,10 @@ try:
     issued, request, reply, current = json.load(sys.stdin, object_pairs_hook=unique)
     require(request["jsonrpc"] == reply["jsonrpc"] == "2.0")
     require(request["method"] == "textDocument/references" and set(reply) == {"jsonrpc", "id", "result"})
-    require(type(request["id"]) in (int, str) and type(request["id"]) is type(reply["id"]))
-    require(request["id"] == reply["id"])
+    require("result" not in request and "error" not in request)
+    request_id = request["id"]
+    require(isinstance(request_id, str) or (type(request_id) is int and -(2**31) <= request_id < 2**31))
+    require(type(request_id) is type(reply["id"]) and request_id == reply["id"])
     params = request["params"]
     require(params["context"]["includeDeclaration"] is False and set(params["textDocument"]) == {"uri"})
     documents = snapshot(issued)
