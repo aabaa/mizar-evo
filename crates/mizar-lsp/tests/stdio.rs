@@ -2790,6 +2790,74 @@ public lemma Seed: 8 = 8 proof thus 8 = 8; end;",
 }
 
 #[test]
+fn offline_doc_keyboard_navigation_stays_with_public_originals() {
+    let (root, _, _) = comment_workspace();
+    let raw = "public lemma East: 0 = 0 proof thus 0 = 0; end;\n\
+               private theorem Inland: 0 = 0 proof thus 0 = 0; end;\n\
+               public theorem North: 0 = 0 proof thus 0 = 0 by Inland; end;\n\
+               public lemma West: 0 = 0 proof thus 0 = 0; end;\n";
+    fs::write(root.join("src/course'.miz"), raw).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, section) = page.split_once("<section id=\"course&#39;\">").unwrap();
+    let (api, rest) = section.split_once("</nav>").unwrap();
+    let (details, _) = rest.split_once("</section>").unwrap();
+    // The contents group lemmas together. Walk the details across kinds instead.
+    let [east, north, west] = ["East", "North", "West"].map(|name| {
+        let (before, _) = api.split_once(&format!("\">{name}</a>")).unwrap();
+        before.rsplit_once("href=\"#").unwrap().1
+    });
+    for (anchor, heading, line, previous, next) in [
+        (east, "lemma East", 1, None, Some((north, "North"))),
+        (
+            north,
+            "theorem North",
+            3,
+            Some((east, "East")),
+            Some((west, "West")),
+        ),
+        (west, "lemma West", 4, Some((north, "North")), None),
+    ] {
+        assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+        let (_, detail) = details
+            .split_once(&format!("<div id=\"{anchor}\">"))
+            .unwrap();
+        let (controls, _) = detail.split_once("<pre>").unwrap();
+        assert!(controls.contains(&format!("<h3>{heading}</h3>")));
+        assert!(controls.contains("<p class=\"owner\">harbor 0.1.0 · course&#39;</p>"));
+        assert!(controls.contains("href=\"#course%27\">Module course&#39;</a>"));
+        assert!(controls.contains(&format!(
+            "href=\"../src/course%27.miz\">Source: src/course&#39;.miz:{line}</a>"
+        )));
+        for (direction, neighbor) in [("Previous", previous), ("Next", next)] {
+            assert_eq!(
+                controls.matches(&format!(">{direction} ")).count(),
+                usize::from(neighbor.is_some())
+            );
+            if let Some((target, name)) = neighbor {
+                assert!(controls.contains(&format!("href=\"#{target}\">{direction} {name}</a>")));
+            }
+        }
+    }
+    let (_, main) = page.split_once("<section id=\"main\">").unwrap();
+    let (main, _) = main.split_once("</section>").unwrap();
+    let (single, imports) = main.split_once("</article>").unwrap();
+    assert!(!single.contains(">Previous ") && !single.contains(">Next "));
+    assert!(imports.contains("from atlas 3.2.1 · bay"));
+    assert!(!imports.contains("href=\"#course%27\""));
+    assert!(page.contains(":focus-visible") && page.contains(":target"));
+    assert!(page.contains("white-space: pre-wrap") && page.contains("overflow-wrap: anywhere"));
+    assert!(page.contains("@media print") && page.contains("break-inside: avoid"));
+    assert!(!page.contains("Inland") && !page.contains("<script"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_navigates_external_originals_and_workspace_paths() {
     let root = std::env::temp_dir().join(format!("mizar-doc-canal-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
