@@ -88,6 +88,9 @@ pub fn source_documentation(
         let href = encode_doc_href("", Some(&owner.module_path));
         writeln!(page, "<li><a href=\"{href}\">{module}</a></li>").unwrap();
         writeln!(body, "<section id=\"{module}\"><h2>{module}</h2>").unwrap();
+        let api_start = body.len();
+        let first_comment = comment_targets.len();
+        let mut module_kinds = BTreeMap::<_, String>::new();
         let exports = graph
             .public_inventory()
             .ok_or("incomplete public source inventory")?;
@@ -314,6 +317,11 @@ pub fn source_documentation(
                     .unwrap();
                     // Only the root package has module sections on this page.
                     if from.is_none() {
+                        writeln!(
+                            module_kinds.entry(kind.clone()).or_default(),
+                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a></li>"
+                        )
+                        .unwrap();
                         write!(
                             navigation,
                             " · <a\n  aria-label=\"Owning module {module}\"\n  href=\"{href}\">Module {module}</a>"
@@ -357,6 +365,19 @@ pub fn source_documentation(
             if !navigation.is_empty() {
                 body.push_str("</div>\n");
             }
+        }
+        let mut api = format!("<nav aria-label=\"Public API of {module}\"><h3>Public API</h3>\n");
+        if module_kinds.is_empty() {
+            api.push_str("<p>No public declarations in this module.</p>\n");
+        }
+        for (kind, links) in module_kinds {
+            writeln!(api, "<h4>{kind}</h4>\n<ul>\n{links}</ul>").unwrap();
+        }
+        api.push_str("</nav>\n");
+        body.insert_str(api_start, &api);
+        // Only this section's deferred comment links moved with its details.
+        for (end, _) in &mut comment_targets[first_comment..] {
+            *end += api.len();
         }
         body.push_str("</section>\n");
     }

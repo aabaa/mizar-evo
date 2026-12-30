@@ -2510,6 +2510,124 @@ public theorem Local: 6 = 6 proof thus 6 = 6; end;";
 }
 
 #[test]
+fn offline_doc_groups_each_modules_own_public_declarations() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-orchard-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "orchard",
+            "0.4.0",
+            "[workspace]\nexclude=['early','late']\n[dependencies]\nspring={package='grove',path='early'}\nautumn={package='grove',path='late'}",
+        ),
+        ("early", "grove", "1.0.0", ""),
+        ("late", "grove", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    let bud = "public lemma Bud: 8 = 8 proof thus 8 = 8; end;\n";
+    for (file, contents) in [
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname='orchard'\nversion='0.4.0'\ndependencies=['grove 1.0.0','grove 2.0.0']\n[[package]]\nname='grove'\nversion='1.0.0'\n[[package]]\nname='grove'\nversion='2.0.0'\n",
+        ),
+        ("early/src/tree.miz", bud),
+        ("late/src/tree.miz", bud),
+        ("early/src/row.miz", "import .tree as Elm; export Elm;"),
+        ("src/tree.miz", bud),
+        ("src/fallow.miz", ""),
+        ("src/nursery.miz", "import spring.tree as Sapling;"),
+        (
+            "src/bed'.miz",
+            "import .tree as Here, spring.row as Row, autumn.tree as Far;
+private lemma Root: 8 = 8 proof thus 8 = 8; end;
+public lemma Bud: 8 = 8 proof thus 8 = 8 by Root; end;
+::: Compare `Bud`, `Here.Bud`, `Row.Bud` and `Far.Bud`.
+public theorem Bloom: 8 = 8 proof thus 8 = 8 by Bud; end;
+public lemma Seed: 8 = 8 proof thus 8 = 8; end;",
+        ),
+    ] {
+        fs::write(root.join(file), contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let bed = "bed&#39;";
+    assert_eq!(page.matches("<h3>Public API</h3>").count(), 4);
+    let plants = [
+        ("lemma", "Bud", 3),
+        ("lemma", "Seed", 6),
+        ("theorem", "Bloom", 5),
+    ];
+    for (module, fragment, kinds, expected) in [
+        ("fallow", "fallow", 0, &[][..]),
+        ("nursery", "nursery", 0, &[][..]),
+        (bed, "bed%27", 2, &plants[..]),
+        ("tree", "tree", 1, &[("lemma", "Bud", 1)][..]),
+    ] {
+        assert_eq!(page.matches(&format!("id=\"{module}\"")).count(), 1);
+        assert!(page.contains(&format!("href=\"#{fragment}\">{module}</a>")));
+        let section = format!("<section id=\"{module}\"><h2>{module}</h2>\n");
+        let (_, body) = page.split_once(&section).unwrap();
+        let (body, _) = body.split_once("</section>").unwrap();
+        let (api, details) = body.split_once("</nav>").unwrap();
+        assert!(api.starts_with(&format!("<nav aria-label=\"Public API of {module}\">")));
+        assert_eq!(api.matches("<h4>").count(), kinds);
+        assert_eq!(api.matches("href=").count(), expected.len());
+        assert_eq!(
+            api.contains("No public declarations in this module."),
+            expected.is_empty()
+        );
+        if module == "nursery" {
+            assert!(details.contains("Sapling.Bud</a> from grove 1.0.0"));
+        }
+        for (kind, name, line) in expected {
+            let (_, group) = api.split_once(&format!("<h4>{kind}</h4>")).unwrap();
+            let (group, _) = group.split_once("</ul>").unwrap();
+            let (before, _) = group.split_once(&format!("\">{name}</a>")).unwrap();
+            let (_, anchor) = before.rsplit_once("href=\"#").unwrap();
+            assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+            let (_, detail) = details
+                .split_once(&format!("<div id=\"{anchor}\">"))
+                .unwrap();
+            let (detail, _) = detail.split_once("</div>").unwrap();
+            assert!(detail.contains(&format!("<h3>{kind} {name}</h3>")));
+            assert!(detail.contains(&format!("Source: src/{module}.miz:{line}</a>")));
+            assert!(detail.contains(&format!("href=\"#{fragment}\">Module {module}</a>")));
+        }
+    }
+    let (_, bloom) = page.split_once("<h3>theorem Bloom</h3>").unwrap();
+    let (bloom, _) = bloom.split_once("</div>").unwrap();
+    let (_, refs) = bloom
+        .split_once("</blockquote>\n<nav aria-label=\"Comment references\">")
+        .unwrap();
+    assert_eq!(refs.matches("<li>").count(), 4);
+    for (label, location) in [
+        ("Bud", "orchard 0.4.0 · bed&#39; · src/bed&#39;.miz:3"),
+        ("Here.Bud", "orchard 0.4.0 · tree · src/tree.miz:1"),
+        ("Row.Bud", "grove 1.0.0 · tree · early/src/tree.miz:1"),
+        ("Far.Bud", "grove 2.0.0 · tree · late/src/tree.miz:1"),
+    ] {
+        assert!(refs.contains(&format!(">{label}</a> · lemma · {location}")));
+    }
+    assert!(page.contains("Row.Bud</a> (re-export via row)"));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(!page.contains("Root") && !page.contains("<script"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};
 
