@@ -471,7 +471,7 @@ fn sort_items(mut items: Vec<Value>, prefix: &str) -> Vec<Value> {
             item.to_string(),
         )
     };
-    items.sort_by_key(&key);
+    items.sort_by_cached_key(key);
     items.dedup();
     for (index, item) in items.iter_mut().enumerate() {
         item["sortText"] = json!(format!("{index:08}"));
