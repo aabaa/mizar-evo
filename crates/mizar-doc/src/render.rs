@@ -355,7 +355,8 @@ pub fn source_documentation(
     }
     // A sibling's own row can follow its consumers. Join only after all rows exist.
     for (origin, accesses) in &paths {
-        for (consumer, access, via, label) in accesses {
+        // Both views number the same ordered set of paths within this declaration.
+        for (position, (consumer, access, via, label)) in accesses.iter().enumerate() {
             let filter = filters.entry(*consumer).or_default();
             let Some((_, anchor, description)) = declarations.get(origin) else {
                 *filter = None;
@@ -366,11 +367,11 @@ pub fn source_documentation(
                 let (_, _, links) = owners
                     .entry(origin)
                     .or_insert_with(|| (anchor, description, Vec::new()));
-                links.push((access, via));
+                links.push((position, access, via));
             }
         }
     }
-    for (consumer, filter) in filters {
+    for (consumer, filter) in &filters {
         let consumer = escape(consumer, true);
         writeln!(page, "<details><summary>Imports in {consumer}</summary>").unwrap();
         match filter {
@@ -385,10 +386,14 @@ pub fn source_documentation(
                         ""
                     };
                     writeln!(page, "<dt>{}{ambiguity}</dt>", escape(label, true)).unwrap();
-                    for (anchor, description, links) in owners.into_values() {
+                    for (anchor, description, links) in owners.values() {
                         page.push_str("<dd>");
-                        for (access, via) in links {
-                            write!(page, "<a href=\"#{anchor}\">{access}</a>{via} · ").unwrap();
+                        for (position, access, via) in links {
+                            write!(
+                                page,
+                                "<a id=\"access-{anchor}-{position}\" href=\"#{anchor}\">{access}</a>{via} · "
+                            )
+                            .unwrap();
                         }
                         writeln!(page, "{description}</dd>").unwrap();
                     }
@@ -399,21 +404,24 @@ pub fn source_documentation(
         page.push_str("</details>\n");
     }
     page.push_str("<h2>Declaration index</h2>\n<p>Use browser Find for a name or access path. Only available import paths are shown. Actual usage: unavailable.</p>\n<ul>\n");
-    let mut entries: Vec<_> = declarations.into_iter().collect();
+    let mut entries: Vec<_> = declarations.iter().collect();
     entries.sort_by(|(_, a), (_, b)| a.0.cmp(&b.0));
     for (origin, (name, anchor, description)) in entries {
-        let name = escape(&name, true);
+        let name = escape(name, true);
         write!(
             page,
             "<li><a id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · {description}"
         )
         .unwrap();
-        if let Some(accesses) = paths.remove(&origin) {
-            for (consumer, access, via, _) in accesses {
+        if let Some(accesses) = paths.get(origin) {
+            for (position, (consumer, access, via, _)) in accesses.iter().enumerate() {
+                if !filters.get(*consumer).is_some_and(Option::is_some) {
+                    continue;
+                }
                 let consumer = escape(consumer, true);
                 write!(
                     page,
-                    "<br>In {consumer}: <a href=\"#{anchor}\">{access}</a>{via}"
+                    "<br>In {consumer}: <a href=\"#{anchor}\">{access}</a>{via} · <a href=\"#access-{anchor}-{position}\">Imports in {consumer}</a>"
                 )
                 .unwrap();
             }

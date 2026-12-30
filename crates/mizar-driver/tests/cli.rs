@@ -953,6 +953,213 @@ deny=[{from='atlas.client.dashboard',to='atlas.ledger'},
 }
 
 #[test]
+fn cargo_deps_check_human_violation_witnesses() {
+    use serde_json::{Value, from_slice, json};
+
+    let f = locked_lemma_versions();
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]
+deny=[{{from='client.top',to='algebra.laws'}}]
+limit=[{{from='client.top',max_direct_modules=3}}]\n"
+        ),
+    );
+    // The first route is longer. Of the two shortest, arc precedes arc2 by path.
+    let file = "src/top.miz";
+    f.write(file, "import client.{ahead,arc2,arc};");
+    f.write("src/ahead.miz", "import .arc2; export arc2;");
+    for route in ["arc", "arc2"] {
+        f.write(&format!("src/{route}.miz"), "import .api; export api;");
+    }
+    let metadata: Value = from_slice(&f.cargo(
+        &["metadata", "--format-version", "1", "--locked", "--offline"],
+        0,
+        "",
+    ))
+    .unwrap();
+    let id = |name: &str, module: &str, version: &str| {
+        let package = metadata["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name && p["version"] == version)
+            .unwrap();
+        format!(
+            "{name}.{module}@{version}#{}",
+            package["id"].as_str().unwrap()
+        )
+    };
+    let source = id("client", "top", "1.0.0");
+    let arc = id("client", "arc", "1.0.0");
+    let api = id("client", "api", "1.0.0");
+    let old = id("algebra", "laws", "1.0.0");
+    let new = id("algebra", "laws", "2.0.0");
+    let deny = "deny client.top -> algebra.laws";
+    let limit = "limit client.top max_direct_modules: 4 > 3";
+    let report: Value =
+        from_slice(&f.cargo(&["mizar", "deps-check", "--file", file, "--json"], 1, "")).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["complete"], true, "{report}");
+    assert_eq!(report["success"], false);
+    assert_eq!(
+        report["violations"],
+        json!([
+            {"rule":deny, "source":source, "target":old, "witness":[source, arc, api, old]},
+            {"rule":deny, "source":source, "target":new, "witness":[source, arc, api, new]},
+            {"rule":limit, "source":source, "target":null, "witness":null}
+        ])
+    );
+    let human = std::process::Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+        .current_dir(f.root())
+        .env("CARGO_TARGET_DIR", f.root().join("target"))
+        .args(["mizar", "deps-check", "--file", file])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(human.stderr).unwrap(),
+        format!(
+            "dependency policy violation: {deny}
+  source: {source}
+  target: {old}
+  witness: {source} -> {arc} -> {api} -> {old}
+dependency policy violation: {deny}
+  source: {source}
+  target: {new}
+  witness: {source} -> {arc} -> {api} -> {new}
+dependency policy violation: {limit}
+  source: {source}\n"
+        )
+    );
+    f.cargo(&["mizar", "deps-check", "--file", "src/api.miz"], 0, "");
+}
+
+#[test]
+fn cargo_deps_human_forwarded_footprints() {
+    use serde_json::{Value, from_slice, json};
+
+    let f = locked_lemma_versions();
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]\n\
+             deny=[{{from='client.panel',to='algebra.laws'}}]\n"
+        ),
+    );
+    for dir in ["v1", "v2"] {
+        f.write(
+            &format!("{dir}/src/laws.miz"),
+            "public lemma Bronze: for x being set holds x = x;",
+        );
+    }
+    f.write("src/side.miz", "import older.laws as Echo; export Echo;");
+    let file = "src/panel.miz";
+    f.write(file, "import .side; import .api as Shelf; export Shelf;");
+    let read = |command, path, code| {
+        from_slice::<Value>(&f.cargo(&["mizar", command, "--file", path, "--json"], code, ""))
+            .unwrap()
+    };
+    let deps = read("deps", file, 0);
+    let check = read("deps-check", file, 1);
+    assert_eq!(deps["modules"], check["modules"]);
+    assert_eq!(deps["modules"].as_array().unwrap().len(), 1);
+    let module = &deps["modules"][0];
+    let source = module["module"].as_str().unwrap();
+    assert!(source.starts_with("client.panel@1.0.0#"));
+    let [old, new, api, side, core] = module["reachable"].as_array().unwrap().as_slice() else {
+        panic!("{module}");
+    };
+    let [old, new, api, side, core] = [old, new, api, side, core].map(|id| id.as_str().unwrap());
+    assert!(old.starts_with("algebra.laws@1.0.0#"));
+    assert!(new.starts_with("algebra.laws@2.0.0#"));
+    assert!(api.starts_with("client.api@"));
+    assert!(side.starts_with("client.side@"));
+    assert_eq!(core, "core");
+    assert_eq!(module["direct_count"], 3);
+    assert_eq!(module["transitive_count"], 5);
+    assert_eq!(
+        module["direct"],
+        json!({(api): ["import", "re-export"], (side): ["import"], "core": ["import"]})
+    );
+    let fp = &module["footprint"];
+    assert_eq!(fp["complete"], false);
+    assert_eq!(fp["visible_theorems"], 2);
+    assert_eq!(fp["other_declarations"], 1);
+    assert_eq!(fp["reexport_count"], 2);
+    assert_eq!(fp["reexported_items"].as_array().unwrap().len(), 2);
+    for field in ["registrations_by_kind", "cited_theorems", "used_theorems"] {
+        assert_eq!(fp.get(field), Some(&Value::Null));
+    }
+    let bytes = fp["interface_bytes"].as_u64().unwrap();
+    assert!(bytes > 0);
+    let mut expected = format!(
+        "{source}: 3 direct, 5 reachable
+  Direct (import, re-export): {api}
+  Direct (import): {side}
+  Direct (import): core
+  Reachable: {old}
+  Reachable: {new}
+  Reachable: {api}
+  Reachable: {side}
+  Reachable: core
+  Footprint (complete: false, null = unavailable):
+    Visible public theorems: 2
+    Other public declarations: 1
+    Interface bytes: {bytes}
+    Registrations by kind: null
+    Cited theorems: null
+    Used theorems: null
+    Re-exported items: 2\n"
+    );
+    let mut errors = String::new();
+    let rule = "deny client.panel -> algebra.laws";
+    assert_eq!(check["violations"].as_array().unwrap().len(), 2);
+    for (i, target) in [old, new].into_iter().enumerate() {
+        let item = &fp["reexported_items"][i];
+        assert_eq!(item[0], target);
+        let symbol = item[1].as_str().unwrap();
+        assert!(symbol.contains(":name=Bronze:"));
+        expected.push_str(&format!("      {symbol} from {target}\n"));
+        assert_eq!(
+            check["violations"][i],
+            json!({"rule":rule, "source":source, "target":target, "witness":[source, api, target]})
+        );
+        errors.push_str(&format!(
+            "dependency policy violation: {rule}\n  source: {source}\n  target: {target}\n  witness: {source} -> {api} -> {target}\n"
+        ));
+    }
+    expected.push_str("Reverse counts in selected closure:\n");
+    for (id, node) in deps["nodes"].as_object().unwrap() {
+        expected.push_str(&format!("  {} {id}\n", node["reverse_count"]));
+    }
+    assert_eq!(
+        f.cargo(&["mizar", "deps", "--file", file], 0, ""),
+        expected.as_bytes()
+    );
+    assert_eq!(
+        f.cargo(&["mizar", "deps-check", "--file", file], 1, &errors),
+        expected.as_bytes()
+    );
+
+    f.write("src/leaf.miz", "reserve z for set;");
+    f.write("src/partial.miz", "import .leaf;");
+    for (path, count) in [("src/leaf.miz", json!(0)), ("src/partial.miz", Value::Null)] {
+        let report = read("deps-check", path, 0);
+        let fp = &report["modules"][0]["footprint"];
+        assert_eq!(fp["visible_theorems"], count);
+        assert_eq!(fp["reexport_count"], count);
+        let text =
+            String::from_utf8(f.cargo(&["mizar", "deps-check", "--file", path], 0, "")).unwrap();
+        assert!(text.contains(&format!("Visible public theorems: {count}\n")));
+        assert!(text.contains(&format!("Re-exported items: {count}\n")));
+    }
+}
+
+#[test]
 fn cargo_deps_counts_public_lemma_once_across_aliases() {
     let f = SourcePathFixture::new();
     f.write(
@@ -1439,6 +1646,84 @@ fn cargo_semver_forwarded_lemma_source_and_module_boundary() {
                          "bump":"MAJOR","minimum":"2.0.0"}),
     );
     assert_eq!(report["changes"], json!(expected));
+}
+
+#[test]
+fn cargo_semver_mixed_public_changes_report_each_required_bump() {
+    let f = SourcePathFixture::new();
+    fs::create_dir(f.root().join("scratch")).unwrap();
+    f.write("src/lib.rs", "");
+    let manifest = |version: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "[workspace]\n[package]\nname='sample'\nversion='{version}'\nedition='2024'\n\
+                 [package.metadata.mizar]\nedition='2026'\n"
+            ),
+        );
+        f.write(
+            "Cargo.lock",
+            &format!("version = 4\n[[package]]\nname='sample'\nversion='{version}'\n"),
+        );
+    };
+    manifest("1.2.0");
+    f.write("src/api.miz", "type Legacy = set;");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "-f", "Cargo.toml", "Cargo.lock", "src"],
+        &["commit", "-m", "released API"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    let normal = ["mizar", "semver-check", "--baseline", "HEAD"];
+    let check = ["mizar", "semver-check", "--baseline", "HEAD", "--check"];
+    assert_eq!(
+        f.cargo(&check, 0, ""),
+        b"1.2.0 -> 1.2.0: no MAJOR/MINOR bump required\n"
+    );
+    f.write("src/api.miz", "type Fresh = object;");
+    manifest("1.3.0");
+    let changes = "W0301 removed sample.api type-alias Legacy (requires MAJOR)\n\
+                   W0302 added sample.api type-alias Fresh (requires MINOR)\n";
+    let insufficient = format!(
+        "1.2.0 -> 1.3.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
+         {changes}W0304 insufficient Cargo.toml (requires MAJOR)\n"
+    );
+    assert_eq!(f.cargo(&normal, 0, ""), insufficient.as_bytes());
+    assert_eq!(f.cargo(&check, 1, ""), insufficient.as_bytes());
+    let mut json = check.to_vec();
+    json.push("--json");
+    let report: serde_json::Value = serde_json::from_slice(&f.cargo(&json, 1, "")).unwrap();
+    assert_eq!(report["success"], false);
+    assert_eq!(report["sufficient"], false);
+    assert_eq!(report["required_bump"], "MAJOR");
+    assert_eq!(report["minimum_version"], "2.0.0");
+    assert_eq!(report["changes"][0]["bump"], "MAJOR");
+    assert_eq!(report["changes"][1]["bump"], "MINOR");
+    assert_eq!(report["changes"][2]["bump"], "MAJOR");
+    assert_eq!(report["changes"][2]["minimum"], "2.0.0");
+
+    manifest("2.0.0");
+    let sufficient = format!(
+        "1.2.0 -> 2.0.0: required MAJOR, minimum 2.0.0 (declared bump sufficient)\n{changes}"
+    );
+    assert_eq!(f.cargo(&check, 0, ""), sufficient.as_bytes());
 }
 
 #[test]
