@@ -2006,6 +2006,66 @@ lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
 }
 
 #[test]
+fn offline_doc_counts_descriptions_at_original_declarations() {
+    let (root, _, _) = comment_workspace();
+    let coast = "\u{feff}::: Module introduction\r\n\
+        public lemma Cape: 0 = 0 proof thus 0 = 0; end;\r\n\
+        ::: Private note\r\nprivate theorem Cove: 0 = 0 proof thus 0 = 0; end;\r\n\
+        :::  \r\n:::\t\r\npublic theorem Reef: 0 = 0 proof thus 0 = 0; end;\r\n\
+        :::\r\n::: See `Cape`.\r\nlemma Tide: 0 = 0 proof thus 0 = 0; end;\r\n";
+    fs::write(root.join("src/coast.miz"), coast).unwrap();
+    // Plain LF without documentation retains no Frontend comment witness.
+    fs::write(
+        root.join("src/fog.miz"),
+        "public lemma Cape: 0 = 0 proof thus 0 = 0; end;\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/view.miz"), "import shelf.front as Sea;").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let menu =
+        |start: &str, end: &str| page.split_once(start).unwrap().1.split_once(end).unwrap().0;
+    let local = menu("Public API of coast\"", "</nav>");
+    assert!(local.contains("Present: 1 · Empty: 1 · Missing: 1 · Unknown: 0"));
+    assert!(local.contains(">Reef</a> · Empty") && local.contains(">Tide</a> · Present"));
+    let fog = menu("Public API of fog\"", "</nav>");
+    assert!(fog.contains("Present: 0 · Empty: 0 · Missing: 0 · Unknown: 1"));
+    assert!(fog.contains(">Cape</a> · Unknown"));
+    let view = menu("Public API of view\"", "</nav>");
+    assert!(view.contains("No public declarations") && !view.contains("Source descriptions"));
+    let external = menu("<summary>atlas 3.2.1 · bay</summary>", "</details>");
+    assert!(external.contains("Present: 1 · Empty: 0 · Missing: 1 · Unknown: 0"));
+    assert!(external.contains(">theorem North</a> · Present"));
+    assert_eq!(external.matches("href=").count(), 2);
+    for (list, name, source) in [
+        (local, "Cape", "src/coast.miz:2"),
+        (external, "lemma South", "leaf #1/src/bay.miz:9"),
+    ] {
+        let (before, _) = list
+            .split_once(&format!("\">{name}</a> · Missing"))
+            .unwrap();
+        let (_, anchor) = before.rsplit_once("href=\"#").unwrap();
+        let detail = menu(&format!("<div id=\"{anchor}\">"), "</div>");
+        assert!(detail.contains(&format!("Source: {source}")));
+        assert!(!detail.contains("<blockquote>"));
+    }
+    for alias in ["Map", "Sea"] {
+        assert!(page.contains(&format!(
+            "href=\"../leaf%20%231/src/bay.miz\">{alias}.South</a> from atlas 3.2.1 · bay"
+        )));
+    }
+    assert!(page.contains("href=\"../src/coast.miz\"><code>Cape</code></a>"));
+    assert!(!page.contains("Cove") && !page.contains("Module introduction"));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_filters_import_names_by_consumer_and_distinct_owner() {
     let (root, _, _) = comment_workspace();
     let src = root.join("src");

@@ -188,6 +188,8 @@ pub fn attach_comments<'a>(
 }
 
 /// Select source trivia only at a public theorem or lemma supplied by Resolver.
+/// An empty slice means a witnessed item without adjacent item documentation.
+/// Missing metadata or an unsupported boundary leaves the answer unknown.
 /// This never constructs an Artifact attachment or a verified target.
 pub(crate) fn source_lines<'a>(
     graph: &'a mizar_resolve::imports::ModuleResolver,
@@ -239,12 +241,15 @@ pub(crate) fn source_lines<'a>(
         first -= 1;
     }
     // The entire trivia prefix is module-only, even across ordinary comments.
-    (first < end
-        && boundaries
+    if first < end
+        && !boundaries
             .iter()
             .take_while(|b| b.range().start <= start)
-            .any(|b| b.range().end <= start))
-    .then_some(&comments[first..end])
+            .any(|b| b.range().end <= start)
+    {
+        return Some(&[]);
+    }
+    Some(&comments[first..end])
 }
 
 fn prefix_trivia(loaded: &str, comments: &[CanonicalJson], end: usize) -> bool {
