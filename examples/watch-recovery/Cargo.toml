@@ -1,0 +1,14 @@
+[workspace]
+members = ["basis"]
+
+[package]
+name = "survey"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[package.metadata.mizar]
+edition = "2026"
+
+[dependencies]
+basis = { path = "basis" }

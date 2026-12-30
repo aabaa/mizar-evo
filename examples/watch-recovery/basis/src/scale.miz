@@ -1,0 +1,4 @@
+definition
+  let x be set;
+  func UnitDef: unit(x) -> set equals x;
+end;
