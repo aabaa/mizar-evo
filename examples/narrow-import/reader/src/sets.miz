@@ -1,0 +1,5 @@
+public lemma SetIdentity: for s being set holds s = s
+proof
+  let s be set;
+  thus s = s;
+end;
