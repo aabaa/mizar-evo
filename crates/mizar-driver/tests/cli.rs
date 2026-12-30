@@ -3687,6 +3687,62 @@ exec "$REAL_CARGO" "$@"
 }
 
 #[test]
+fn cargo_watch_requires_comparable_dependency_hashes() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::fs::symlink,
+        process::{Command, Stdio},
+    };
+
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[package]\nname='client'\nversion='1.0.0'\nedition='2024'\n[workspace]
+         [dependencies]\nalgebra={path='../algebra'}
+         [package.metadata.mizar]\nedition='2026'\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write("src/reports/api.miz", "type Example = set;");
+    let manifest = "[package]\nname='algebra'\nversion='1.0.0'\nedition='2024'
+                    [package.metadata.mizar]\nedition='2026'\n";
+    f.write("../algebra/Cargo.toml", manifest);
+    f.write("../algebra/src/lib.rs", "");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let lock = "version = 4\n[[package]]\nname='algebra'\nversion='1.0.0'\n";
+    f.write("../algebra/Cargo.lock", lock);
+
+    let mut child = Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar"), "mizar", "watch"])
+        .args(["--package", "client", "--count", "5"])
+        .current_dir(f.root())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut next = || lines.next().unwrap().unwrap();
+    let status = "cargo mizar: client src/reports/api.miz: expected a top-level 2026 module";
+    let reason = "cargo mizar: rechecking (manifest/lock inputs changed)";
+    assert_eq!(next(), status);
+
+    // Switch to the manifest fallback and back with identical input bytes.
+    let dep = f.base.join("algebra");
+    f.write("../algebra/saved.lock", lock);
+    symlink("saved.lock", dep.join("next")).unwrap();
+    fs::rename(dep.join("next"), dep.join("Cargo.lock")).unwrap();
+    assert_eq!(next(), status);
+    f.replace_manifest("../algebra/Cargo.toml", &format!("{manifest}# edit\n"));
+    assert_eq!(next(), reason);
+    assert_eq!(next(), status);
+    f.replace_manifest("../algebra/Cargo.lock", lock);
+    assert_eq!(next(), status);
+    f.replace_manifest("../algebra/Cargo.lock", &format!("{lock}# edit\n"));
+    assert_eq!(next(), reason);
+    assert_eq!(next(), status);
+    assert!(lines.next().is_none());
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
 fn cargo_watch_tracks_lockless_dependency_manifests_across_versions() {
     use std::{
         io::{BufRead, BufReader},

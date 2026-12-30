@@ -396,7 +396,12 @@ fn main() -> ExitCode {
                         let Some((old_cargo, old)) = prior.get(key) else {
                             continue;
                         };
-                        cargo_changed |= cargo != old_cargo;
+                        // Acquisition changes trigger a recheck but do not establish an edit.
+                        cargo_changed |= match (old_cargo, cargo) {
+                            ((Some(a), _), (Some(b), _)) => a != b,
+                            ((None, Some(Ok(a))), (None, Some(Ok(b)))) => a != b,
+                            _ => false,
+                        };
                         for path in old.keys().chain(files.keys()).collect::<BTreeSet<_>>() {
                             let change = match (old.get(path), files.get(path)) {
                                 (None, Some(_)) => "added",
