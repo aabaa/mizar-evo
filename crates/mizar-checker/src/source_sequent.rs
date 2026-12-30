@@ -7809,6 +7809,247 @@ mod quantified_groups {
 }
 
 #[cfg(test)]
+mod elb_structure_results {
+    use super::*;
+    use crate::source_structure_semantics::SourceStructureType;
+    use DefinitionExpr::*;
+    use mizar_resolve::imports::{LockedWorkspace, ModuleResolver};
+    use mizar_session::{
+        BuildSnapshotId, InMemorySessionIdAllocator, ModulePath, WorkspaceRoot, hash_text,
+    };
+    use std::fs;
+
+    include!("../../../tests/fixtures/elb_structure_results.rs");
+
+    fn load(text: &str) -> ModuleResolver {
+        let root = std::env::temp_dir().join(format!(
+            "elb-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap()
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir_all(root.join("src/fol")).unwrap();
+        fs::create_dir(root.join("src/source")).unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='excerpts'\nversion='0.1.0'\nedition='2024'\n\
+             [package.metadata.mizar]\nedition='2026'\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Cargo.lock"),
+            "version = 4\n[[package]]\nname='excerpts'\nversion='0.1.0'\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/fol/syntax.miz"), SYNTAX).unwrap();
+        fs::write(root.join("src/source/types.miz"), TYPES).unwrap();
+        fs::write(root.join("src/source/template_instances.miz"), TEMPLATES).unwrap();
+        fs::write(root.join("src/source/elaboration_examples.miz"), text).unwrap();
+        let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+        let packages = LockedWorkspace::read(&workspace, None).unwrap();
+        let (_, package, _) = packages.members().next().unwrap();
+        let entry = ModuleId::new(
+            package.package_id.clone(),
+            ModulePath::new("source.elaboration_examples"),
+        );
+        let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{:064x}",
+            1
+        ))
+        .unwrap();
+        let graph = ModuleResolver::load(
+            &workspace,
+            &entry,
+            hash_text(text),
+            snapshot,
+            &InMemorySessionIdAllocator::new(),
+            &BTreeMap::new(),
+        );
+        fs::remove_dir_all(root).unwrap();
+        graph.unwrap()
+    }
+
+    // Synthetic typed consumers. The schema call alone is from
+    // elaboration_examples.miz:229, without the surrounding theorem.
+    const CALLS: &str = "definition func SigUse: sig_use -> FolSignature equals elb_signature; end;
+        definition func VocUse: voc_use -> TypVocabulary equals elb_vocabulary; end;
+        definition func SchemaUse: schema_use -> TplSchema equals
+        elb_schema(fol_one, elb_vector(elb_object), fol_not(fol_false), fol_false); end;";
+
+    #[test]
+    fn typed_definitions_and_schema_actuals() {
+        let graph = load(&format!("{EXAMPLES}\n{CALLS}"));
+        let replay =
+            check_comparative_structure_predicates_with_location(&graph, |m, _, stage, range| {
+                panic!("{m:?} {stage} {range:?}")
+            })
+            .unwrap();
+        let items = replay.items();
+        let mut slots = BTreeMap::new();
+        for (i, item) in items.iter().enumerate() {
+            let source = graph.source(item.symbol.module()).unwrap().0;
+            let r = Reader(source);
+            let id = graph.declaration(&item.symbol).unwrap();
+            let pattern = r.nodes(id).unwrap()[if item.kind == S::Structure { 1 } else { 3 }];
+            let name = r.text(r.nodes(pattern).unwrap()[0]).unwrap();
+            assert!(slots.insert(name.to_owned(), i).is_none());
+            if item.kind == S::Functor {
+                assert!(item.equals && item.citations.is_empty());
+                assert_eq!(item.assumption, True);
+                assert!(item.parameters.iter().all(|p| *p == True));
+                let result = r.nodes(id).unwrap()[5];
+                if graph
+                    .plain_structure(item.symbol.module(), result)
+                    .unwrap()
+                    .is_none()
+                {
+                    assert_eq!(item.result_guard, True);
+                }
+            }
+        }
+        let check = |name: &str, owner: &str, path: &str, arity, fields: Vec<E>| {
+            let item = &items[slots[name]];
+            assert_eq!(item.symbol.module(), graph.entry());
+            let i = slots[owner];
+            let symbol = &items[i].symbol;
+            assert_eq!(symbol.module().path().as_str(), path);
+            let r = Reader(graph.source(graph.entry()).unwrap().0);
+            let id = graph.declaration(&item.symbol).unwrap();
+            let [_, _, _, _, _, result, _, _, _] = r.parts(id, &K::FunctorDefinition).unwrap();
+            assert_eq!(
+                graph.plain_structure(graph.entry(), result).unwrap(),
+                Some(symbol)
+            );
+            let layout = replay
+                .structure(symbol)
+                .unwrap()
+                .structures()
+                .last()
+                .unwrap();
+            assert_eq!(layout.symbol(), symbol);
+            assert_eq!(layout.members().len(), fields.len());
+            assert!(
+                layout
+                    .members()
+                    .iter()
+                    .all(|m| m.ty() == &SourceStructureType::Set)
+            );
+            assert_eq!(item.parameters.len(), arity);
+            assert_eq!(item.result_guard, App(i, vec![It]));
+            assert_eq!(item.cases, [(True, Constructor(i, vec![], fields))]);
+        };
+        let constant = |name: &str| App(slots[name], vec![]);
+        let numbers = ["fol_zero", "fol_one", "fol_two", "fol_three"].map(constant);
+        let [zero, one, _, _] = numbers.clone();
+        let functions =
+            [0, 1, 2].map(|i| App(slots["fol_function_symbol"], vec![numbers[i].clone()]));
+        let predicates = numbers
+            .clone()
+            .map(|n| App(slots["fol_predicate_symbol"], vec![n]));
+        let pairs = |xs: &[E], ys: &[E]| {
+            assert_eq!(xs.len(), ys.len());
+            Enumeration(
+                xs.iter()
+                    .zip(ys)
+                    .map(|(x, y)| App(slots["fol_pair"], vec![x.clone(), y.clone()]))
+                    .collect(),
+            )
+        };
+        check(
+            "elb_signature",
+            "FolSignature",
+            "fol.syntax",
+            0,
+            vec![
+                Enumeration(functions.clone().into()),
+                Enumeration(predicates.clone().into()),
+                pairs(&functions, &[one.clone(), one.clone(), zero.clone()]),
+                pairs(&predicates, &numbers.each_ref().map(|_| one.clone())),
+            ],
+        );
+        let [object, set, a, b] = predicates.clone();
+        check(
+            "elb_vocabulary",
+            "TypVocabulary",
+            "source.types",
+            0,
+            vec![
+                object.clone(),
+                set,
+                Enumeration([a, b].into()),
+                pairs(&predicates[2..], &[object.clone(), object]),
+                pairs(&predicates, &numbers),
+            ],
+        );
+        check(
+            "elb_schema",
+            "TplSchema",
+            "source.template_instances",
+            4,
+            vec![zero, Var(0), Var(1), Var(2), Var(3)],
+        );
+        let falsity = constant("fol_false");
+        let actuals = vec![
+            one,
+            App(slots["elb_vector"], vec![constant("elb_object")]),
+            App(slots["fol_not"], vec![falsity.clone()]),
+            falsity,
+        ];
+        for (caller, callee, args) in [
+            ("sig_use", "elb_signature", vec![]),
+            ("voc_use", "elb_vocabulary", vec![]),
+            ("schema_use", "elb_schema", actuals),
+        ] {
+            let probe = &items[slots[caller]];
+            assert_eq!(probe.result_guard, items[slots[callee]].result_guard);
+            assert_eq!(probe.cases, [(True, App(slots[callee], args))]);
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_constructors() {
+        for (body, reason) in BAD_BODIES {
+            let graph = load(&format!("{BOXES}{body}; end;"));
+            let error =
+                check_comparative_structure_predicates_with_location(&graph, |_, _, _, _| {})
+                    .unwrap_err();
+            assert_eq!(
+                error,
+                if reason == "owner" {
+                    "checker.definition.result_type"
+                } else {
+                    "subset.source.unsupported_or_inconsistent"
+                },
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_structure_in_set_slots() {
+        for text in [
+            EXAMPLES.replacen(
+                "object_symbol: fol_predicate_symbol(fol_zero)",
+                "object_symbol: fol_predicate_symbol(elb_signature)",
+                1,
+            ),
+            format!(
+                "{EXAMPLES}\n{}",
+                CALLS.replace("elb_vector(elb_object)", "elb_vocabulary")
+            ),
+        ] {
+            let graph = load(&text);
+            assert_eq!(
+                check_comparative_structure_predicates_with_location(&graph, |_, _, _, _| {})
+                    .unwrap_err(),
+                "checker.definition.operand_type"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod theorem_import_comparison {
     use super::*;
     use mizar_resolve::{

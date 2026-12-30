@@ -2327,6 +2327,233 @@ mod original_metadata {
         holds w.cargo = y proof let t be CrateBox; let z be set;
         assume loadedBox(t,z); thus t.cargo = z by Unchecked; end;";
 
+    mod elb {
+        include!("../../../../tests/fixtures/elb_structure_results.rs");
+    }
+
+    // Declaration correspondence only (§5.5.1). Member slots belong to the
+    // resolved result owner. Keep the name and value sites in written order.
+    fn constructor_fields(
+        sources: &OriginalSources<'_>,
+        path: &str,
+        text: &str,
+        row: &OriginalDeclaration,
+    ) -> Result<Vec<(SourceRange, usize, SourceRange, SourceRange)>, &'static str> {
+        use mizar_syntax::SurfaceNodeKind as K;
+        let (ast, rows) = &sources.syntax[path];
+        let spelling = |r: SourceRange| &text[r.start..r.end];
+        let Some((_, Some(owner))) = row.domains.last() else {
+            return Err("result");
+        };
+        let decl = ast
+            .node_views()
+            .find(|v| v.range() == row.range && v.kind() == &K::FunctorDefinition)
+            .ok_or("functor")?;
+        let [_, _, _, _, _, _, equals, rhs, _] = decl.children() else {
+            return Err("definition");
+        };
+        let node = |id: &SurfaceNodeId| ast.node(*id).unwrap();
+        let [term] = node(rhs).children.as_slice() else {
+            return Err("cases");
+        };
+        let [body] = node(term).children.as_slice() else {
+            return Err("term");
+        };
+        let [head, _, args @ .., _] = node(body).children.as_slice() else {
+            return Err("constructor");
+        };
+        if node(equals).token_text() != Some("equals") || node(body).kind != K::StructureConstructor
+        {
+            return Err("constructor");
+        }
+        let name = spelling(node(head).range);
+        let visible = sources.edges[path]
+            .iter()
+            .flat_map(|p| &sources.syntax[p].1)
+            .filter(|d| d.private.is_none())
+            .chain(rows.iter().take_while(|d| d.range.start < row.range.start));
+        let mut candidates = visible.filter_map(|d| d.symbol.as_ref()).filter(|(_, s)| {
+            s.kind == mizar_lexer::UserSymbolKind::Structure && s.spelling == name
+        });
+        if candidates.next().map(|(_, s)| &s.symbol_id) != Some(owner)
+            || candidates.next().is_some()
+            || row.binders.iter().any(|&r| spelling(r) == name)
+        {
+            return Err("owner");
+        }
+        let mut remaining = sources.layouts[owner].clone();
+        let mut written = Vec::new();
+        for arg in args.iter().step_by(2) {
+            let (K::FieldArgument, [field, _, value]) =
+                (&node(arg).kind, node(arg).children.as_slice())
+            else {
+                return Err("field");
+            };
+            let site = node(field).range;
+            let (slot, member, (_, domain)) = remaining
+                .remove(spelling(site))
+                .ok_or("unknown or repeated field")?;
+            if domain.is_some() {
+                return Err("non-set field");
+            }
+            written.push((site, slot, member, node(value).range));
+        }
+        if !remaining.is_empty() {
+            return Err("missing field");
+        }
+        Ok(written)
+    }
+
+    #[test]
+    fn elb_structure_result_declarations() {
+        use elb::*;
+        let path = "source/elaboration_examples.miz";
+        let syntax = "fol/syntax.miz";
+        let types = "source/types.miz";
+        let templates = "source/template_instances.miz";
+        let files = originals(&[
+            (syntax, SYNTAX),
+            (types, TYPES),
+            (templates, TEMPLATES),
+            (path, EXAMPLES),
+        ]);
+        let edges = [
+            (span(EXAMPLES, "..fol.syntax"), "..fol.syntax", None, syntax),
+            (span(EXAMPLES, ".types"), ".types", None, types),
+            (
+                span(EXAMPLES, ".template_instances"),
+                ".template_instances",
+                None,
+                templates,
+            ),
+        ];
+        let imports = [(span(TYPES, "..fol.syntax"), "..fol.syntax", None, syntax)];
+        let modules = [
+            module(syntax, SYNTAX, &[]),
+            module(types, TYPES, &imports),
+            module(templates, TEMPLATES, &[]),
+            module(path, EXAMPLES, &edges),
+        ];
+        let sources =
+            original_sources(TREE, &files, &modules, path, true, |_, _, _| Ok(())).unwrap();
+        let at = |r: SourceRange| &EXAMPLES[r.start..r.end];
+        for (label, pattern, origin, name, fields) in [
+            (
+                "ElbSignatureDef",
+                "elb_signature",
+                syntax,
+                "FolSignature",
+                &[
+                    "functions",
+                    "function_arities",
+                    "predicates",
+                    "predicate_arities",
+                ][..],
+            ),
+            (
+                "ElbVocabularyDef",
+                "elb_vocabulary",
+                types,
+                "TypVocabulary",
+                &[
+                    "object_symbol",
+                    "set_symbol",
+                    "attribute_symbols",
+                    "attribute_bases",
+                    "identities",
+                ],
+            ),
+            (
+                "ElbSchemaDef",
+                "elb_schema(n, T, c, p)",
+                templates,
+                "TplSchema",
+                &[
+                    "identity",
+                    "parameter_count",
+                    "parameter_types",
+                    "constraint_formula",
+                    "body_formula",
+                ],
+            ),
+        ] {
+            let row = sources.syntax[path]
+                .1
+                .iter()
+                .find(|r| at(r.name) == label)
+                .unwrap();
+            let (head, symbol) = row.symbol.as_ref().unwrap();
+            assert_eq!(at(*head), pattern);
+            assert_eq!(symbol.source_module.as_str(), path);
+            let owner = sources.syntax[origin]
+                .1
+                .iter()
+                .filter_map(|r| r.symbol.as_ref())
+                .find(|(_, s)| s.spelling == name)
+                .unwrap();
+            let ((result, domain), params) = row.domains.split_last().unwrap();
+            assert_eq!(
+                (at(*result), domain.as_ref()),
+                (name, Some(&owner.1.symbol_id))
+            );
+            assert_eq!(params.len(), row.binders.len());
+            assert!(params.iter().all(|(r, d)| at(*r) == "set" && d.is_none()));
+            let binders = if origin == templates {
+                &["n", "T", "c", "p"][..]
+            } else {
+                &[]
+            };
+            assert_eq!(
+                row.binders.iter().copied().map(at).collect::<Vec<_>>(),
+                binders
+            );
+            assert_eq!(row.written, (0..binders.len()).collect::<Vec<_>>());
+            let written = constructor_fields(&sources, path, EXAMPLES, row).unwrap();
+            if origin == syntax {
+                assert_eq!(
+                    written.iter().map(|f| f.1).collect::<Vec<_>>(),
+                    [0, 2, 1, 3]
+                );
+            }
+            assert_eq!(written.len(), fields.len());
+            let (id, source) = files[origin];
+            for ((site, slot, member, value), &field) in written.into_iter().zip(fields) {
+                assert_eq!(at(site), field);
+                assert_eq!(member.source_id, id);
+                assert_eq!(
+                    &source[member.start..member.end],
+                    format!("field {field} -> set;")
+                );
+                assert_eq!(source[..member.start].matches("field ").count(), slot);
+                assert_eq!(value.source_id, files[path].0);
+                if origin == templates {
+                    assert_eq!(at(value), ["fol_zero", "n", "T", "c", "p"][slot]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn elb_structure_result_rejects_wrong_members_and_owner() {
+        for (body, reason) in elb::BAD_BODIES {
+            let text = format!("{}{body}; end;", elb::BOXES);
+            let sources = original_sources(
+                TREE,
+                &originals(&[(BASE, &text)]),
+                &[module(BASE, &text, &[])],
+                BASE,
+                true,
+                |_, _, _| Ok(()),
+            )
+            .unwrap();
+            let row = &sources.syntax[BASE].1[2];
+            assert_eq!(
+                constructor_fields(&sources, BASE, &text, row).unwrap_err(),
+                reason
+            );
+        }
+    }
+
     fn intake(depot: &str, bay: &str, call: &str) -> Result<(), String> {
         let files = originals(&[(TRIP, ARRIVAL), (STATION, bay), (BASE, depot)]);
         let imports = [
