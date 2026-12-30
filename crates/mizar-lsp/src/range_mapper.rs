@@ -135,7 +135,7 @@ pub(crate) fn raw_lsp_range(text: &str, original: TextRange) -> Result<LspRange,
     })
 }
 
-fn raw_line_starts(text: &str, through: usize) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn raw_line_starts(text: &str, through: usize) -> impl Iterator<Item = usize> + '_ {
     let breaks = text[..through].match_indices(['\r', '\n']);
     std::iter::once(0).chain(breaks.filter_map(move |(i, separator)| {
         // Even if the prefix ends between CR and LF, only the LF starts a new line.
@@ -177,11 +177,19 @@ impl<'a> RawLines<'a> {
     }
 
     fn range(&self, original: TextRange) -> Result<LspRange, RangeMapError> {
-        raw_range(self.text, original, |offset| {
-            let line = self.starts.partition_point(|&start| start <= offset) - 1;
-            (line, self.starts[line])
-        })
+        indexed_raw_range(self.text, original, &self.starts)
     }
+}
+
+pub(crate) fn indexed_raw_range(
+    text: &str,
+    original: TextRange,
+    starts: &[usize],
+) -> Result<LspRange, RangeMapError> {
+    raw_range(text, original, |offset| {
+        let line = starts.partition_point(|&start| start <= offset) - 1;
+        (line, starts[line])
+    })
 }
 
 fn lsp_range_from_source_range_with_max_utf16_column(

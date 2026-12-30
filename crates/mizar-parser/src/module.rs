@@ -2926,6 +2926,8 @@ impl Parser {
             if self.is_semicolon_at(cursor) {
                 children.push(self.token_node_ids[cursor]);
                 cursor += 1;
+            } else if self.is_item_start_at(cursor) {
+                self.diagnose_missing_semicolon(cursor);
             }
         } else {
             self.diagnose_missing_semicolon(cursor);
@@ -9327,6 +9329,8 @@ impl Parser {
             if self.is_semicolon_at(cursor) {
                 children.push(self.token_node_ids[cursor]);
                 cursor += 1;
+            } else if self.is_item_start_at(cursor) {
+                self.diagnose_missing_semicolon(cursor);
             }
         } else {
             self.diagnose_missing_semicolon(cursor);
@@ -14332,7 +14336,10 @@ impl Parser {
 
     fn recover_malformed_tail(&mut self, position: usize) -> Option<ParsedItem> {
         let mut cursor = position;
-        while cursor < self.request.tokens.len() && !self.is_semicolon_at(cursor) {
+        while cursor < self.request.tokens.len()
+            && !self.is_semicolon_at(cursor)
+            && !self.is_item_start_at(cursor)
+        {
             cursor += 1;
         }
         self.emit_malformed_tail_recovery(position, cursor)

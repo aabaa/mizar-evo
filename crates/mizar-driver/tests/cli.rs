@@ -2667,6 +2667,93 @@ exec "$REAL_CARGO" "$@"
 }
 
 #[test]
+fn cargo_fmt_check_reports_first_source_reasons_without_writing() {
+    use serde_json::{Value, json};
+
+    let fixture = SourcePathFixture::new();
+    fixture.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['amber', 'blue']\nresolver = '3'\n",
+    );
+    for name in ["amber", "blue"] {
+        fixture.write(
+            &format!("{name}/Cargo.toml"),
+            &format!(
+                "[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n[package.metadata.mizar]\nedition = '2026'\n"
+            ),
+        );
+        fixture.write(&format!("{name}/src/lib.rs"), "");
+    }
+    fixture.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let check = |amber: &str, blue: &str, selection: &[&str], failure: Option<(&str, &str)>| {
+        let sources = [("amber/src/first.miz", amber), ("blue/src/next.miz", blue)];
+        for (path, raw) in sources {
+            fixture.write(path, raw);
+        }
+        for json in [false, true] {
+            let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"));
+            command
+                .current_dir(fixture.root())
+                .args(["mizar", "fmt", "--check"])
+                .args(selection);
+            if json {
+                command.args(["--message-format", "json"]);
+            }
+            let output = command.output().unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(failure.is_some())),
+                "{output:?}"
+            );
+            for (path, raw) in sources {
+                assert_eq!(fs::read(fixture.root().join(path)).unwrap(), raw.as_bytes());
+            }
+            if json {
+                assert!(output.stderr.is_empty());
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                    json!({
+                        "schema_version": 1, "kind": "command_finished", "command": "fmt",
+                        "success": failure.is_none(),
+                        "error": failure.map(|(file, _)| format!("{file}: formatting required")),
+                    })
+                );
+            } else {
+                assert!(output.stdout.is_empty());
+                let expected = failure.map_or_else(String::new, |(file, reason)| {
+                    format!("cargo mizar: {file}: formatting required ({reason})\n")
+                });
+                assert_eq!(output.stderr, expected.as_bytes());
+            }
+        }
+    };
+    let bom = "\u{feff}:: amber\n";
+    let missing = ":: blue";
+    check(
+        bom,
+        missing,
+        &["--workspace"],
+        Some(("amber src/first.miz", "Session normalization")),
+    );
+    check(
+        bom,
+        missing,
+        &["--package", "blue"],
+        Some(("blue src/next.miz", "missing final newline")),
+    );
+    check(
+        ":: start\r\n:: end",
+        "",
+        &[],
+        Some((
+            "amber src/first.miz",
+            "Session normalization and missing final newline",
+        )),
+    );
+    check("", ":: blue\n", &[], None);
+}
+
+#[test]
 fn cargo_workspace_dispatch_and_maintenance() {
     let fixture = SourcePathFixture::new();
     let root = fixture.root();

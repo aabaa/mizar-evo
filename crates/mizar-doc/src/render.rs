@@ -63,6 +63,7 @@ pub fn source_documentation(
     );
     let mut body = String::new();
     let mut declarations = BTreeMap::new();
+    let mut by_kind = BTreeMap::<_, String>::new();
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     let mut filters = BTreeMap::new();
     for graph in modules {
@@ -280,7 +281,7 @@ pub fn source_documentation(
             let path = escape(path, true);
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
-            let mut indexed = false;
+            let mut navigation = String::new();
             if from.is_none() || id.package() != graph.entry().package() {
                 let (target, display) = match &from {
                     Some((target, display)) => (*target, display.clone()),
@@ -292,14 +293,36 @@ pub fn source_documentation(
                 {
                     writeln!(body, "<div id=\"{anchor}\">").unwrap();
                     let kind = escape(&item.declaration_kind, true);
-                    entry.insert((name, anchor, format!("{kind} · {display} · {path}:{line}")));
-                    indexed = true;
+                    let label = escape(&name, true);
+                    write!(
+                        navigation,
+                        "<nav><a\n  aria-label=\"Declaration index for {label} · {display}\"\n  href=\"#index-{anchor}\">Declaration index</a>"
+                    )
+                    .unwrap();
+                    // Only the root package has module sections on this page.
+                    if from.is_none() {
+                        write!(
+                            navigation,
+                            " · <a\n  aria-label=\"Owning module {module}\"\n  href=\"{href}\">Module {module}</a>"
+                        )
+                        .unwrap();
+                    }
+                    navigation.push_str("</nav>");
+                    let description = format!("{kind} · {display} · {path}:{line}");
+                    let scope = if from.is_none() { "Local" } else { "External" };
+                    writeln!(
+                        by_kind.entry(kind).or_default(),
+                        "<li><a href=\"#index-{anchor}\">{label} · {scope} · {display}</a></li>"
+                    )
+                    .unwrap();
+                    entry.insert((name, anchor, description));
                 }
             }
             if let Some((_, from)) = from {
                 writeln!(body, "<p>Imported <a href=\"{link}\">{heading}</a> from {from}<br><code>{signature}</code> · Source: {path}:{line}</p>").unwrap();
+                body.push_str(&navigation);
             } else {
-                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre><a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
+                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
             if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
                 && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
@@ -312,13 +335,24 @@ pub fn source_documentation(
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
             }
-            if indexed {
+            if !navigation.is_empty() {
                 body.push_str("</div>\n");
             }
         }
         body.push_str("</section>\n");
     }
     page.push_str("</ul></nav>\n");
+    if !by_kind.is_empty() {
+        page.push_str("<nav aria-label=\"Declarations by kind\">\n<h2>Declarations by kind</h2>\n");
+        for (kind, links) in by_kind {
+            writeln!(
+                page,
+                "<details><summary>{kind}</summary>\n<ul>\n{links}</ul>\n</details>"
+            )
+            .unwrap();
+        }
+        page.push_str("</nav>\n");
+    }
     // A sibling's own row can follow its consumers. Join only after all rows exist.
     for (origin, accesses) in &paths {
         for (consumer, access, via, label) in accesses {
@@ -369,7 +403,11 @@ pub fn source_documentation(
     entries.sort_by(|(_, a), (_, b)| a.0.cmp(&b.0));
     for (origin, (name, anchor, description)) in entries {
         let name = escape(&name, true);
-        write!(page, "<li><a href=\"#{anchor}\">{name}</a> · {description}").unwrap();
+        write!(
+            page,
+            "<li><a id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · {description}"
+        )
+        .unwrap();
         if let Some(accesses) = paths.remove(&origin) {
             for (consumer, access, via, _) in accesses {
                 let consumer = escape(consumer, true);
