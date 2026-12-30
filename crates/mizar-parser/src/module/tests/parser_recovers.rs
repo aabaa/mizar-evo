@@ -19,7 +19,7 @@ fn malformed_item_tails_leave_the_next_declaration_to_module_dispatch() {
         ("reserve", ReservedWord),
         ("shoot", Identifier),
         ("for", ReservedWord),
-        ("Tree", Identifier),
+        ("set", ReservedWord),
         (";", ReservedSymbol),
     ];
     let tokens = token_sequence(source, &entries);
