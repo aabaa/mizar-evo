@@ -65,6 +65,7 @@ pub fn source_documentation(
     let mut pending_links = Vec::new();
     let mut declarations = BTreeMap::new();
     let mut by_kind = BTreeMap::<_, String>::new();
+    let mut by_file = BTreeMap::new();
     let mut external_modules = BTreeMap::new();
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     let mut filters = BTreeMap::new();
@@ -380,10 +381,25 @@ pub fn source_documentation(
                         }
                         lines.source().get(start..stop)
                     };
+                    // Each locked module owns one source. Order its unique rows by
+                    // original bytes, even for imports visited in access path order.
+                    let (_, items) = by_file
+                        .entry(target.clone())
+                        .or_insert_with(|| (format!("{display} · {path}"), BTreeMap::new()));
+                    let coordinate = format!("{line}:{}", position.column);
+                    items.insert(
+                        (start, end),
+                        format!("<li><a href=\"#{anchor}\">{kind} {label}</a> · <a href=\"#location-{anchor}\">{coordinate}</a></li>"),
+                    );
                     if let Some(raw) = original_heading() {
-                        let column = position.column;
                         let raw = escape(raw, false);
-                        write!(navigation, "<details><summary>Original declaration · {display} · {path}:{line}:{column}</summary><pre><code>{raw}</code></pre></details>").unwrap();
+                        write!(navigation, "<details id=\"location-{anchor}\"><summary>Original declaration · {display} · {path}:{coordinate}</summary><pre><code>{raw}</code></pre></details>").unwrap();
+                    } else {
+                        write!(
+                            navigation,
+                            "<p id=\"location-{anchor}\">{display} · {path}:{coordinate}</p>"
+                        )
+                        .unwrap();
                     }
                     let description = format!("{kind} · {display} · {path}:{line}");
                     let scope = if from.is_none() { "Local" } else { "External" };
@@ -441,6 +457,17 @@ pub fn source_documentation(
         body.push_str("</section>\n");
     }
     page.push_str("</ul></nav>\n");
+    if !by_file.is_empty() {
+        page.push_str("<nav aria-label=\"Declarations by source file\">\n<h2>Declarations by source file</h2>\n<p>Source order · line:column</p>\n");
+        for (file, items) in by_file.values() {
+            writeln!(page, "<details><summary>{file}</summary>\n<ol>").unwrap();
+            for item in items.values() {
+                writeln!(page, "{item}").unwrap();
+            }
+            page.push_str("</ol>\n</details>\n");
+        }
+        page.push_str("</nav>\n");
+    }
     if !external_modules.is_empty() {
         page.push_str(
             "<nav aria-label=\"External declarations\">\n<h2>External declarations</h2>\n",

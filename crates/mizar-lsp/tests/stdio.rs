@@ -3031,6 +3031,120 @@ fn offline_doc_shows_only_witnessed_original_headings() {
     fs::remove_dir_all(root).unwrap();
 }
 
+// EN §§12.2–5, 24.2, 24.4. File order differs from name, kind and import order.
+#[test]
+fn offline_doc_navigates_files_in_original_declaration_order() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-folios-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, extra) in [
+        (
+            "",
+            "folios",
+            "[workspace]\n[dependencies]\nink={package='press',path='box #2'}",
+        ),
+        ("box #2", "press", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src/east")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='folios'\nversion='0.1.0'\ndependencies=['press']\n[[package]]\nname='press'\nversion='0.1.0'\n";
+    let raw = "\u{feff}:: 📖\r\nprivate lemma Hidden: 1 = 1 proof thus 1 = 1; end;\r\n\
+               public theorem Zed: 1 = 1 proof thus 1 = 1 by Hidden; end; \
+               public lemma Bud: 3 = :: interrupted\r\n3 proof thus 3 = 3; end;\r\n\
+               ::: Read `Zed`.\r\npublic lemma Ash: 2 = 2 proof thus 2 = 2; end;\r\n";
+    for (file, contents) in [
+        ("Cargo.lock", lock),
+        ("src/east/leaf'.miz", raw),
+        ("box #2/src/east/leaf'.miz", raw),
+        (
+            "box #2/src/gate.miz",
+            "import .east.leaf' as Page; export Page;",
+        ),
+        (
+            "src/desk.miz",
+            "import ink.gate as Via, ink.east.leaf' as Direct, .east.leaf' as Home;",
+        ),
+    ] {
+        fs::write(root.join(file), contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, guide) = page
+        .split_once("<h2>Declarations by source file</h2>")
+        .unwrap();
+    let (guide, _) = guide.split_once("</nav>").unwrap();
+    assert_eq!(guide.matches("<summary>").count(), 2);
+    for (package, dir, encoded) in [("folios", "", ""), ("press", "box #2/", "box%20%232/")] {
+        let owner = format!("{package} 0.1.0 · east.leaf&#39;");
+        let path = format!("{dir}src/east/leaf&#39;.miz");
+        let (_, file) = guide
+            .split_once(&format!("<summary>{owner} · {path}</summary>"))
+            .unwrap();
+        let (file, _) = file.split_once("</details>").unwrap();
+        let mut rows = file.split("<li>").skip(1);
+        for (name, position) in [
+            ("theorem Zed", "3:8"),
+            ("lemma Bud", "3:67"),
+            ("lemma Ash", "6:8"),
+        ] {
+            let (row, _) = rows.next().unwrap().split_once("</li>").unwrap();
+            let (_, links) = row.split_once("href=\"#").unwrap();
+            let (anchor, location) = links.split_once(&format!("\">{name}</a>")).unwrap();
+            let (_, location) = location.split_once("href=\"#").unwrap();
+            let (target, text) = location.split_once("\">").unwrap();
+            assert_eq!(text, format!("{position}</a>"));
+            for id in [anchor, target] {
+                assert_eq!(page.matches(&format!("id=\"{id}\"")).count(), 1);
+            }
+            let (_, detail) = page.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+            let (detail, _) = detail.split_once("</div>").unwrap();
+            assert!(detail.contains(&format!("<code>{name} :")));
+            assert!(detail.contains(&format!("href=\"../{encoded}src/east/leaf%27.miz\"")));
+            let (_, source) = detail.split_once(&format!("id=\"{target}\">")).unwrap();
+            let location = format!("{owner} · {path}:{position}");
+            if name == "lemma Bud" {
+                assert!(source.starts_with(&format!("{location}</p>")));
+            } else {
+                assert!(source.starts_with(&format!(
+                    "<summary>Original declaration · {location}</summary>"
+                )));
+            }
+        }
+        assert!(rows.next().is_none());
+        assert_eq!(
+            fs::read_to_string(root.join(format!("{dir}src/east/leaf'.miz"))).unwrap(),
+            raw
+        );
+    }
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    for omitted in [
+        "Hidden",
+        "proof",
+        "thus",
+        "interrupted",
+        "<script",
+        "https:",
+        "http:",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(omitted), "{omitted}");
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};

@@ -377,7 +377,12 @@ fn render_line_with_underline(
 ) -> Vec<String> {
     let width = line.to_string().len().max(2);
     let mut lines = Vec::new();
-    lines.push(format!("{line:>width$} | {text}"));
+    // Match the underline's one column per scalar, independent of terminal tab stops.
+    lines.push(if text.contains('\t') {
+        format!("{line:>width$} | {}", text.replace('\t', " "))
+    } else {
+        format!("{line:>width$} | {text}")
+    });
     let underline_start = usize::try_from(start_column.saturating_sub(1)).unwrap_or(usize::MAX);
     let underline_len = underline_len(start_column, end_column, zero_width);
     let underline = marker.to_string().repeat(underline_len);
