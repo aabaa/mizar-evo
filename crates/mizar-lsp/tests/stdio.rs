@@ -1472,6 +1472,90 @@ fn offline_doc_pairs_distinct_comments_with_wrapped_and_bare_items() {
 }
 
 #[test]
+fn offline_doc_preserves_partial_tab_indentation_in_comment_code() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-prism-{}", std::process::id()));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='spectra'\nversion='0.3.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='spectra'\nversion='0.3.0'\n",
+    )
+    .unwrap();
+    let source = "::: Module prefix
+theorem Beam: 1 = 1 proof thus 1 = 1; end;
+::: Concealed note
+private lemma Hidden: 2 = 2 proof thus 2 = 2; end;
+::: Angle θ & <em>light</em> with `Beam`.
+:::
+::: Compare [A & B](Beam), `x < y` and [unknown](Missing).
+:::
+:::   ```mizar
+:::   base
+::: \tBeam < x & \"y\"
+:::     end
+:::   ```
+public lemma Prism: 3 = 3 proof thus 3 = 3; end;
+";
+    fs::write(root.join("src/prism.miz"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let start = source.find("lemma Prism:").unwrap();
+    let end = source.trim_end().len();
+    let header = format!("<article data-start=\"{start}\" data-end=\"{end}\"><h3>lemma Prism</h3>");
+    let (_, row) = page.split_once(&header).unwrap();
+    let (row, _) = row.split_once("</div>").unwrap();
+    let (article, note) = row.split_once("</article>\n").unwrap();
+    assert!(article.ends_with("<a href=\"../src/prism.miz\">Source: src/prism.miz:14</a>"));
+    let (preview, references) = note
+        .split_once("<nav aria-label=\"Comment references\">")
+        .unwrap();
+    // The fence consumes two columns of both the tab and the four spaces.
+    assert_eq!(
+        preview,
+        r#"<blockquote><p>Angle θ &amp; &lt;em&gt;light&lt;/em&gt; with <a href="../src/prism.miz"><code>Beam</code></a>.</p>
+<p>Compare <a href="../src/prism.miz">A &amp; B</a>, <code>x &lt; y</code> and unknown.</p>
+<pre><code>base
+  Beam &lt; x &amp; &quot;y&quot;
+  end
+</code></pre>
+</blockquote>
+"#
+    );
+    assert_eq!(references.matches("<li>").count(), 2);
+    assert_eq!(
+        references
+            .matches("aria-label=\"Declaration for Beam\"")
+            .count(),
+        2
+    );
+    for omitted in [
+        "Module prefix",
+        "Concealed note",
+        "Hidden",
+        "<em>",
+        "Missing",
+        ":::",
+    ] {
+        assert!(!page.contains(omitted));
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("src/prism.miz")).unwrap(),
+        source
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_links_sibling_only_declaration_notes() {
     let root = std::env::temp_dir().join(format!(
         "mizar-doc-siblings-{}-{}",
