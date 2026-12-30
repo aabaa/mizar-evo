@@ -108,6 +108,10 @@ fn main() -> ExitCode {
         if list {
             println!("{USAGE}");
             println!("  cargo mizar doc [--locked] [--offline]");
+            println!("    Run from a Mizar package root with Cargo.lock.");
+            println!("    On success, open index.html at the printed path.");
+            println!("    If told the path already exists, inspect it and move it aside.");
+            println!("    For other failures, fix the reported error.");
         }
         println!("Analysis and refinement (invalid usage exits 2):");
         for (name, flags) in TOOLS {
