@@ -3416,6 +3416,120 @@ exec "$REAL_CARGO" "$@"
 }
 
 #[test]
+fn cargo_watch_explains_stable_rechecks() {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        os::unix::fs::PermissionsExt,
+        process::{Command, Stdio},
+    };
+
+    let f = SourcePathFixture::new();
+    let root = f.root();
+    fs::create_dir(root.join("scratch")).unwrap();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers=['beacon','harbor']\nresolver='3'\n",
+    );
+    let definition = include_str!("../../../tests/fixtures/x-base2026/foundation/src/subset.miz");
+    for name in ["beacon", "harbor"] {
+        f.write(
+            &format!("{name}/Cargo.toml"),
+            &format!(
+                "[package]\nname='{name}'\nversion='1.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n"
+            ),
+        );
+        f.write(&format!("{name}/src/lib.rs"), "");
+        f.write(&format!("{name}/src/tide.miz"), definition);
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
+    let manifest = fs::read_to_string(root.join("harbor/Cargo.toml")).unwrap();
+    // Let the observer see drift.miz once, then move it during dispatch.
+    // Only the change at its final coordinate may be reported.
+    f.write(
+        "edit-cargo",
+        r#"#!/bin/sh
+set -e
+if [ -f beacon/src/drift.miz ]; then
+    if [ -f observed ]; then
+        mv beacon/src/drift.miz harbor/src/tide.miz
+    else
+        touch observed
+    fi
+fi
+exec "$REAL_CARGO" "$@"
+"#,
+    );
+    let edit = root.join("edit-cargo");
+    fs::set_permissions(&edit, fs::Permissions::from_mode(0o700)).unwrap();
+    for format in ["human", "json"] {
+        f.write("harbor/src/tide.miz", definition);
+        f.write("harbor/Cargo.toml", &manifest);
+        let mut child = Command::new("timeout")
+            .args(["90", env!("CARGO_BIN_EXE_cargo-mizar"), "mizar", "watch"])
+            .args(["--workspace", "--locked", "--offline", "--count", "8"])
+            .args(["--message-format", format])
+            .env("CARGO", &edit)
+            .env("REAL_CARGO", env!("CARGO"))
+            .current_dir(root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output: Box<dyn Read> = if format == "human" {
+            Box::new(child.stderr.take().unwrap())
+        } else {
+            Box::new(child.stdout.take().unwrap())
+        };
+        let mut lines = BufReader::new(output).lines();
+        let mut status = |reason: Option<&str>, error: Option<&str>| {
+            let mut next = || lines.next().unwrap().unwrap();
+            if format == "human" {
+                if let Some(reason) = reason {
+                    assert_eq!(next(), format!("cargo mizar: rechecking ({reason})"));
+                }
+                assert_eq!(
+                    next(),
+                    format!("cargo mizar: {}", error.unwrap_or("check passed"))
+                );
+            } else {
+                assert_eq!(
+                    serde_json::from_str::<serde_json::Value>(&next()).unwrap(),
+                    serde_json::json!({
+                        "schema_version": 1, "kind": "command_finished", "command": "watch",
+                        "success": error.is_none(), "error": error,
+                    })
+                );
+            }
+        };
+        status(None, None);
+        // Insert ahead of tide.miz without changing either package's tide.
+        f.replace_manifest("beacon/src/bay.miz", &format!("{definition}:: bay\n"));
+        status(Some("source added beacon@1.0.0 src/bay.miz"), None);
+        f.replace_manifest(
+            "beacon/src/drift.miz",
+            &format!("{definition}:: private edit\n"),
+        );
+        status(Some("source changed harbor@1.0.0 src/tide.miz"), None);
+        fs::remove_file(root.join("observed")).unwrap();
+        fs::remove_file(root.join("beacon/src/bay.miz")).unwrap();
+        status(Some("source deleted beacon@1.0.0 src/bay.miz"), None);
+        f.replace_manifest("harbor/Cargo.toml", &format!("{manifest}# private edit\n"));
+        status(Some("manifest/lock inputs changed"), None);
+        f.replace_manifest("Cargo.lock", &format!("{lock}# private edit\n"));
+        status(Some("manifest/lock inputs changed"), None);
+        fs::remove_file(root.join("Cargo.lock")).unwrap();
+        status(None, Some("expected Cargo.toml and Cargo.lock"));
+        f.replace_manifest("Cargo.lock", &lock);
+        status(Some("workspace acquisition recovered"), None);
+        assert!(lines.next().is_none());
+        let other = child.wait_with_output().unwrap();
+        assert!(other.status.success());
+        assert!(other.stdout.is_empty() && other.stderr.is_empty());
+    }
+}
+
+#[test]
 fn cargo_watch_rechecks_changed_inputs() {
     use std::{
         io::{BufRead, BufReader},
