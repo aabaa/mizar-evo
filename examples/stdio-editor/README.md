@@ -1,7 +1,7 @@
-# Preview a Mizar export repair in a terminal
+# Preview and undo a Mizar export repair in a terminal
 
 This development example uses Node 22 built-ins and a trusted local Linux
-`mizar lsp` from the #391 candidate (`e569fea6c`). It opens a real file in
+`mizar lsp` built from this checkout. It opens a real file in
 a private buffer. Nothing is saved. Only run a binary you trust. The client
 checks its absolute path and filename and cannot verify its provenance.
 
@@ -23,8 +23,35 @@ byte offset is for context only.
 To try an intervening edit, start again and type `note Check north` at the
 first prompt. This prepends a comment. Type `apply` to see the client refuse
 the old version and fetch a new preview one line lower. Only another
-`apply` accepts that preview. Type `quit` or send EOF to discard the buffer
-at either prompt. The client closes the document and shuts down the server.
+`apply` accepts that preview. Type `quit` or send EOF at any prompt to
+discard the buffer. The client closes the document and shuts down the server.
+
+### Undo one approved repair
+
+Try this in a fresh workspace with a second declaration as a reference.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/src"
+cp examples/stdio-editor/compass/mizar.pkg examples/stdio-editor/compass/mizar.lock "$work/"
+file="$work/src/Orbit.miz"
+printf ':: Orbit\r:: Transit\r\nexport core ::= 🪐 orbit =:: theorem Transit: for t being object holds t = t;\nlemma Zenith: for z being object holds z = z;\n' > "$file"
+node examples/stdio-editor/client.mjs "$CARGO_TARGET_DIR/debug/mizar" "$file"
+```
+
+1. At v1, check E0041 and the proposed insertion at (2, 29). Type `apply`.
+2. At v2, expect empty diagnostics and `Transit` at (2, 38). Type `undo`.
+3. At v3, expect E0041 again and `Transit` back at (2, 37). `Zenith` stays
+   at (3, 6) throughout. The client requests the outline, explanation and
+   a new preview for v3. Type `quit` to leave it unapplied.
+
+The server retires superseded snapshots even when the document version
+increases. On `undo` the client closes that session and opens the exact
+pre-repair buffer at the next version in a fresh `mizar lsp` process.
+Only the approved insertion is undone. An earlier `note` stays in the
+buffer. Each new preview needs a separate `apply`. The client
+refuses a mismatched version or edit and stops if the source changes on
+disk. These file checks cannot make concurrent writes atomic.
 
 For another input, pass a UTF-8 `workspace/src/Name.miz` in a trusted,
 single-source native workspace with `mizar.pkg` and `mizar.lock`. This
