@@ -1,6 +1,7 @@
 // Node 22 on Linux. Saved callers, one outstanding request.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
   accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync,
@@ -12,10 +13,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [, , executable, workspace, caller, mode] = process.argv;
-const symbolsOnly = mode === '--symbols';
-assert(process.argv.length === (symbolsOnly ? 6 : 5) && isAbsolute(executable),
-  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz [--symbols]');
+const [, , executable, workspace, caller, mode, record] = process.argv;
+const doc = mode === '--doc';
+const symbolsOnly = doc || mode === '--symbols';
+assert(process.argv.length === (doc ? 7 : symbolsOnly ? 6 : 5) && isAbsolute(executable),
+  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz [--symbols | --doc RECORD]');
 const binary = realpathSync(executable);
 assert(basename(binary) === 'mizar' && statSync(binary).isFile(), 'Expected a trusted local mizar');
 accessSync(binary, constants.X_OK);
@@ -28,10 +30,9 @@ for (const name of ['mizar.pkg', 'mizar.workspace']) assert(!existsSync(join(roo
 // a workspace symlink, even if a directory is replaced between checks.
 const directory = constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const base = openSync(root, directory);
-function source(name) {
+function readBytes(name) {
   const parts = name.split('/');
-  assert(name.endsWith('.miz') && parts.every(p => p && p !== '.' && p !== '..'),
-    'Expected a relative .miz path inside the workspace');
+  assert(parts.every(p => p && p !== '.' && p !== '..'), 'Expected a relative workspace path');
   let fd = base;
   try {
     for (const part of parts.slice(0, -1)) {
@@ -45,8 +46,7 @@ function source(name) {
     try {
       const stat = fstatSync(file);
       assert(stat.isFile() && stat.nlink === 1, 'Expected a single regular source');
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(file));
-      return { text, lines: text.split(/\r\n?|\n/) };
+      return readFileSync(file);
     } finally {
       closeSync(file);
     }
@@ -55,8 +55,42 @@ function source(name) {
   }
 }
 
+function source(name) {
+  assert(name.endsWith('.miz'), 'Expected a .miz source');
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readBytes(name));
+  return { text, lines: text.split(/\r\n?|\n/) };
+}
+
+// One trusted local generation. Only the explicit source and fixed metadata
+// are readable. Neither the HTML nor the record supplies a path to open.
+const original = doc && record.split('\n');
+function sameGeneration(raw) {
+  try {
+    return ['Cargo.toml', 'Cargo.lock', caller, 'docs/index.html'].every((path, i) => {
+      const bytes = path === caller ? raw : readBytes(path);
+      return original[i] === createHash('sha256').update(bytes).digest('hex') + '  ' + path;
+    });
+  } catch {
+    return false;
+  }
+}
+
 const version = 1;
-const initial = source(caller);
+let initial, headings;
+try {
+  initial = source(caller);
+  if (doc) {
+    assert(original.length === 5 && sameGeneration(initial.text));
+    headings = JSON.parse(original[4]);
+    assert(Array.isArray(headings) && headings.every(entry =>
+      Array.isArray(entry) && entry.length === 4 && Number.isSafeInteger(entry[0]) &&
+      Number.isSafeInteger(entry[1]) && typeof entry[2] === 'string' && typeof entry[3] === 'string'));
+  }
+} catch (error) {
+  if (!doc) throw error;
+  console.log('Stale or unsupported Doc generation. No declaration selected.');
+  process.exit(1);
+}
 let activeUri = pathToFileURL(join(root, caller)).href;
 const opened = new Map();
 const server = spawn(binary, ['lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -250,6 +284,48 @@ async function browseSymbols() {
   }
   function span({ start, end }) {
     return `[${start.line}:${start.character}, ${end.line}:${end.character})`;
+  }
+
+  if (doc) {
+    console.log(`Original declaration in ${name} v${version}. Enter LINE:COLUMN NAME from Doc or quit.`);
+    for await (const answer of answers) {
+      const query = answer.trim();
+      if (query === 'quit') break;
+      const entries = headings.filter(([line, column, label]) => query === `${line}:${column} ${label}`);
+      if (entries.length !== 1) {
+        console.log('Unsupported or ambiguous Doc entry.');
+        continue;
+      }
+      const [line, column, label, heading] = entries[0];
+      const row = lines[line - 1];
+      if (!row || column < 1 || column > [...row].length) {
+        console.log('Invalid Doc position.');
+        continue;
+      }
+      const at = starts[line - 1] + [...row].slice(0, column - 1).join('').length;
+      const result = await request('textDocument/documentSymbol', { textDocument });
+      const matches = result?.filter(({ name, detail, range, selectionRange }) => {
+        const from = offset(range.start), to = offset(range.end);
+        const start = offset(selectionRange.start), end = offset(selectionRange.end);
+        // Doc starts at the keyword. The outline includes the visibility modifier.
+        return name === label && (detail === 'lemma' || detail === 'theorem') &&
+          text.slice(from, at) === 'public ' && start === at + detail.length + 1 &&
+          heading.startsWith(`${detail} ${label}:`) && text.slice(start, end) === label &&
+          text.slice(at, to).startsWith(heading + ' proof ');
+      });
+      if (!unchanged(files) || !sameGeneration(text)) {
+        console.log('Stale Doc or source. Results discarded. Restart.');
+        break;
+      }
+      if (matches?.length !== 1) {
+        console.log('No unique matching declaration in the current outline.');
+        continue;
+      }
+      const { range, selectionRange } = matches[0];
+      console.log(`Heading ${JSON.stringify(heading)} selectionRange ${span(selectionRange)} range ${span(range)}`);
+      console.log('Declaration', JSON.stringify(text.slice(offset(range.start), offset(range.end))));
+    }
+    return;
   }
 
   console.log(`Syntax outline for ${name} v${version}. Recovery and unsupported syntax may leave it partial.`);
