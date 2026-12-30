@@ -102,6 +102,12 @@ source and Cargo input changes. Recheck the selection serially, coalescing
 edits between polls. Drop results if the inputs differ at completion.
 Keep watching after errors, including missing locks. Emit one status per
 stable change on stderr or one command record per line in JSON mode.
+In human mode, precede the status with a reason only when the last reported
+and current stable observations establish one. Match selected sources by
+Cargo package identity and package-relative path. Report additions, deletions,
+changed bytes or recovered reads using only the package name, version and
+relative path. Group manifest and lock changes together. Report workspace
+acquisition recovery without inferring edits across the gap.
 Interrupt to stop or use `--count N` (positive, watch only) to exit with
 the last status after N reports. No incremental reuse or client build.
 

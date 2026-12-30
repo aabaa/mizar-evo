@@ -1,0 +1,3 @@
+import reader.collection as Facts;
+
+theorem SetExercise: for s being set holds s = s by Facts.SetIdentity;

@@ -1,0 +1,14 @@
+[package]
+name = "recital"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.mizar]
+edition = "2026"
+
+[workspace]
+exclude = ["brass", "wood"]
+
+[dependencies]
+alto = { package = "chime", path = "brass" }
+bass = { package = "chime", path = "wood" }

@@ -1,0 +1,3 @@
+import reader.collection as Facts;
+
+theorem FirstExercise: for x being object holds x = x by Facts.ObjectIdentity;
