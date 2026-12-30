@@ -1,0 +1,87 @@
+{
+  "name": "Mizar",
+  "scopeName": "source.mizar",
+  "patterns": [
+    { "include": "#comments" },
+    {
+      "begin": "(fail|infix_operator|prefix_operator|postfix_operator)(?![A-Za-z0-9_'])|(@latex)(?![A-Za-z0-9_'])",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.mizar" },
+        "2": { "name": "entity.name.tag.mizar" }
+      },
+      "end": "(?!::)(?=[^ \\t\\r\\n(])",
+      "patterns": [{ "include": "#comments" }, { "include": "#argument" }]
+    },
+    {
+      "begin": "@\\[",
+      "beginCaptures": { "0": { "name": "punctuation.definition.annotation.begin.mizar" } },
+      "end": "\\]|(?=;)",
+      "endCaptures": { "0": { "name": "punctuation.definition.annotation.end.mizar" } },
+      "patterns": [{ "include": "#comments" }, { "include": "#arguments" }, { "include": "#tokens" }]
+    },
+    {
+      "match": "@(?:eval|show_type|show_thesis|show_resolution|proof_hint|suppress)(?![A-Za-z0-9_'])",
+      "name": "entity.name.tag.mizar"
+    },
+    {
+      "begin": "@[A-Za-z_][A-Za-z0-9_']*",
+      "beginCaptures": { "0": { "name": "entity.name.tag.mizar" } },
+      "end": "(?!::)(?=[^ \\t\\r\\n(])",
+      "patterns": [{ "include": "#comments" }, { "include": "#arguments" }]
+    },
+    { "include": "#tokens" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "begin": "::=", "end": "=::", "name": "comment.block.mizar" },
+        { "match": ":::[^\\r\\n]*", "name": "comment.line.documentation.mizar" },
+        { "match": "::(?![:=])[^\\r\\n]*", "name": "comment.line.double-colon.mizar" }
+      ]
+    },
+    "arguments": {
+      "comment": "A.21 label and statement arguments. Leave the opening parenthesis for the first argument.",
+      "begin": "(?=\\()",
+      "end": "\\)|(?=[;\\]])",
+      "endCaptures": { "0": { "name": "punctuation.separator.mizar" } },
+      "patterns": [{ "include": "#comments" }, { "include": "#argument" }, { "include": "#tokens" }]
+    },
+    "argument": {
+      "comment": "Try an unclosed first line before the zero-width fallback. Complete single-line values use the end captures.",
+      "begin": "[(,]",
+      "beginCaptures": { "0": { "name": "punctuation.separator.mizar" } },
+      "end": "(\"(?:[^\"\\\\\\r\\n]|\\\\[\"'\\\\])*\")|('(?:[^'\\\\\\r\\n]|\\\\[\"'\\\\])*')|(?!::)(?=[^ \\t\\r\\n])",
+      "endCaptures": {
+        "1": { "name": "string.quoted.double.mizar" },
+        "2": { "name": "string.quoted.single.mizar" }
+      },
+      "applyEndPatternLast": true,
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "name": "string.quoted.double.mizar",
+          "begin": "\"(?:[^\"\\\\\\r\\n]|\\\\[\"'\\\\])*\\r?$",
+          "end": "\"",
+          "patterns": [{ "match": "\\\\[\"'\\\\]" }]
+        },
+        {
+          "name": "string.quoted.single.mizar",
+          "begin": "'(?:[^'\\\\\\r\\n]|\\\\[\"'\\\\])*\\r?$",
+          "end": "'",
+          "patterns": [{ "match": "\\\\[\"'\\\\]" }]
+        }
+      ]
+    },
+    "tokens": {
+      "patterns": [
+        {
+          "match": "(?:algorithm|and|antonym|as|assert|assume|assumed|asymmetry|attr|be|being|break|by|case|cases|cluster|coherence|commutativity|compatibility|computation|connectedness|const|consider|consistency|continue|contradiction|decreasing|deffunc|definition|defpred|do|does|downto|draft|else|end|ensures|equals|ex|expr|existence|export|extends|fail|false|field|for|from|func|ghost|given|hence|hereby|holds|idempotence|if|iff|impl|implies|import|in|infix_operator|inherit|invariant|involutiveness|irreflexivity|is|it|left|lemma|let|match|means|mode|nest|non|none|not|now|object|of|open|or|otherwise|over|per|postfix_operator|pred|prefix_operator|private|processed|projectivity|proof|property|public|qua|reconsider|reduce|reducibility|redefine|reflexivity|registration|requires|reserve|return|right|set|sethood|sorry|st|step|struct|such|suppose|symmetry|synonym|take|terminating|that|the|then|theorem|thesis|thus|to|true|type|uniqueness|unsafe|var|where|while|with)(?![A-Za-z0-9_'])",
+          "name": "keyword.other.mizar"
+        },
+        { "match": "[A-Za-z_][A-Za-z0-9_']*", "name": "meta.identifier.mizar" },
+        { "match": "[0-9]+", "name": "constant.numeric.integer.mizar" },
+        { "match": "\\.\\.\\.|\\.\\.|\\.[{*=]|:=|<>|\\|->|->|[,.;:()\\[\\]{}=&]", "name": "punctuation.mizar" }
+      ]
+    }
+  }
+}
