@@ -67,6 +67,10 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
   `UnexpectedTopLevelToken`、明示的な recovered `SkippedToken` node、および
   `SkippedTokenReason::Recovery` の `SurfaceTrivia::skipped_token_ranges` entry で
   表現する。
+- `import`・`export`・`reserve` に共通する不正な末尾の走査は、セミコロンが
+  欠けていても次のモジュール項目の直前で止まる。`SkippedToken` に含めるのは
+  消費したトークンだけである。次の項目の先頭を `MissingSemicolon` の診断位置とし、
+  その項目の終端は保持する。不正な export にはセミコロン挿入の修正を提示しない。
 - task 6 の import parsing は、import prelude の後に現れる遅れた import を task 5 の
   skipped-token recovery path に乗せ、import statement の semicolon 欠落を
   `MissingSemicolon` で診断する。`as` の後の alias 欠落や branch import の `}` 欠落
