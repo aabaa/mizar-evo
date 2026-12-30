@@ -71,6 +71,11 @@ recovery slice を reopen する。対応する opener を持たない裸の `en
   欠けていても次のモジュール項目の直前で止まる。`SkippedToken` に含めるのは
   消費したトークンだけである。次の項目の先頭を `MissingSemicolon` の診断位置とし、
   その項目の終端は保持する。不正な export にはセミコロン挿入の修正を提示しない。
+- 通常の import の `as` の後で、項目開始の予約語の直後に `;` がある場合、
+  その予約語だけでは宣言にならない。予約語に `MalformedImport` を報告し、
+  その 1 語を `ImportAliasDecl` 内の `SkippedToken` とする。セミコロンは
+  `ImportItem` に残す。宣言が続く場合は先頭と終端をその宣言に残し、
+  先頭に `MissingSemicolon` を報告する。
 - task 6 の import parsing は、import prelude の後に現れる遅れた import を task 5 の
   skipped-token recovery path に乗せ、import statement の semicolon 欠落を
   `MissingSemicolon` で診断する。`as` の後の alias 欠落や branch import の `}` 欠落

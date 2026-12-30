@@ -1542,7 +1542,7 @@ mod tests {
         assert_eq!(key.token_stream_hash, keys.tokens.stable_hash());
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v60"
+            "mizar-parser/surface-ast-v61"
         );
         let mut old = key.clone();
         old.parser_version.version = "mizar-parser/surface-ast-v59".into();
@@ -1630,7 +1630,7 @@ mod tests {
         assert_eq!(key.token_stream_hash, keys.tokens.stable_hash());
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v60"
+            "mizar-parser/surface-ast-v61"
         );
         for generation in 55..=58 {
             let mut previous = key.clone();
@@ -3196,7 +3196,7 @@ mod tests {
         );
         assert_eq!(
             ast.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v60"
+            "mizar-parser/surface-ast-v61"
         );
         assert_eq!(ast.token_stream_hash, keys.tokens.stable_hash());
         // Compare keys only. Never restore an output from another generation.
@@ -3258,7 +3258,7 @@ mod tests {
         let key = restored.cache_keys.ast.unwrap();
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v60"
+            "mizar-parser/surface-ast-v61"
         );
         assert_eq!(
             key.token_stream_hash,
@@ -3764,7 +3764,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v60");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v61");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3818,7 +3818,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v60",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v61",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3900,7 +3900,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v60"
+                "mizar-parser/surface-ast-v61"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3948,7 +3948,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v60",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v61",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -4024,7 +4024,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v60"
+            "mizar-parser/surface-ast-v61"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -4083,7 +4083,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v60"
+            "mizar-parser/surface-ast-v61"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

@@ -5550,3 +5550,102 @@ fn parser_recovers_imported_postfix_fallback_ownership_matrix() {
         );
     }
 }
+
+#[test]
+fn import_alias_owns_lone_reserve_before_semicolon() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    let source = source_id(226);
+    let tokens = token_sequence(
+        source,
+        &[
+            ("import", ReservedWord),
+            ("Std", Identifier),
+            ("as", ReservedWord),
+            ("reserve", ReservedWord),
+            (";", ReservedSymbol),
+        ],
+    );
+    let bad = tokens[3].span;
+    let terminator = tokens[4].span;
+    let output = parse(ParseRequest::new(
+        source,
+        Edition::new("2026"),
+        tokens,
+        vec![],
+    ));
+    assert_eq!(output.diagnostics.len(), 1);
+    let diagnostic = &output.diagnostics[0];
+    assert_eq!(diagnostic.code, SyntaxDiagnosticCode::MalformedImport);
+    assert_eq!(diagnostic.primary, bad);
+
+    let ast = output.ast.unwrap();
+    let items = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
+    assert_eq!(items.children.len(), 1);
+    let import = ast.node(items.children[0]).unwrap();
+    assert_eq!(import.kind, SurfaceNodeKind::ImportItem);
+    assert_eq!(import.children.len(), 3);
+    assert_eq!(ast.node(import.children[2]).unwrap().range, terminator);
+    let alias = ast.node(import.children[1]).unwrap();
+    assert_eq!(alias.kind, SurfaceNodeKind::ImportAliasDecl);
+    let skipped = ast.node(*alias.children.last().unwrap()).unwrap();
+    assert_eq!(
+        skipped.kind,
+        SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken)
+    );
+    assert_eq!(skipped.range, bad);
+    assert_eq!(subtree_token_texts(&ast, skipped), ["reserve"]);
+    assert_eq!(ast.trivia().skipped_token_ranges().len(), 1);
+    assert_eq!(ast.trivia().skipped_token_ranges()[0].range, bad);
+}
+
+#[test]
+fn missing_import_alias_preserves_following_reserve() {
+    use ParserTokenKind::{Identifier, ReservedSymbol, ReservedWord};
+
+    let source = source_id(227);
+    let tokens = token_sequence(
+        source,
+        &[
+            ("import", ReservedWord),
+            ("Std", Identifier),
+            ("as", ReservedWord),
+            ("reserve", ReservedWord),
+            ("x", Identifier),
+            ("for", ReservedWord),
+            ("set", ReservedWord),
+            (";", ReservedSymbol),
+        ],
+    );
+    let head = tokens[3].span;
+    let output = parse(ParseRequest::new(
+        source,
+        Edition::new("2026"),
+        tokens,
+        vec![],
+    ));
+    assert_eq!(output.diagnostics.len(), 2);
+    assert_eq!(
+        output.diagnostics[0].code,
+        SyntaxDiagnosticCode::MalformedImport
+    );
+    assert_eq!(
+        output.diagnostics[1].code,
+        SyntaxDiagnosticCode::MissingSemicolon
+    );
+    assert!(output.diagnostics.iter().all(|d| d.primary == head));
+
+    let ast = output.ast.unwrap();
+    assert!(ast.trivia().skipped_token_ranges().is_empty());
+    let items = single_node(&ast, |kind| matches!(kind, SurfaceNodeKind::ItemList));
+    assert_eq!(items.children.len(), 2);
+    let import = ast.node(items.children[0]).unwrap();
+    assert_eq!(import.kind, SurfaceNodeKind::ImportItem);
+    assert_eq!(subtree_token_texts(&ast, import), ["import", "Std", "as"]);
+    let reserve = ast.node(items.children[1]).unwrap();
+    assert_eq!(reserve.kind, SurfaceNodeKind::ReserveItem);
+    assert_eq!(
+        subtree_token_texts(&ast, reserve),
+        ["reserve", "x", "for", "set", ";"]
+    );
+}

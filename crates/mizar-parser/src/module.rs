@@ -9520,7 +9520,14 @@ impl Parser {
                     cursor,
                     "expected module alias after `as` in import statement",
                 );
-                if let Some(recovery) = self.recover_malformed_tail(cursor) {
+                // A lone item keyword before `;` cannot start a complete declaration.
+                let recovery =
+                    if self.is_semicolon_at(cursor + 1) && self.is_top_level_keyword_at(cursor) {
+                        self.emit_malformed_tail_recovery(cursor, cursor + 1)
+                    } else {
+                        self.recover_malformed_tail(cursor)
+                    };
+                if let Some(recovery) = recovery {
                     children.push(recovery.id);
                     recovery_nodes.extend(recovery.recovery_nodes);
                     cursor = recovery.next_position;
