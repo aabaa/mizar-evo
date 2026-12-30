@@ -1,0 +1,2 @@
+lemma Core: 0 = 0;
+::= 🪐 =:: theorem Rings: for r being  holds r = r;
