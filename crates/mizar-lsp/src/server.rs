@@ -1688,13 +1688,17 @@ impl Server {
                             }
                         }
                         let mut data = Vec::new();
+                        let mut first = 0;
                         let (mut previous_line, mut previous_column) = (0, 0);
                         let mut previous_start = 0;
                         for (span, kind) in spans {
                             if text.get(span.start..span.end).is_none() {
                                 return error(id.clone(), -32603, "Invalid token source range");
                             }
-                            let first = lines.partition_point(|(_, end)| *end <= span.start);
+                            // Sorted span starts never return to a line we have passed.
+                            while first < lines.len() && lines[first].1 <= span.start {
+                                first += 1;
+                            }
                             for (line, &(line_start, line_end)) in lines
                                 .iter()
                                 .enumerate()
@@ -1900,7 +1904,10 @@ impl Server {
                     }
                 }
             };
-            return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+            // Move the result into the envelope; json! would rebuild the entire value.
+            let mut response = json!({"jsonrpc": "2.0", "id": id});
+            response["result"] = result;
+            return Some(response);
         }
         if method == "exit" {
             if params.is_none_or(Value::is_null) {
