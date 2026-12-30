@@ -345,29 +345,30 @@ fn main() -> ExitCode {
             .filter(|(k, p)| p.workspace_member && package.is_none_or(|name| name == k.name))
             .map(|(k, _)| k)
             .collect::<Vec<_>>();
-        let mut seen = BTreeSet::new();
-        let mut manifests = Vec::new();
-        let mut sources = Vec::new();
+        let mut selected = BTreeMap::new();
         while let Some(key) = pending.pop() {
-            if !seen.insert(key) {
+            if selected.contains_key(key) {
                 continue;
             }
             let p = &packages[key];
             pending.extend(p.dependencies.values());
             let runtime = default_runtime_hash(&p.root, None);
-            manifests.push(runtime);
+            let digest = |path: &str| {
+                fs::read(p.root.join(path))
+                    .map(|bytes| blake3::hash(&bytes))
+                    .map_err(|e| e.kind())
+            };
+            let sources = p
+                .files
+                .iter()
+                .map(|f| (f.normalized_path.clone(), digest(&f.normalized_path)))
+                .collect::<BTreeMap<_, _>>();
             // External path dependencies can lack a manifest/lock pair.
             // Still observe their manifest bytes without granting runtime authority.
-            let files = p.files.iter().map(|file| file.normalized_path.as_str());
-            for path in files.chain(runtime.is_none().then_some("Cargo.toml")) {
-                sources.push(
-                    fs::read(p.root.join(path))
-                        .map(|bytes| blake3::hash(&bytes))
-                        .map_err(|e| e.kind()),
-                );
-            }
+            let manifest = runtime.is_none().then(|| digest("Cargo.toml"));
+            selected.insert(key.clone(), ((runtime, manifest), sources));
         }
-        Ok::<_, String>((inputs, Ok((packages, manifests, sources))))
+        Ok::<_, String>((inputs, Ok((packages, selected))))
     };
     let json = format == Some("json") || seen.contains("--json");
     let mut previous = None;
@@ -384,6 +385,49 @@ fn main() -> ExitCode {
         };
         if watch && before != Some(observe()) {
             continue;
+        }
+        if !json && let (Some(last), Some(Ok((inputs, workspace)))) = (&previous, &before) {
+            let mut reasons = Vec::new();
+            let mut cargo_changed = last.as_ref().is_ok_and(|(old, _)| old != inputs);
+            match (last, workspace) {
+                (Ok((_, Ok((_, prior)))), Ok((_, current))) => {
+                    for (key, (cargo, files)) in current {
+                        // Entering or leaving the selection does not prove a file edit.
+                        let Some((old_cargo, old)) = prior.get(key) else {
+                            continue;
+                        };
+                        // Acquisition changes trigger a recheck but do not establish an edit.
+                        cargo_changed |= match (old_cargo, cargo) {
+                            ((Some(a), _), (Some(b), _)) => a != b,
+                            ((None, Some(Ok(a))), (None, Some(Ok(b)))) => a != b,
+                            _ => false,
+                        };
+                        for path in old.keys().chain(files.keys()).collect::<BTreeSet<_>>() {
+                            let change = match (old.get(path), files.get(path)) {
+                                (None, Some(_)) => "added",
+                                (Some(_), None) => "deleted",
+                                (Some(Ok(a)), Some(Ok(b))) if a != b => "changed",
+                                (Some(Err(_)), Some(Ok(_))) => "read recovered",
+                                _ => continue,
+                            };
+                            reasons.push(format!(
+                                "source {change} {}@{} {path}",
+                                key.name, key.version
+                            ));
+                        }
+                    }
+                }
+                (Err(_) | Ok((_, Err(_))), Ok(_)) => {
+                    reasons.push("workspace acquisition recovered".to_owned());
+                }
+                _ => {}
+            }
+            if cargo_changed {
+                reasons.push("manifest/lock inputs changed".to_owned());
+            }
+            if !reasons.is_empty() {
+                eprintln!("cargo mizar: rechecking ({})", reasons.join(", "));
+            }
         }
         let mut sequents = Vec::new();
         let mut summaries = Vec::new();
