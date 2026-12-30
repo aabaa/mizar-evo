@@ -1,4 +1,4 @@
-// Node 22 on Linux. One saved caller, one outstanding request.
+// Node 22 on Linux. One outstanding request.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -11,9 +11,10 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [, , executable, workspace, caller] = process.argv;
-assert(process.argv.length === 5 && isAbsolute(executable),
-  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz');
+const [, , executable, workspace, caller, mode, ...others] = process.argv;
+assert(caller && isAbsolute(executable) && (mode === undefined ||
+  (mode === '--history' && others.length && new Set([caller, ...others]).size === others.length + 1)),
+  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz [--history other.miz ...]');
 const binary = realpathSync(executable);
 assert(basename(binary) === 'mizar' && statSync(binary).isFile(), 'Expected a trusted local mizar');
 accessSync(binary, constants.X_OK);
@@ -52,9 +53,11 @@ function source(name) {
   }
 }
 
-const text = source(caller);
-const lines = text.split(/\r\n?|\n/);
-const uri = pathToFileURL(join(root, caller)).href;
+const documents = [caller, ...others].map(name => {
+  const text = source(name);
+  return { name, text, lines: text.split(/\r\n?|\n/), uri: pathToFileURL(join(root, name)).href, version: 1 };
+});
+const { text, lines, uri } = documents[0];
 const textDocument = { uri };
 const server = spawn(binary, ['lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
 const closed = once(server, 'close');
@@ -165,6 +168,102 @@ async function explore(position) {
   return output.join('\n');
 }
 
+async function history() {
+  // Each open has one immutable version. Neither Location nor Hover carries it.
+  const entries = [];
+  let current = -1;
+  const pinned = fstatSync(base);
+  function saved() {
+    try {
+      const now = statSync(root);
+      return realpathSync(root) === root && now.dev === pinned.dev && now.ino === pinned.ino &&
+        documents.every(doc => !doc || source(doc.name) === doc.text);
+    } catch {
+      return false;
+    }
+  }
+  function before(a, b) {
+    return a.line < b.line || (a.line === b.line && a.character < b.character);
+  }
+  function span(doc, range) {
+    return range?.start && range.end && valid(doc.lines, range.start) &&
+      valid(doc.lines, range.end) && before(range.start, range.end);
+  }
+  async function lookup(from, position) {
+    const params = { textDocument: { uri: from.uri }, position };
+    const hover = await request('textDocument/hover', params);
+    const definition = await request('textDocument/definition', params);
+    return { hover, definition };
+  }
+
+  documents.forEach((doc, i) => console.log(i + 1, JSON.stringify(doc.uri), 'version', doc.version));
+  console.log('go DOCUMENT LINE COLUMN | back | forward | close DOCUMENT | quit');
+  for await (const answer of answers) {
+    const command = answer.trim();
+    if (command === 'quit') break;
+    const close = /^close (\d+)$/.exec(command);
+    if (close && documents[close[1] - 1]) {
+      const index = close[1] - 1;
+      send('textDocument/didClose', { textDocument: { uri: documents[index].uri } });
+      documents[index] = null; // Keep the remaining document numbers stable.
+      entries.length = 0;
+      current = -1;
+      console.log('Document closed. History cleared.');
+      continue;
+    }
+    if (!saved()) return console.log('Saved source changed or unavailable. History discarded.');
+    const go = /^go (\d+) (\d+) (\d+)$/.exec(command);
+    if (go) {
+      const from = documents[go[1] - 1];
+      const position = { line: Number(go[2]), character: Number(go[3]) };
+      if (!from || !valid(from.lines, position)) {
+        console.log('Invalid open document or UTF-16 position.');
+        continue;
+      }
+      let result = await lookup(from, position);
+      if (!entries.length && result.hover === null) {
+        await delay(350);
+        result = await lookup(from, position);
+      }
+      const { hover, definition } = result;
+      const to = documents.find(doc => doc && doc.uri === definition?.uri);
+      if (!to || to === from || !span(from, hover?.range) || before(position, hover.range.start) ||
+          !before(position, hover.range.end) || !span(to, definition.range)) {
+        console.log('No confirmed definition in an open document.');
+        continue;
+      }
+      const jump = { from, position, result };
+      const here = entries[current];
+      if (here?.doc === from && here.jump.from === from &&
+          here.jump.position.line === position.line && here.jump.position.character === position.character) {
+        current--;
+      }
+      entries.length = current + 1;
+      entries.push({ jump, doc: from, range: hover.range }, { jump, doc: to, range: definition.range });
+      current = entries.length - 1;
+    } else if (command === 'back' || command === 'forward') {
+      const next = current + (command === 'back' ? -1 : 1);
+      if (!entries[next]) {
+        console.log('No history in that direction.');
+        continue;
+      }
+      current = next;
+    } else {
+      console.log('Invalid history command.');
+      continue;
+    }
+    const { jump, doc, range: { start, end } } = entries[current];
+    const fresh = await lookup(jump.from, jump.position);
+    if (JSON.stringify(fresh) !== JSON.stringify(jump.result) || !saved()) {
+      return console.log('Stale navigation. History discarded.');
+    }
+    const cursor = doc === jump.from ? jump.position : start;
+    console.log(JSON.stringify(doc.uri), 'version', doc.version,
+      `[${start.line}:${start.character}, ${end.line}:${end.character})`,
+      `at ${cursor.line}:${cursor.character}`, JSON.stringify(doc.lines[cursor.line]));
+  }
+}
+
 try {
   const { capabilities } = await request('initialize', {
     processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {},
@@ -172,7 +271,25 @@ try {
   assert(capabilities.positionEncoding === 'utf-16' && capabilities.hoverProvider &&
     capabilities.definitionProvider && capabilities.referencesProvider);
   send('initialized', {});
-  send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version: 1, text } });
+  for (const { uri, version, text } of documents) {
+    send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version, text } });
+  }
+  if (mode === '--history') await history();
+  else await citations();
+  for (const doc of documents) {
+    if (doc) send('textDocument/didClose', { textDocument: { uri: doc.uri } });
+  }
+  assert.equal(await request('shutdown', null), null);
+  send('exit');
+  server.stdin.end();
+  assert.equal((await closed)[0], 0);
+} finally {
+  input.close();
+  closeSync(base);
+  if (server.exitCode === null) server.kill();
+}
+
+async function citations() {
   console.log('Enter line and UTF-16 column (zero-based), or quit.');
   lines.forEach((line, i) => console.log(i, JSON.stringify(line)));
   for await (const answer of answers) {
@@ -190,13 +307,4 @@ try {
     }
     console.log(result);
   }
-  send('textDocument/didClose', { textDocument });
-  assert.equal(await request('shutdown', null), null);
-  send('exit');
-  server.stdin.end();
-  assert.equal((await closed)[0], 0);
-} finally {
-  input.close();
-  closeSync(base);
-  if (server.exitCode === null) server.kill();
 }

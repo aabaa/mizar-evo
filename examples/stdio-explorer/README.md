@@ -44,3 +44,37 @@ cannot authenticate or sandbox them. It launches only the explicit binary
 with `lsp`. The client reads the caller and local source locations returned
 by the server inside the chosen root, rejecting links and nonregular files.
 It makes no edits, installs nothing and grants no proof or build credit.
+
+## Navigate between open documents
+
+Start a separate read-only session with the caller followed by `--history`
+and the other saved files to open. From the repository root run
+
+```sh
+node examples/stdio-explorer/client.mjs "$CARGO_TARGET_DIR/debug/mizar" examples/stdio-explorer/recital src/duet.miz --history brass/src/tone.miz wood/src/tone.miz src/encore.miz
+```
+
+The client numbers these documents from 1 in argument order. Use
+`go DOCUMENT LINE COLUMN` with a zero-based UTF-16 position inside a
+citation. Only a definition in another open document can be selected.
+
+| Input | Where you land |
+| --- | --- |
+| `go 1 1 35` | The brass definition of `Pulse` in document 2 |
+| `back` | The original cursor inside `Horn.Pulse` in document 1 |
+| `forward` | The same brass declaration |
+| `back`, then `go 1 2 28` | The wood definition of `Pulse` in document 3 |
+| `forward` | No forward entry remains after the new jump |
+| `go 4 1 37`, then `back` | The brass declaration, then `Solo.Pulse` in document 4 |
+| `close 2` | Clears history in both directions. Other numbers stay fixed. |
+
+Each line shows the URI, buffer version, half-open range, cursor and raw
+source line. Both versions of the package can have a buffer at version 1.
+The client opens each file once and never edits or reopens it. It checks
+the original hover and definition again before displaying a history entry.
+A changed or missing open source, even a line ending change, ends navigation
+on the next attempted move. Restart for a new snapshot. Use `quit` or EOF
+to close the remaining documents.
+
+With the same server built, run `node --test examples/stdio-explorer/history.test.mjs`
+for the history cases. Only the tests edit temporary copies.
