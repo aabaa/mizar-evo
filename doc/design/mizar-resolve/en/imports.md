@@ -112,8 +112,11 @@ identities on that same inventory (§§5.1–2, 5.7, 9.1, 12.5, 16.2). Include
 its declaration to `set` or a unique earlier local or directly imported
 Structure. This order excludes cycles. Reject private types in public fields,
 forward references and unsupported or ambiguous domains at the source.
-For each selected call, match written loci to declaration binders and find
-each actual's nearest explicit parameter or quantifier binding. Record every
+Resolve each pattern to a bijection over its own preceding binders. Use the
+inverse to check typed operands in declaration order (§9.9.4). Keep written
+occurrences separate even when they share a binding. Replay requires the
+same predicate, declaration, binder and type sites. For each selected call,
+find each actual's nearest explicit parameter or quantifier binding. Record every
 selector in order with its use, original owner, member, declaration and result
 domain. Require exact final identity, including for bare variables. Reject
 unknown fields, selection from set and Structure-to-set conversion. This

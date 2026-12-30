@@ -519,6 +519,20 @@ struct OriginalDeclaration {
     domains: Vec<OriginalDomain>,
     binders: Vec<SourceRange>,
     written: Vec<usize>,
+    declared_to_written: Vec<usize>,
+}
+
+// Return the offending written position if the declaration slots aren't a bijection.
+fn declared_to_written(written: &[usize]) -> Result<Vec<usize>, usize> {
+    let mut inverse = vec![written.len(); written.len()];
+    for (position, &slot) in written.iter().enumerate() {
+        let entry = inverse.get_mut(slot).ok_or(position)?;
+        if *entry != written.len() {
+            return Err(position);
+        }
+        *entry = position;
+    }
+    Ok(inverse)
 }
 
 fn original_domain(
@@ -701,6 +715,7 @@ fn comparison_declarations(
                 domains: parameters.iter().cloned().chain(result).collect(),
                 binders: sites.clone(),
                 written: Vec::new(),
+                declared_to_written: Vec::new(),
             };
             if let Some((pat, kind)) = pattern {
                 let pat = node(pat);
@@ -740,28 +755,30 @@ fn comparison_declarations(
                     let [head, open, loci @ .., close] = pat.children.as_slice() else {
                         return Err(unsupported());
                     };
-                    let mut remaining = binders.clone();
                     if node(head).token_text() != Some(&shape.spelling)
                         || node(open).token_text() != Some("(")
                         || node(close).token_text() != Some(")")
                         || loci.len() + 1 != binders.len() * 2
                         || usize::from(shape.arity.minimum) != binders.len()
                         || shape.arity.maximum != Some(shape.arity.minimum)
-                        || loci.iter().enumerate().any(|(i, id)| {
-                            let word = node(id).token_text().unwrap_or_default();
-                            if i % 2 == 0 {
-                                let Some(slot) = remaining.remove(word) else {
-                                    return true;
-                                };
-                                row.written.push(slot);
-                                false
-                            } else {
-                                word != ","
-                            }
-                        })
+                        || loci
+                            .iter()
+                            .skip(1)
+                            .step_by(2)
+                            .any(|id| node(id).token_text() != Some(","))
                     {
-                        return Err(format!("{path}: invalid source"));
+                        return Err(error(r, "invalid pattern"));
                     }
+                    for locus in loci.iter().step_by(2) {
+                        let token = node(locus);
+                        let &slot = token
+                            .token_text()
+                            .and_then(|word| binders.get(word))
+                            .ok_or_else(|| error(token.range, "foreign locus"))?;
+                        row.written.push(slot);
+                    }
+                    row.declared_to_written = declared_to_written(&row.written)
+                        .map_err(|i| error(node(&loci[2 * i]).range, "duplicate locus"))?;
                 }
                 row.symbol = Some((r, shape));
             }
@@ -1191,9 +1208,6 @@ fn compare_original(
                     result: domain.clone(),
                 });
             }
-            if domain != predicate.domains[slot].1 {
-                return Err(error(actual, "operand type mismatch"));
-            }
             arguments.push(OriginalArgument {
                 slot,
                 formal: predicate.binders[slot],
@@ -1202,6 +1216,12 @@ fn compare_original(
                 binding,
                 selections,
             });
+        }
+        for (slot, &position) in predicate.declared_to_written.iter().enumerate() {
+            let argument = &arguments[position];
+            if argument.domain != predicate.domains[slot].1 {
+                return Err(error(argument.actual, "operand type mismatch"));
+            }
         }
         compared.push(arguments);
     }
@@ -1325,14 +1345,17 @@ impl<'a> FormulaReader<'a> {
             let mut arguments = Vec::new();
             for (arg, &slot) in args.iter().step_by(2).zip(&decl.written) {
                 let actual = child(arg)?;
-                if actual.1.term_domain() != Some(&decl.domains[slot].1) {
-                    return Err(error(actual.0, "operand type mismatch"));
-                }
                 arguments.push((
                     slot,
                     (decl.binders[slot], decl.domains[slot].clone()),
                     actual,
                 ));
+            }
+            for (slot, &position) in decl.declared_to_written.iter().enumerate() {
+                let actual = &arguments[position].2;
+                if actual.1.term_domain() != Some(&decl.domains[slot].1) {
+                    return Err(error(actual.0, "operand type mismatch"));
+                }
             }
             Ok(E::Apply {
                 symbol: shape.symbol_id.clone(),
@@ -1561,6 +1584,53 @@ pub fn compare_original_formulas(
     Ok(formulas)
 }
 
+fn predicate_instance<'a>(
+    call: &'a LocatedExpression,
+    def: &LocatedExpression,
+) -> Result<(Box<LocatedExpression>, Vec<&'a OriginalOperand>), SourceRange> {
+    use OriginalExpression as E;
+    let E::Apply {
+        symbol,
+        declaration,
+        arguments,
+        result: None,
+        ..
+    } = &call.1
+    else {
+        return Err(call.0);
+    };
+    let E::PredicateBody {
+        symbol: owner,
+        parameters,
+        written,
+        body,
+        ..
+    } = &def.1
+    else {
+        return Err(call.0);
+    };
+    if symbol != owner
+        || declaration != &def.0
+        || arguments.len() != parameters.len()
+        || written.len() != parameters.len()
+    {
+        return Err(call.0);
+    }
+    let order = declared_to_written(written).map_err(|_| call.0)?;
+    let mut declared = Vec::with_capacity(order.len());
+    for (slot, position) in order.into_iter().enumerate() {
+        let operand @ (index, formal, actual) = &arguments[position];
+        if *index != slot
+            || formal != &parameters[slot]
+            || actual.1.term_domain() != Some(&formal.1.1)
+        {
+            return Err(actual.0);
+        }
+        declared.push(operand);
+    }
+    Ok((body.clone(), declared))
+}
+
 /// Compare one unresolved obligation. Select the open statement, its guard
 /// predicate and the support predicate called under the guard's existential.
 /// Inspect the original roots, outer/witness/goal bindings, the two local
@@ -1587,7 +1657,7 @@ pub fn compare_original_obligation(
     // never visit a replacement again or rename an unrelated local binding.
     fn substitute(
         node: &mut LocatedExpression,
-        arguments: &[OriginalOperand],
+        arguments: &[&OriginalOperand],
         allowed_call: Option<SourceRange>,
     ) -> Result<(), (SourceRange, &'static str)> {
         let visit = |child: &mut LocatedExpression| substitute(child, arguments, allowed_call);
@@ -1665,44 +1735,8 @@ pub fn compare_original_obligation(
     else {
         return Err(error((target.0, "missing local guard")));
     };
-    fn instance<'a>(
-        call: &'a LocatedExpression,
-        def: &LocatedExpression,
-    ) -> Result<(Box<LocatedExpression>, &'a [OriginalOperand]), (SourceRange, &'static str)> {
-        let mismatch = || (call.0, "predicate definition mismatch");
-        let E::Apply {
-            symbol,
-            declaration,
-            arguments,
-            result: None,
-            ..
-        } = &call.1
-        else {
-            return Err(mismatch());
-        };
-        let E::PredicateBody {
-            symbol: owner,
-            parameters,
-            written,
-            body,
-            ..
-        } = &def.1
-        else {
-            return Err(mismatch());
-        };
-        if symbol != owner
-            || declaration != &def.0
-            || arguments.len() != parameters.len()
-            || !arguments.iter().map(|a| a.0).eq(written.iter().copied())
-            || arguments.iter().any(|(slot, formal, actual)| {
-                parameters.get(*slot) != Some(formal) || actual.1.term_domain() != Some(&formal.1.1)
-            })
-        {
-            return Err(mismatch());
-        }
-        Ok((body.clone(), arguments))
-    }
-    let (mut exists, arguments) = instance(guard, guard_def).map_err(error)?;
+    let mismatch = |at| error((at, "predicate definition mismatch"));
+    let (mut exists, arguments) = predicate_instance(guard, guard_def).map_err(mismatch)?;
     let E::Quantified {
         kind: Q::Existential,
         bindings: witnesses,
@@ -1716,9 +1750,9 @@ pub fn compare_original_obligation(
         return Err(error((conjunction.0, "expected support conjunction")));
     };
     let support_site = support.0;
-    substitute(support, arguments, Some(support_site)).map_err(error)?;
-    substitute(rest, arguments, None).map_err(error)?;
-    let (mut support_body, actuals) = instance(support, support_def).map_err(error)?;
+    substitute(support, &arguments, Some(support_site)).map_err(error)?;
+    substitute(rest, &arguments, None).map_err(error)?;
+    let (mut support_body, actuals) = predicate_instance(support, support_def).map_err(mismatch)?;
     if !witnesses.iter().all(|w| {
         actuals
             .iter()
@@ -1726,7 +1760,7 @@ pub fn compare_original_obligation(
     }) {
         return Err(error((support.0, "missing existential witness")));
     }
-    substitute(&mut support_body, actuals, None).map_err(error)?;
+    substitute(&mut support_body, &actuals, None).map_err(error)?;
     let witnesses = witnesses.clone();
     inspect(
         &roots,
