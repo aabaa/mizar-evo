@@ -12,9 +12,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [, , executable, workspace, caller] = process.argv;
-assert(process.argv.length === 5 && isAbsolute(executable),
-  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz');
+const [, , executable, workspace, caller, mode] = process.argv;
+const symbolsOnly = mode === '--symbols';
+assert(process.argv.length === (symbolsOnly ? 6 : 5) && isAbsolute(executable),
+  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz [--symbols]');
 const binary = realpathSync(executable);
 assert(basename(binary) === 'mizar' && statSync(binary).isFile(), 'Expected a trusted local mizar');
 accessSync(binary, constants.X_OK);
@@ -54,6 +55,7 @@ function source(name) {
   }
 }
 
+const version = 1;
 const initial = source(caller);
 let activeUri = pathToFileURL(join(root, caller)).href;
 const opened = new Map();
@@ -117,7 +119,7 @@ function openCaller(uri, file) {
   if (opened.has(uri)) return;
   probe = undefined;
   opened.set(uri, file);
-  send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version: 1, text: file.text } });
+  send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version, text: file.text } });
 }
 
 function references(params, includeDeclaration) {
@@ -139,10 +141,14 @@ async function lookup(params, retry = false) {
 }
 
 function unchanged(files) {
-  for (const [uri, file] of files) {
-    if (source(filename(uri)).text !== file.text) return false;
+  try {
+    for (const [uri, file] of files) {
+      if (source(filename(uri)).text !== file.text) return false;
+    }
+    return realpathSync(`/proc/self/fd/${base}`) === root;
+  } catch {
+    return false;
   }
-  return true;
 }
 
 let current;
@@ -154,7 +160,8 @@ async function explore(position, selected) {
   if (selected) {
     // Opening a new buffer can replace the publication. Check the issuing
     // list before that happens, even if an edit preserved every range.
-    if (!equal(await lookup(previous.params), previous.result) || !unchanged(previous.files)) {
+    if (!unchanged(previous.files) || !equal(await lookup(previous.params), previous.result) ||
+        !unchanged(previous.files)) {
       return stale;
     }
     openCaller(selected.uri, previous.files.get(selected.uri));
@@ -229,19 +236,95 @@ async function explore(position, selected) {
   return output.join('\n');
 }
 
-try {
-  const { capabilities } = await request('initialize', {
-    processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {},
-  });
-  assert(capabilities.positionEncoding === 'utf-16' && capabilities.hoverProvider &&
-    capabilities.definitionProvider && capabilities.referencesProvider);
-  send('initialized', {});
-  openCaller(activeUri, initial);
-  console.log('Enter line and UTF-16 column (zero-based), ref N, back or quit.');
+async function browseSymbols() {
+  const textDocument = { uri: activeUri };
+  const { text, lines } = opened.get(activeUri);
+  const files = current?.files ?? opened;
+  const name = JSON.stringify(filename(activeUri));
+  // JS offsets count UTF-16 units. Keep the original breaks for multiline excerpts.
+  const starts = [0];
+  for (const match of text.matchAll(/\r\n?|\n/g)) starts.push(match.index + match[0].length);
+  function offset(position) {
+    assert(valid(lines, position), 'Invalid UTF-16 endpoint');
+    return starts[position.line] + position.character;
+  }
+  function span({ start, end }) {
+    return `[${start.line}:${start.character}, ${end.line}:${end.character})`;
+  }
+
+  console.log(`Syntax outline for ${name} v${version}. Recovery and unsupported syntax may leave it partial.`);
+  console.log('Enter list [NAME|* [KIND]], go LINE COLUMN (zero-based UTF-16 inside a name), ' +
+    (symbolsOnly ? 'or quit.' : 'return or quit.'));
+  let outline;
+  // Share the input iterator with citation navigation without closing it on return.
+  for (let query = symbolsOnly ? undefined : 'list'; ; query = undefined) {
+    query ??= (await answers.next()).value?.trim();
+    if (query === undefined || query === 'quit') return false;
+    const returning = !symbolsOnly && query === 'return';
+    const list = /^list(?:\s+(\S+)(?:\s+(\S+))?)?$/.exec(query);
+    const go = /^go\s+(\d+)\s+(\d+)$/.exec(query);
+    const position = go && { line: Number(go[1]), character: Number(go[2]) };
+    if (!returning && !list && (!position || !valid(lines, position))) {
+      console.log('Invalid command or UTF-16 position.');
+      continue;
+    }
+    const result = await request('textDocument/documentSymbol', { textDocument });
+    // Replies are unversioned. Check both snapshots before sending a saved position.
+    if (!unchanged(files) || (outline !== undefined && !equal(result, outline))) {
+      console.log('Stale or unreadable source or outline. Results discarded. Restart.');
+      return false;
+    }
+    if (returning) {
+      if (!outline?.length || !equal(await lookup(current.params), current.result) || !unchanged(files)) {
+        console.log(stale);
+        return false;
+      }
+      const { line, character } = current.params.position;
+      console.log(`Returned to ${name} at ${line}:${character} ${JSON.stringify(lines[line])}`);
+      return true;
+    }
+    if (!symbolsOnly) outline = result;
+    const [, nameFilter = '*', kindFilter] = list ?? [];
+    const cursor = position && offset(position);
+    const matches = [];
+    function visit(items, parent = '') {
+      assert(Array.isArray(items), 'Expected hierarchical document symbols');
+      for (const { name, kind, detail, range, selectionRange, children } of items) {
+        const from = offset(range.start), to = offset(range.end);
+        const start = offset(selectionRange.start), end = offset(selectionRange.end);
+        assert(from <= start && start < end && end <= to && text.slice(start, end) === name,
+          'Invalid symbol range or name');
+        const filtered = (nameFilter === '*' || nameFilter === name) &&
+          (!kindFilter || kindFilter === detail || kindFilter === String(kind));
+        if (go ? start <= cursor && cursor < end : filtered) {
+          const label = `${JSON.stringify(parent + name)} ${detail} (${kind})`;
+          matches.push(`${label} selectionRange ${span(selectionRange)} range ${span(range)}` +
+            (go ? `\nDeclaration ${JSON.stringify(text.slice(from, to))}` : ''));
+        }
+        if (children !== undefined) visit(children, parent + name + '.');
+      }
+    }
+    if (result !== null) visit(result);
+    if (result === null) console.log('Outline unavailable.');
+    else if (!result.length) console.log('Empty outline. No symbols returned.');
+    else if (!matches.length) console.log('No match in the returned outline.');
+    else if (go && matches.length !== 1) console.log('Ambiguous position. No declaration selected.');
+    else console.log(matches.join('\n'));
+  }
+}
+
+async function browseCitations(capabilities) {
+  console.log('Enter line and UTF-16 column (zero-based), ref N, symbols, back or quit.');
   initial.lines.forEach((line, i) => console.log(i, JSON.stringify(line)));
   for await (const answer of answers) {
     const command = answer.trim();
     if (command === 'quit') break;
+    if (command === 'symbols') {
+      if (!current?.result.hover || !capabilities.documentSymbolProvider) {
+        console.log('Requires a current citation and document symbol support.');
+      } else if (!await browseSymbols()) break;
+      continue;
+    }
     const selected = current?.choices.get(command);
     const match = /^(\d+)\s+(\d+)$/.exec(command);
     const position = selected?.range.start ??
@@ -257,6 +340,20 @@ try {
     }
     console.log(result);
   }
+}
+
+try {
+  const { capabilities } = await request('initialize', {
+    processId: process.pid, rootUri: pathToFileURL(root).href,
+    capabilities: { textDocument: { documentSymbol: { hierarchicalDocumentSymbolSupport: true } } },
+  });
+  assert(capabilities.positionEncoding === 'utf-16');
+  if (symbolsOnly) assert(capabilities.documentSymbolProvider);
+  else assert(capabilities.hoverProvider && capabilities.definitionProvider && capabilities.referencesProvider);
+  send('initialized', {});
+  openCaller(activeUri, initial);
+  if (symbolsOnly) await browseSymbols();
+  else await browseCitations(capabilities);
   for (const uri of opened.keys()) send('textDocument/didClose', { textDocument: { uri } });
   assert.equal(await request('shutdown', null), null);
   send('exit');

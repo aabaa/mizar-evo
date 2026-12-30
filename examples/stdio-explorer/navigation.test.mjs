@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,7 +12,7 @@ const entry = 'import alto.score as Red, bass.score as Blue;\n' +
 const echo = 'import bass.tone as Reed, alto.tone as Key;\n' +
   '::= 🪘 =:: lemma Echo: 3 = 3 by Reed.Pulse, Key.Pulse;\n';
 
-async function session(t, commands, { target = echo, editAfter, edit, next } = {}) {
+function session(t, commands, { target = echo, ...options } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'caller-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const path of ['Cargo.toml', 'Cargo.lock', 'brass', 'wood', 'src/lib.rs']) {
@@ -20,9 +20,13 @@ async function session(t, commands, { target = echo, editAfter, edit, next } = {
   }
   writeFileSync(join(root, 'src/entry.miz'), entry);
   writeFileSync(join(root, 'src/echo.miz'), target);
+  return run(root, 'src/entry.miz', commands, options);
+}
+
+async function run(root, caller, commands, { editAfter, edit, next } = {}) {
   const child = spawn(process.execPath, [
     join(import.meta.dirname, 'client.mjs'), join(process.env.CARGO_TARGET_DIR, 'debug/mizar'),
-    root, 'src/entry.miz',
+    root, caller,
   ], { stdio: ['pipe', 'pipe', 'inherit'], timeout: 15000 });
   const closed = once(child, 'close');
   const lines = [];
@@ -81,4 +85,35 @@ test('a listed CRLF caller without published imported hover cannot be followed',
   const out = await session(t, '1 35\nref 1\nback', { target: echo.replaceAll('\n', '\r\n') });
   assert.match(out, /ref 1  "src\/echo.miz".*stale publication.*\nInvalid position or expired selection/s);
   assert.equal(out.match(/Index ready/g).length, 1);
+});
+
+test('caller outline returns to the citation only while both callers are current', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'harbor-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const name of ['harbor', 'beacon']) {
+    const dir = name === 'harbor' ? root : join(root, name);
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    writeFileSync(join(dir, 'src/lib.rs'), '');
+    writeFileSync(join(dir, 'Cargo.toml'),
+      `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2024"\n` +
+      '[package.metadata.mizar]\nedition = "2026"\n');
+  }
+  appendFileSync(join(root, 'Cargo.toml'), '[dependencies]\nbeacon = { path = "beacon" }\n');
+  execFileSync('cargo', ['generate-lockfile', '--offline'], { cwd: root });
+  writeFileSync(join(root, 'beacon/src/light.miz'), 'public lemma Signal: 7 = 7 proof thus 7 = 7; end;\n');
+  writeFileSync(join(root, 'src/launch.miz'), 'import beacon.light as East;\nlemma Launch: 7 = 7 by East.Signal;\n');
+  writeFileSync(join(root, 'src/dock.miz'), 'import beacon.light as West;\n' +
+    '::= 🚢 =:: theorem Dock: 7 = 7 by West.Signal;\nlemma Berth: 8 = 8;\n');
+  const commands = '1 26\nref 1\nsymbols\ngo 2 6';
+  const out = await run(root, 'src/launch.miz', commands + '\nreturn\nback');
+  assert.match(out, /Accessed as West.Signal.*Syntax outline for "src\/dock.miz".*"Dock" theorem .*\[1:19, 1:23\)/s);
+  assert.ok(out.includes('Declaration "lemma Berth: 8 = 8;"\nReturned to "src/dock.miz" at 1:34 '));
+  assert.match(out, /Returned to .*Index ready.*Accessed as East.Signal/s);
+  for (const edit of ['src/dock.miz', 'src/launch.miz']) {
+    const stale = await run(root, 'src/launch.miz', commands, {
+      editAfter: 'Declaration ', edit, next: 'return\nback',
+    });
+    assert.match(stale, /Declaration .*\nStale .*Results discarded\. Restart\.$/);
+    assert.doesNotMatch(stale, /Returned to/);
+  }
 });
