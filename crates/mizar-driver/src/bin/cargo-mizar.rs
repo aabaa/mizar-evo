@@ -108,7 +108,7 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             println!("  cargo mizar doc [--locked] [--offline]");
         }
-        println!("Analysis and refinement (editing services unavailable):");
+        println!("Analysis and refinement (invalid usage exits 2):");
         for (name, flags) in TOOLS {
             if !list && *name != command {
                 continue;
@@ -128,6 +128,46 @@ fn main() -> ExitCode {
                 }
             }
             println!();
+        }
+        let deps = matches!(command, "deps" | "deps-check");
+        let analysis = deps || command == "semver-check";
+        if list || analysis {
+            println!("\nRead-only analysis");
+            println!("  Run at the workspace root with a Mizar package and Cargo.lock.");
+            println!("  Missing Cargo.lock makes analysis unavailable (exit 3).");
+            println!("  With Cargo.lock present, analysis errors exit 1.");
+        }
+        if list || deps {
+            println!("\nDependency analysis");
+            println!("  Select all package modules with --all (default) or one owned source");
+            println!("  with --file. Analysis follows dependencies from those modules.");
+            println!("  A null footprint metric means unavailable. It neither indicates");
+            println!("  zero nor causes analysis to fail.");
+        }
+        if list || command == "deps" {
+            println!("  cargo mizar deps --file src/api.miz --json");
+            println!("    Report the graph and public footprint without checking policy.");
+            println!("    A completed report exits 0.");
+        }
+        if list || command == "deps-check" {
+            println!("  cargo mizar deps-check --all");
+            println!("    Exit 1 on policy violations, 0 if none or no policy is active.");
+        }
+        if list || command == "semver-check" {
+            println!("\nPublic API comparison");
+            println!("  cargo mizar semver-check --baseline HEAD --check");
+            println!("    Compare the working tree with the same package and its lockfile");
+            println!("    at a local Git ref or version. Omitting --baseline exits 1.");
+            println!("    A version like 1.2.3 requires a matching package version at tag");
+            println!("    1.2.3 or v1.2.3. If both exist they must name the same commit.");
+            println!("    Without --check a completed comparison always exits 0.");
+            println!("    With --check it exits 1 for an insufficient version bump, else 0.");
+        }
+        if list || !analysis {
+            println!("\nEditing services unavailable (exit 3 before workspace access)");
+            if list {
+                println!("  refine, minimize, refine-imports and minimize-imports make no edits.");
+            }
         }
         return ExitCode::SUCCESS;
     }
