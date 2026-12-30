@@ -262,7 +262,20 @@ fn main() -> ExitCode {
                 println!("  {} {name}", node["reverse_count"]);
             }
             for violation in report["violations"].as_array().unwrap() {
-                eprintln!("dependency policy violation: {violation}");
+                let rule = violation["rule"].as_str().unwrap();
+                let source = violation["source"].as_str().unwrap();
+                eprintln!("dependency policy violation: {rule}\n  source: {source}");
+                if let Some(target) = violation["target"].as_str() {
+                    eprintln!("  target: {target}");
+                }
+                if let Some(witness) = violation["witness"].as_array() {
+                    let path = witness
+                        .iter()
+                        .map(|node| node.as_str().unwrap())
+                        .collect::<Vec<_>>()
+                        .join(" -> ");
+                    eprintln!("  witness: {path}");
+                }
             }
         }
         return ExitCode::from(u8::from(report["success"] != true));
