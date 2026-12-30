@@ -28,6 +28,8 @@ Without --layers, a deps query shows all shortest routes to the target.
     python3 /path/to/examples/analysis_consumers.py graph.json 'path@version#package'
 
 For a narrower graph, capture with --file src/example.miz instead of --all.
+Use a package-relative path. The report omits the package root needed to
+check absolute paths offline.
 The file selects the root. The query target can be any source in its closure,
 including an external dependency. Each consumer appears in just one group,
 even when it has several shortest paths or a longer alternative.
@@ -153,8 +155,13 @@ try:
     if scope != "all":
         if len(selected) != 1:
             raise ValueError("expected one selected file")
-        path = first["path"].partition(".")[2].replace(".", "/")
-        if not ("/" + posixpath.normpath(scope.replace("\\", "/"))).endswith(f"/src/{path}.miz"):
+        selector = scope.replace("\\", "/")
+        if re.match(r"/|[A-Za-z]:", selector):
+            raise ValueError("unsupported file scope: expected a package-relative path")
+        parts = first["path"].split(".")
+        if len(parts) < 2 or not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", p) for p in parts):
+            raise ValueError("unsupported selected module path")
+        if posixpath.normpath(selector) != "src/" + "/".join(parts[1:]) + ".miz":
             raise ValueError("file scope does not match the selected module")
     if layers:
         for row in violations:
