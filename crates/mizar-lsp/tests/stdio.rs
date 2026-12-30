@@ -2001,6 +2001,120 @@ fn offline_doc_search_groups_access_by_original_declaration() {
 }
 
 #[test]
+fn offline_doc_returns_to_the_exact_declaration_and_owning_module() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-buoys-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "buoys",
+            "0.1.0",
+            "[workspace]\nexclude=['ebb','flow']\n[dependencies]\nearly={package='tides',path='ebb'}\nlate={package='tides',path='flow'}",
+        ),
+        ("ebb", "tides", "1.0.0", ""),
+        ("flow", "tides", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='buoys'\nversion='0.1.0'\ndependencies=['tides 1.0.0','tides 2.0.0']\n[[package]]\nname='tides'\nversion='1.0.0'\n[[package]]\nname='tides'\nversion='2.0.0'\n";
+    let owner = "::: concealed prose\nprivate theorem Reef: 4 = 4 proof thus 4 = 4; end;\npublic theorem Buoy: 4 = 4 proof thus 4 = 4 by Reef; end;\n";
+    let relay = "import .shoal as Coast; export Coast;";
+    let inputs = [
+        ("Cargo.lock", lock),
+        ("ebb/src/gate.miz", relay),
+        ("flow/src/gate.miz", relay),
+        ("ebb/src/shoal.miz", owner),
+        ("flow/src/shoal.miz", owner),
+        ("src/shoal.miz", owner),
+        (
+            "src/shoal'.miz",
+            "import early.gate as Low, late.gate as High, early.shoal as Direct, .shoal as Home;\npublic theorem Buoy: 4 = 4 by Home.Buoy;\n",
+        ),
+    ];
+    for (file, raw) in inputs {
+        fs::write(root.join(file), raw).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, declarations) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = declarations.split_once("</ul>").unwrap();
+    assert_eq!(index.matches("<li>").count(), 4);
+    assert_eq!(body.matches(">Declaration index</a>").count(), 4);
+    for (origin, file, access, module) in [
+        ("buoys 0.1.0 · shoal", "src/shoal.miz:3", "Home", "shoal"),
+        (
+            "buoys 0.1.0 · shoal&#39;",
+            "src/shoal&#39;.miz:2",
+            "",
+            "shoal%27",
+        ),
+        ("tides 1.0.0 · shoal", "ebb/src/shoal.miz:3", "Low", ""),
+        ("tides 2.0.0 · shoal", "flow/src/shoal.miz:3", "High", ""),
+    ] {
+        let location = format!("{origin} · {file}");
+        let row = index
+            .split("<li>")
+            .find(|row| row.contains(&location))
+            .unwrap();
+        let (_, target) = row.split_once("href=\"#").unwrap();
+        let (anchor, _) = target.split_once('"').unwrap();
+        assert!(row.contains(&format!("href=\"#{anchor}\">Buoy</a>")));
+        if !access.is_empty() {
+            assert!(row.contains(&format!("href=\"#{anchor}\">{access}.Buoy</a>")));
+        }
+        if module.is_empty() {
+            assert!(row.contains("(re-export via gate)"));
+            assert_eq!(
+                row.contains(&format!("href=\"#{anchor}\">Direct.Buoy</a>")),
+                access == "Low"
+            );
+        }
+        assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+        let (_, tail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+        let (detail, _) = tail.split_once("</div>").unwrap();
+        assert!(detail.contains(&format!("Source: {file}")));
+        let (link, _) = detail.split_once("\">Declaration index</a>").unwrap();
+        let (_, back) = link.rsplit_once("href=\"#").unwrap();
+        assert_eq!(page.matches(&format!("id=\"{back}\"")).count(), 1);
+        assert!(row.contains(&format!("id=\"{back}\"")));
+        assert_eq!(
+            detail.matches("href=\"#").count(),
+            if module.is_empty() { 1 } else { 2 }
+        );
+        if !module.is_empty() {
+            let name = module.replace("%27", "&#39;");
+            assert!(detail.contains(&format!("href=\"#{module}\">Module {name}</a>")));
+            assert_eq!(page.matches(&format!("id=\"{name}\"")).count(), 1);
+            let (_, section) = body
+                .split_once(&format!("<section id=\"{name}\">"))
+                .unwrap();
+            assert!(section.split_once("</section>").unwrap().0.contains(detail));
+        }
+    }
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(page.contains("Actual usage: unavailable"));
+    for hidden in ["Reef", "concealed prose", "shoal'", root.to_str().unwrap()] {
+        assert!(!page.contains(hidden));
+    }
+    for (file, raw) in inputs {
+        assert_eq!(fs::read(root.join(file)).unwrap(), raw.as_bytes());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};
 
