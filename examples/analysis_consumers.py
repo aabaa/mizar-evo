@@ -8,9 +8,12 @@ key including its package suffix from the list (keys can contain spaces).
 
 Start with layer 1, then read up to the target. Entries in the same layer
 can be read independently once all earlier layers are understood.
-Each bracketed number names one strongly connected component. The virtual
-core has no source to read and adds no length. Follow starred imports from
-the target to see every longest choice without expanding all paths.
+Cycles are rejected, so each bracketed number identifies one source module.
+The target's layer counts modules on a longest chain, including both ends.
+Each chain has one fewer edge. In a diamond both longest chains have 2 edges
+and 3 modules. Both counts exclude virtual core and its incoming edges.
+Follow starred imports from the target to see every longest choice without
+expanding all paths.
 The example chain breaks ties by canonical path then full key. If Python
 cannot render the exact count as a decimal, the query fails.
 Look up the quoted keys in nodes[key], edges[from][to] and, for selected
@@ -25,8 +28,8 @@ Without --layers, a deps query shows all shortest routes to the target.
     python3 /path/to/examples/analysis_consumers.py graph.json 'path@version#package'
 
 For a narrower graph, capture with --file src/example.miz instead of --all.
-Selected modules are the roots of the query scope. Dependency rows include
-other modules in their closure. Each consumer appears in just one group,
+The file selects the root. The query target can be any source in its closure,
+including an external dependency. Each consumer appears in just one group,
 even when it has several shortest paths or a longer alternative.
 Use a trusted, unedited report. Its snapshot cannot be authenticated offline.
 Large diamonds can produce exponentially many equally short routes.
@@ -35,6 +38,7 @@ Large diamonds can produce exponentially many equally short routes.
 from collections import Counter
 from graphlib import TopologicalSorter
 import json
+import posixpath
 import re
 import sys
 
@@ -91,10 +95,14 @@ try:
         core = nodes["core"]
         if core["edition"] != "2026" or not re.fullmatch(r"[0-9a-f]{64}", core["interface_digest"]):
             raise ValueError("missing core identity")
+    package_versions = {}
     for key, direct in edges.items():
         node = nodes[key]
         if key != f'{text(node["path"])}@{text(node["version"])}#{text(node["package"])}':
             raise ValueError("inconsistent module identity")
+        version = node["version"]
+        if package_versions.setdefault(node["package"], version) != version:
+            raise ValueError("inconsistent versions for the same package ID")
         if not isinstance(direct, dict) or "core" not in direct or direct.keys() - nodes.keys():
             raise ValueError("missing or unknown dependency")
         if any(kinds not in (["import"], ["import", "re-export"]) for kinds in direct.values()):
@@ -138,11 +146,16 @@ try:
             raise ValueError("inconsistent reachable modules")
     if not selected or selected.union(*(reachable[n] for n in selected)) != nodes.keys():
         raise ValueError("graph differs from selected closure")
-    owner = nodes[next(iter(selected))]["package"]
+    first = nodes[next(iter(selected))]
+    owner = first["package"]
     if scope == "all" and selected != {n for n in edges if nodes[n]["package"] == owner}:
         raise ValueError("inconsistent owner selection")
-    if scope != "all" and len(selected) != 1:
-        raise ValueError("expected one selected file")
+    if scope != "all":
+        if len(selected) != 1:
+            raise ValueError("expected one selected file")
+        path = first["path"].partition(".")[2].replace(".", "/")
+        if not ("/" + posixpath.normpath(scope.replace("\\", "/"))).endswith(f"/src/{path}.miz"):
+            raise ValueError("file scope does not match the selected module")
     if layers:
         for row in violations:
             start, end, path = row["source"], row["target"], row["witness"]
@@ -193,7 +206,8 @@ if layers:
     print("Reading guide only. No build-order guarantee. Proof use unknown.")
     print("No cycles. Each source is one strongly connected component. Implicit core is separate.")
     print("core", core["edition"], core["interface_digest"])
-    print(f"Longest chains: {total} of length {depth[target]} source modules")
+    print(f"Longest chains: {total} | Length in edges: {depth[target] - 1} | "
+          f"Source modules per chain: {depth[target]}")
     print("One longest chain, dependency first:", " then ".join(labels[n] for n in reversed(chain)))
     print("Edges point to dependencies. * marks every longest-chain choice.")
     previous = 0
