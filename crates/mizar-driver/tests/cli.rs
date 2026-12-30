@@ -953,6 +953,91 @@ deny=[{from='atlas.client.dashboard',to='atlas.ledger'},
 }
 
 #[test]
+fn cargo_deps_check_human_violation_witnesses() {
+    use serde_json::{Value, from_slice, json};
+
+    let f = locked_lemma_versions();
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]
+deny=[{{from='client.top',to='algebra.laws'}}]
+limit=[{{from='client.top',max_direct_modules=3}}]\n"
+        ),
+    );
+    // The first route is longer. Of the two shortest, arc precedes arc2 by path.
+    let file = "src/top.miz";
+    f.write(file, "import client.{ahead,arc2,arc};");
+    f.write("src/ahead.miz", "import .arc2; export arc2;");
+    for route in ["arc", "arc2"] {
+        f.write(&format!("src/{route}.miz"), "import .api; export api;");
+    }
+    let metadata: Value = from_slice(&f.cargo(
+        &["metadata", "--format-version", "1", "--locked", "--offline"],
+        0,
+        "",
+    ))
+    .unwrap();
+    let id = |name: &str, module: &str, version: &str| {
+        let package = metadata["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name && p["version"] == version)
+            .unwrap();
+        format!(
+            "{name}.{module}@{version}#{}",
+            package["id"].as_str().unwrap()
+        )
+    };
+    let source = id("client", "top", "1.0.0");
+    let arc = id("client", "arc", "1.0.0");
+    let api = id("client", "api", "1.0.0");
+    let old = id("algebra", "laws", "1.0.0");
+    let new = id("algebra", "laws", "2.0.0");
+    let deny = "deny client.top -> algebra.laws";
+    let limit = "limit client.top max_direct_modules: 4 > 3";
+    let report: Value =
+        from_slice(&f.cargo(&["mizar", "deps-check", "--file", file, "--json"], 1, "")).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["complete"], true, "{report}");
+    assert_eq!(report["success"], false);
+    assert_eq!(
+        report["violations"],
+        json!([
+            {"rule":deny, "source":source, "target":old, "witness":[source, arc, api, old]},
+            {"rule":deny, "source":source, "target":new, "witness":[source, arc, api, new]},
+            {"rule":limit, "source":source, "target":null, "witness":null}
+        ])
+    );
+    let human = std::process::Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+        .current_dir(f.root())
+        .env("CARGO_TARGET_DIR", f.root().join("target"))
+        .args(["mizar", "deps-check", "--file", file])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(human.stderr).unwrap(),
+        format!(
+            "dependency policy violation: {deny}
+  source: {source}
+  target: {old}
+  witness: {source} -> {arc} -> {api} -> {old}
+dependency policy violation: {deny}
+  source: {source}
+  target: {new}
+  witness: {source} -> {arc} -> {api} -> {new}
+dependency policy violation: {limit}
+  source: {source}\n"
+        )
+    );
+    f.cargo(&["mizar", "deps-check", "--file", "src/api.miz"], 0, "");
+}
+
+#[test]
 fn cargo_deps_counts_public_lemma_once_across_aliases() {
     let f = SourcePathFixture::new();
     f.write(
@@ -1439,6 +1524,84 @@ fn cargo_semver_forwarded_lemma_source_and_module_boundary() {
                          "bump":"MAJOR","minimum":"2.0.0"}),
     );
     assert_eq!(report["changes"], json!(expected));
+}
+
+#[test]
+fn cargo_semver_mixed_public_changes_report_each_required_bump() {
+    let f = SourcePathFixture::new();
+    fs::create_dir(f.root().join("scratch")).unwrap();
+    f.write("src/lib.rs", "");
+    let manifest = |version: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "[workspace]\n[package]\nname='sample'\nversion='{version}'\nedition='2024'\n\
+                 [package.metadata.mizar]\nedition='2026'\n"
+            ),
+        );
+        f.write(
+            "Cargo.lock",
+            &format!("version = 4\n[[package]]\nname='sample'\nversion='{version}'\n"),
+        );
+    };
+    manifest("1.2.0");
+    f.write("src/api.miz", "type Legacy = set;");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "-f", "Cargo.toml", "Cargo.lock", "src"],
+        &["commit", "-m", "released API"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    let normal = ["mizar", "semver-check", "--baseline", "HEAD"];
+    let check = ["mizar", "semver-check", "--baseline", "HEAD", "--check"];
+    assert_eq!(
+        f.cargo(&check, 0, ""),
+        b"1.2.0 -> 1.2.0: no MAJOR/MINOR bump required\n"
+    );
+    f.write("src/api.miz", "type Fresh = object;");
+    manifest("1.3.0");
+    let changes = "W0301 removed sample.api type-alias Legacy (requires MAJOR)\n\
+                   W0302 added sample.api type-alias Fresh (requires MINOR)\n";
+    let insufficient = format!(
+        "1.2.0 -> 1.3.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
+         {changes}W0304 insufficient Cargo.toml (requires MAJOR)\n"
+    );
+    assert_eq!(f.cargo(&normal, 0, ""), insufficient.as_bytes());
+    assert_eq!(f.cargo(&check, 1, ""), insufficient.as_bytes());
+    let mut json = check.to_vec();
+    json.push("--json");
+    let report: serde_json::Value = serde_json::from_slice(&f.cargo(&json, 1, "")).unwrap();
+    assert_eq!(report["success"], false);
+    assert_eq!(report["sufficient"], false);
+    assert_eq!(report["required_bump"], "MAJOR");
+    assert_eq!(report["minimum_version"], "2.0.0");
+    assert_eq!(report["changes"][0]["bump"], "MAJOR");
+    assert_eq!(report["changes"][1]["bump"], "MINOR");
+    assert_eq!(report["changes"][2]["bump"], "MAJOR");
+    assert_eq!(report["changes"][2]["minimum"], "2.0.0");
+
+    manifest("2.0.0");
+    let sufficient = format!(
+        "1.2.0 -> 2.0.0: required MAJOR, minimum 2.0.0 (declared bump sufficient)\n{changes}"
+    );
+    assert_eq!(f.cargo(&check, 0, ""), sufficient.as_bytes());
 }
 
 #[test]
