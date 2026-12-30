@@ -719,6 +719,7 @@ impl Analysis {
         }
         let mut violations = Vec::new();
         let mut modules = Vec::new();
+        let mut consumers = BTreeMap::<_, Vec<_>>::new();
         let mut reverse = BTreeMap::new();
         for (id, graph) in &self.graphs {
             let source = &names[id];
@@ -757,7 +758,6 @@ impl Analysis {
             let mut symbols = BTreeSet::new();
             let mut theorems = 0;
             let mut forwarded = BTreeSet::new();
-            let mut bytes = prelude.len();
             let mut complete = true;
             for (binding, surface) in graph
                 .imports()
@@ -787,7 +787,10 @@ impl Analysis {
                     }
                 }
                 if visible.insert(&surface.module) {
-                    bytes += mizar_artifact::module_summary::write_module_summary(surface)?.len();
+                    consumers
+                        .entry(&surface.module)
+                        .or_default()
+                        .push((surface, modules.len()));
                     complete &= self
                         .graphs
                         .get(&origin)
@@ -799,9 +802,21 @@ impl Analysis {
                 "reachable":targets,"transitive_count":paths.len(),
                 "footprint":{"complete":false,"visible_theorems":complete.then_some(theorems),
                     "other_declarations":complete.then(||1+symbols.len()-theorems),
-                    "interface_bytes":complete.then_some(bytes),"reexported_items":complete.then_some(&forwarded),
+                    "interface_bytes":complete.then_some(prelude.len()),"reexported_items":complete.then_some(&forwarded),
                     "reexport_count":complete.then_some(forwarded.len()),"registrations_by_kind":null,
                     "cited_theorems":null,"used_theorems":null}}));
+        }
+        // Identity groups consumers, but only equal summaries share a canonical write.
+        for uses in consumers.into_values() {
+            for group in uses.chunk_by(|a, b| a.0 == b.0) {
+                let size = mizar_artifact::module_summary::write_module_summary(group[0].0)?.len();
+                for &(_, row) in group {
+                    let bytes = &mut modules[row]["footprint"]["interface_bytes"];
+                    if let Some(total) = bytes.as_u64() {
+                        *bytes = json!(total + size as u64);
+                    }
+                }
+            }
         }
         for (name, node) in &mut nodes {
             node["reverse_count"] = json!(reverse.get(name).copied().unwrap_or(0));
