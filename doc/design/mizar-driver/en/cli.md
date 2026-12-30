@@ -55,6 +55,12 @@ package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
 Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
 
+The current directory must be the workspace root, even with `--workspace`.
+Cargo's `default-members` does not limit Mizar selection. On success, human
+output on stderr identifies the selector and selected package names and
+versions, including for stable `watch` results, `fmt --check` and `clean`.
+The sequent summary reports proof decisions separately.
+
 `cargo mizar --help` lists the commands. Each analysis or refinement tool
 accepts `--help` alone and the options in [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)
 except deferred `--rdeps`. Reject repeated options, conflicting selectors

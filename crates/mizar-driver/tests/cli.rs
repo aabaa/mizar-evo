@@ -3005,9 +3005,12 @@ fn cargo_fmt_check_reports_first_source_reasons_without_writing() {
                 );
             } else {
                 assert!(output.stdout.is_empty());
-                let expected = failure.map_or_else(String::new, |(file, reason)| {
-                    format!("cargo mizar: {file}: formatting required ({reason})\n")
-                });
+                let expected = failure.map_or_else(
+                    || "cargo mizar: selected (default): amber@0.1.0, blue@0.1.0\n".to_owned(),
+                    |(file, reason)| {
+                        format!("cargo mizar: {file}: formatting required ({reason})\n")
+                    },
+                );
                 assert_eq!(output.stderr, expected.as_bytes());
             }
         }
@@ -3036,6 +3039,120 @@ fn cargo_fmt_check_reports_first_source_reasons_without_writing() {
         )),
     );
     check("", ":: blue\n", &[], None);
+}
+
+#[test]
+fn cargo_reports_locked_workspace_selection_from_root_and_member() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers=['north','south','tools']\ndefault-members=['south']\nresolver='3'\n",
+    );
+    for (dir, name) in [("north", "pine"), ("south", "elm"), ("tools", "tools")] {
+        let metadata = if dir == "tools" {
+            ""
+        } else {
+            "[package.metadata.mizar]\nedition='2026'\n"
+        };
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            &format!("[package]\nname='{name}'\nversion='0.3.0'\nedition='2024'\n{metadata}"),
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        if dir != "tools" {
+            f.write(
+                &format!("{dir}/src/grove.miz"),
+                "definition\n  let S, T be set;\n  pred Within: S c= T means\n    for z being object st z in S holds z in T;\nend;\n",
+            );
+        }
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    let help = String::from_utf8(f.cargo(&["mizar", "--help"], 0, "")).unwrap();
+    assert!(help.contains("current directory must be the workspace root"));
+    assert!(help.contains("all Mizar members by default"));
+    assert!(help.contains("--package NAME selects one Mizar member by exact name"));
+    assert!(help.contains("root package only"));
+
+    let run = |dir: &str, args: &[&str], code| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root().join(dir))
+            .env("CARGO_TARGET_DIR", f.root().join("target"))
+            .arg("mizar")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{dir} {args:?} {output:?}"
+        );
+        output
+    };
+    let human = |dir, args: &[&str], code| {
+        let output = run(dir, args, code);
+        assert!(output.stdout.is_empty());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let all = "cargo mizar: selected (default): elm@0.3.0, pine@0.3.0\n";
+    let one = "cargo mizar: selected (--package): pine@0.3.0\n";
+    for command in ["check", "verify", "diagnostics", "build"] {
+        assert_eq!(human(".", &[command, "--locked", "--offline"], 0), all);
+        assert_eq!(human(".", &[command, "--package", "pine"], 0), one);
+    }
+    assert_eq!(
+        human(".", &["check", "--workspace"], 0),
+        "cargo mizar: selected (--workspace): elm@0.3.0, pine@0.3.0\n"
+    );
+    assert_eq!(human(".", &["clean", "--package", "pine"], 0), one);
+    assert_eq!(human(".", &["fmt", "--check"], 0), all);
+    assert_eq!(
+        human(".", &["watch", "--package", "pine", "--count", "1"], 0),
+        format!("{one}cargo mizar: check passed\n")
+    );
+    let json = ["check", "--message-format", "json"];
+    for (dir, code) in [(".", 0), ("north", 1)] {
+        let output = run(dir, &json, code);
+        assert!(output.stderr.is_empty());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = (code == 1).then(|| {
+            let reason = report["error"].as_str().unwrap();
+            assert!(reason.contains("north/Cargo.lock") && !reason.contains("workspace root"));
+            reason
+        });
+        assert_eq!(
+            report,
+            serde_json::json!({
+                "schema_version": 1, "kind": "command_finished", "command": "check",
+                "success": code == 0, "error": error,
+            })
+        );
+    }
+    for (args, code) in [
+        (&["check"][..], 1),
+        (&["check", "--workspace"], 1),
+        (&["check", "--package", "pine"], 1),
+        (&["deps", "--all"], 3),
+    ] {
+        let error = human("north", args, code);
+        assert!(error.contains("workspace root"), "{error}");
+        assert!(!error.contains("selected") && !error.contains("passed"));
+    }
+    let error = human(".", &["check", "--package", "tools"], 1);
+    assert_eq!(
+        error,
+        "cargo mizar: expected a matching Mizar workspace member\n"
+    );
+    // Only the sibling's copy needs formatting. The package selector must
+    // match the actual operation even when the relative file names coincide.
+    f.write("south/src/grove.miz", ":: elm");
+    assert_eq!(human(".", &["fmt", "--check", "--package", "pine"], 0), one);
+    assert_eq!(
+        human(".", &["fmt", "--check"], 1),
+        "cargo mizar: elm src/grove.miz: formatting required (missing final newline)\n"
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+    assert!(!f.root().join("north/Cargo.lock").exists());
 }
 
 #[test]
@@ -3488,10 +3605,22 @@ exec "$REAL_CARGO" "$@"
                 if let Some(reason) = reason {
                     assert_eq!(next(), format!("cargo mizar: rechecking ({reason})"));
                 }
+                if error.is_none() {
+                    assert_eq!(
+                        next(),
+                        "cargo mizar: selected (--workspace): beacon@1.0.0, harbor@1.0.0"
+                    );
+                }
                 assert_eq!(
                     next(),
                     format!("cargo mizar: {}", error.unwrap_or("check passed"))
                 );
+                if error.is_some() {
+                    assert_eq!(
+                        next(),
+                        "cargo mizar: run from the workspace root with Cargo.toml and Cargo.lock"
+                    );
+                }
             } else {
                 assert_eq!(
                     serde_json::from_str::<serde_json::Value>(&next()).unwrap(),
