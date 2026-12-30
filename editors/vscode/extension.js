@@ -20,17 +20,51 @@ async function serverLaunch(setting) {
   }
 }
 
-async function activate() {
-  const { env, window, workspace } = require("vscode");
-  if (!workspace.isTrusted || env.remoteName) return;
+function activate(context) {
+  const { env, languages, workspace } = require("vscode");
+  const status = languages.createLanguageStatusItem("mizar.serverPath", "mizar");
+  status.text = "Mizar syntax only";
+  let revision = 0;
 
-  const launch = await serverLaunch(workspace.getConfiguration("mizar").inspect("serverPath"));
-  // No language client is bundled. Never start an unattended stdio process.
-  const guidance = launch ? "" :
-    "No executable found. The user setting mizar.serverPath requires an absolute path to a trusted executable. ";
-  window.showInformationMessage(
-    guidance + "This preview has no Mizar language client. Syntax editing remains available."
+  async function refresh() {
+    const current = ++revision;
+    if (!workspace.isTrusted || env.remoteName) {
+      status.command = undefined;
+      status.detail = !workspace.isTrusted
+        ? "Server path checks are disabled in untrusted workspaces."
+        : "Server path checks are disabled in remote windows.";
+      return;
+    }
+
+    status.command = {
+      title: "Open Mizar Server Path in User Settings",
+      command: "workbench.action.openSettings",
+      arguments: ["@id:mizar.serverPath"]
+    };
+    const setting = workspace.getConfiguration("mizar").inspect("serverPath");
+    const file = setting?.globalValue;
+    if (file === undefined || file === "") {
+      status.detail = "The user setting mizar.serverPath is unset.";
+    } else if (typeof file !== "string" || !path.isAbsolute(file)) {
+      status.detail = "Use an absolute path to a trusted executable in mizar.serverPath.";
+    } else {
+      status.detail = "Checking mizar.serverPath…";
+      const launch = await serverLaunch(setting);
+      if (current !== revision) return;
+      status.detail = launch
+        ? "Executable found. This preview has no Mizar language client."
+        : "mizar.serverPath does not point to an accessible executable file.";
+    }
+  }
+
+  context.subscriptions.push(
+    workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("mizar.serverPath")) return refresh();
+    }),
+    workspace.onDidGrantWorkspaceTrust(refresh),
+    { dispose() { ++revision; status.dispose(); } }
   );
+  return refresh();
 }
 
 module.exports = { activate, serverLaunch };
