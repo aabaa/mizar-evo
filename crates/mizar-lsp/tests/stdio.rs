@@ -2240,6 +2240,158 @@ fn offline_doc_navigates_public_kinds_by_original_owner() {
 }
 
 #[test]
+fn offline_doc_links_original_declarations_to_consumer_access_paths() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-ridges-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "trails",
+            "0.1.0",
+            "[workspace]\nexclude=['low','high']\n[dependencies]\nold={package='ridges',path='low'}\nnewer={package='ridges',path='high'}",
+        ),
+        ("low", "ridges", "1.0.0", ""),
+        ("high", "ridges", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    let summit = "private theorem Cave: 6 = 6 proof thus 6 = 6; end;\npublic theorem Peak: 6 = 6 proof thus 6 = 6 by Cave; end;\n";
+    for (file, raw) in [
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname='trails'\nversion='0.1.0'\ndependencies=['ridges 1.0.0','ridges 2.0.0']\n[[package]]\nname='ridges'\nversion='1.0.0'\n[[package]]\nname='ridges'\nversion='2.0.0'\n",
+        ),
+        ("low/src/summit.miz", summit),
+        ("high/src/summit.miz", summit),
+        ("src/summit.miz", summit),
+        ("low/src/pass.miz", "import .summit as Hill; export Hill;"),
+        (
+            "src/east'.miz",
+            "import old.summit as Map, old.pass as Ridge, newer.summit as Trail, .summit as Home;\n\
+             public theorem East: 6 = 6 proof thus 6 = 6; end;",
+        ),
+        (
+            "src/west.miz",
+            "import newer.summit as Map, old.summit as Trail;\n\
+             public theorem West: 6 = 6 proof thus 6 = 6; end;",
+        ),
+        (
+            "src/vault.miz",
+            "private theorem Mine: 0 = 0 proof thus 0 = 0; end;",
+        ),
+        (
+            "src/desk.miz",
+            "import .vault as Box; public theorem Peak: 0 = 0 proof thus 0 = 0; end;",
+        ),
+        (
+            "src/reader.miz",
+            "import .desk as Book; theorem Read: 0 = 0 proof thus 0 = 0; end;",
+        ),
+    ] {
+        fs::write(root.join(file), raw).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (views, declarations) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = declarations.split_once("</ul>").unwrap();
+    let imports = |module: &str| {
+        let (_, view) = views
+            .split_once(&format!("<summary>Imports in {module}</summary>"))
+            .unwrap();
+        view.split_once("</details>").unwrap().0.trim()
+    };
+    assert_eq!(imports("desk"), "<p>No public imports.</p>");
+    assert_eq!(imports("reader"), "<p>Import paths unavailable.</p>");
+    assert_eq!(index.matches(">Peak</a>").count(), 4);
+    assert_eq!(index.matches("<br>In ").count(), 6);
+    assert_eq!(index.matches("href=\"#access-").count(), 6);
+    assert_eq!(views.matches("id=\"access-").count(), 6);
+    let east = "east&#39;";
+    let relay = " (re-export via pass)";
+    for (owner, file, paths) in [
+        (
+            "ridges 1.0.0 · summit",
+            "low/src/summit.miz:2",
+            &[
+                (east, "Map", ""),
+                (east, "Ridge", relay),
+                ("west", "Trail", ""),
+            ][..],
+        ),
+        (
+            "ridges 2.0.0 · summit",
+            "high/src/summit.miz:2",
+            &[(east, "Trail", ""), ("west", "Map", "")],
+        ),
+        (
+            "trails 0.1.0 · summit",
+            "src/summit.miz:2",
+            &[(east, "Home", "")],
+        ),
+        ("trails 0.1.0 · desk", "src/desk.miz:1", &[]),
+    ] {
+        let location = format!("{owner} · {file}");
+        let row = index
+            .split("<li>")
+            .find(|row| row.contains(&location))
+            .unwrap();
+        let (_, link) = row.split_once("href=\"#").unwrap();
+        let (anchor, _) = link.split_once("\">Peak</a>").unwrap();
+        assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+        let (_, detail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+        let (detail, _) = detail.split_once("</div>").unwrap();
+        assert!(detail.contains(&format!("Source: {file}")));
+        assert!(detail.contains(&format!("href=\"#index-{anchor}\"")));
+        assert_eq!(page.matches(&format!("id=\"index-{anchor}\"")).count(), 1);
+        assert!(row.contains(&format!("id=\"index-{anchor}\"")));
+        assert_eq!(row.matches("<br>In ").count(), paths.len());
+        for (consumer, alias, via) in paths {
+            let (_, link) = row
+                .split_once(&format!(
+                    "<br>In {consumer}: <a href=\"#{anchor}\">{alias}.Peak</a>{via} · <a href=\"#"
+                ))
+                .unwrap();
+            let (target, _) = link
+                .split_once(&format!("\">Imports in {consumer}</a>"))
+                .unwrap();
+            assert_eq!(page.matches(&format!("id=\"{target}\"")).count(), 1);
+            let (_, entry) = imports(consumer)
+                .split_once(&format!(
+                    "<a id=\"{target}\" href=\"#{anchor}\">{alias}.Peak</a>{via} · "
+                ))
+                .unwrap();
+            assert!(entry.split_once("</dd>").unwrap().0.contains(&location));
+        }
+    }
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(index.contains("Actual usage: unavailable"));
+    for hidden in [
+        "Cave",
+        "Mine",
+        "Book.Peak",
+        "Hill.Peak",
+        "east'",
+        "<script",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};
 
