@@ -109,7 +109,7 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             println!("  cargo mizar doc [--locked] [--offline]");
         }
-        println!("Analysis and refinement (editing services unavailable):");
+        println!("Analysis and refinement (invalid usage exits 2):");
         for (name, flags) in TOOLS {
             if !list && *name != command {
                 continue;
@@ -129,6 +129,46 @@ fn main() -> ExitCode {
                 }
             }
             println!();
+        }
+        let deps = matches!(command, "deps" | "deps-check");
+        let analysis = deps || command == "semver-check";
+        if list || analysis {
+            println!("\nRead-only analysis");
+            println!("  Run at the workspace root with a Mizar package and Cargo.lock.");
+            println!("  Missing Cargo.lock makes analysis unavailable (exit 3).");
+            println!("  With Cargo.lock present, analysis errors exit 1.");
+        }
+        if list || deps {
+            println!("\nDependency analysis");
+            println!("  Select all package modules with --all (default) or one owned source");
+            println!("  with --file. Analysis follows dependencies from those modules.");
+            println!("  A null footprint metric means unavailable. It neither indicates");
+            println!("  zero nor causes analysis to fail.");
+        }
+        if list || command == "deps" {
+            println!("  cargo mizar deps --file src/api.miz --json");
+            println!("    Report the graph and public footprint without checking policy.");
+            println!("    A completed report exits 0.");
+        }
+        if list || command == "deps-check" {
+            println!("  cargo mizar deps-check --all");
+            println!("    Exit 1 on policy violations, 0 if none or no policy is active.");
+        }
+        if list || command == "semver-check" {
+            println!("\nPublic API comparison");
+            println!("  cargo mizar semver-check --baseline HEAD --check");
+            println!("    Compare the working tree with the same package and its lockfile");
+            println!("    at a local Git ref or version. Omitting --baseline exits 1.");
+            println!("    A version like 1.2.3 requires a matching package version at tag");
+            println!("    1.2.3 or v1.2.3. If both exist they must name the same commit.");
+            println!("    Without --check a completed comparison always exits 0.");
+            println!("    With --check it exits 1 for an insufficient version bump, else 0.");
+        }
+        if list || !analysis {
+            println!("\nEditing services unavailable (exit 3 before workspace access)");
+            if list {
+                println!("  refine, minimize, refine-imports and minimize-imports make no edits.");
+            }
         }
         return ExitCode::SUCCESS;
     }
@@ -224,19 +264,32 @@ fn main() -> ExitCode {
         } else if let Some(error) = report["error"].as_str() {
             eprintln!("cargo mizar: {error}");
         } else if command == "semver-check" {
-            println!(
-                "{} -> {}: required {}, minimum {}",
+            print!(
+                "{} -> {}: ",
                 report["baseline"].as_str().unwrap(),
-                report["candidate"].as_str().unwrap(),
-                report["required_bump"].as_str().unwrap(),
-                report["minimum_version"].as_str().unwrap()
+                report["candidate"].as_str().unwrap()
             );
+            if report["required_bump"] == "none" {
+                println!("no MAJOR/MINOR bump required");
+            } else {
+                let status = if report["sufficient"] == true {
+                    "sufficient"
+                } else {
+                    "insufficient"
+                };
+                println!(
+                    "required {}, minimum {} (declared bump {status})",
+                    report["required_bump"].as_str().unwrap(),
+                    report["minimum_version"].as_str().unwrap()
+                );
+            }
             for change in report["changes"].as_array().unwrap() {
                 println!(
-                    "{} {} {}",
+                    "{} {} {} (requires {})",
                     change["code"].as_str().unwrap(),
                     change["change"].as_str().unwrap(),
-                    change["element"].as_str().unwrap()
+                    change["element"].as_str().unwrap(),
+                    change["bump"].as_str().unwrap()
                 );
             }
         } else {
@@ -251,19 +304,61 @@ fn main() -> ExitCode {
                     module["transitive_count"]
                 );
                 for (target, kinds) in module["direct"].as_object().unwrap() {
-                    println!("  {kinds} {target}");
+                    let kinds = kinds
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|kind| kind.as_str().unwrap())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    println!("  Direct ({kinds}): {target}");
                 }
+                for target in module["reachable"].as_array().unwrap() {
+                    println!("  Reachable: {}", target.as_str().unwrap());
+                }
+                let footprint = &module["footprint"];
                 println!(
-                    "  Reachable: {}\n  Footprint (null = unavailable): {}",
-                    module["reachable"], module["footprint"]
+                    "  Footprint (complete: {}, null = unavailable):",
+                    footprint["complete"]
                 );
+                for (label, field) in [
+                    ("Visible public theorems", "visible_theorems"),
+                    ("Other public declarations", "other_declarations"),
+                    ("Interface bytes", "interface_bytes"),
+                    ("Registrations by kind", "registrations_by_kind"),
+                    ("Cited theorems", "cited_theorems"),
+                    ("Used theorems", "used_theorems"),
+                    ("Re-exported items", "reexport_count"),
+                ] {
+                    println!("    {label}: {}", footprint[field]);
+                }
+                if let Some(items) = footprint["reexported_items"].as_array() {
+                    for item in items {
+                        let origin = item[0].as_str().unwrap();
+                        let symbol = item[1].as_str().unwrap();
+                        println!("      {symbol} from {origin}");
+                    }
+                }
             }
             println!("Reverse counts in selected closure:");
             for (name, node) in report["nodes"].as_object().unwrap() {
                 println!("  {} {name}", node["reverse_count"]);
             }
             for violation in report["violations"].as_array().unwrap() {
-                eprintln!("dependency policy violation: {violation}");
+                let rule = violation["rule"].as_str().unwrap();
+                let source = violation["source"].as_str().unwrap();
+                eprintln!("dependency policy violation: {rule}\n  source: {source}");
+                if let Some(target) = violation["target"].as_str() {
+                    eprintln!("  target: {target}");
+                }
+                if let Some(witness) = violation["witness"].as_array() {
+                    let path = witness
+                        .iter()
+                        .map(|node| node.as_str().unwrap())
+                        .collect::<Vec<_>>()
+                        .join(" -> ");
+                    eprintln!("  witness: {path}");
+                }
             }
         }
         return ExitCode::from(u8::from(report["success"] != true));
@@ -290,29 +385,30 @@ fn main() -> ExitCode {
             .filter(|(k, p)| p.workspace_member && package.is_none_or(|name| name == k.name))
             .map(|(k, _)| k)
             .collect::<Vec<_>>();
-        let mut seen = BTreeSet::new();
-        let mut manifests = Vec::new();
-        let mut sources = Vec::new();
+        let mut selected = BTreeMap::new();
         while let Some(key) = pending.pop() {
-            if !seen.insert(key) {
+            if selected.contains_key(key) {
                 continue;
             }
             let p = &packages[key];
             pending.extend(p.dependencies.values());
             let runtime = default_runtime_hash(&p.root, None);
-            manifests.push(runtime);
+            let digest = |path: &str| {
+                fs::read(p.root.join(path))
+                    .map(|bytes| blake3::hash(&bytes))
+                    .map_err(|e| e.kind())
+            };
+            let sources = p
+                .files
+                .iter()
+                .map(|f| (f.normalized_path.clone(), digest(&f.normalized_path)))
+                .collect::<BTreeMap<_, _>>();
             // External path dependencies can lack a manifest/lock pair.
             // Still observe their manifest bytes without granting runtime authority.
-            let files = p.files.iter().map(|file| file.normalized_path.as_str());
-            for path in files.chain(runtime.is_none().then_some("Cargo.toml")) {
-                sources.push(
-                    fs::read(p.root.join(path))
-                        .map(|bytes| blake3::hash(&bytes))
-                        .map_err(|e| e.kind()),
-                );
-            }
+            let manifest = runtime.is_none().then(|| digest("Cargo.toml"));
+            selected.insert(key.clone(), ((runtime, manifest), sources));
         }
-        Ok::<_, String>((inputs, Ok((packages, manifests, sources))))
+        Ok::<_, String>((inputs, Ok((packages, selected))))
     };
     let json = format == Some("json") || seen.contains("--json");
     let mut previous = None;
@@ -329,6 +425,49 @@ fn main() -> ExitCode {
         };
         if watch && before != Some(observe()) {
             continue;
+        }
+        if !json && let (Some(last), Some(Ok((inputs, workspace)))) = (&previous, &before) {
+            let mut reasons = Vec::new();
+            let mut cargo_changed = last.as_ref().is_ok_and(|(old, _)| old != inputs);
+            match (last, workspace) {
+                (Ok((_, Ok((_, prior)))), Ok((_, current))) => {
+                    for (key, (cargo, files)) in current {
+                        // Entering or leaving the selection does not prove a file edit.
+                        let Some((old_cargo, old)) = prior.get(key) else {
+                            continue;
+                        };
+                        // Acquisition changes trigger a recheck but do not establish an edit.
+                        cargo_changed |= match (old_cargo, cargo) {
+                            ((Some(a), _), (Some(b), _)) => a != b,
+                            ((None, Some(Ok(a))), (None, Some(Ok(b)))) => a != b,
+                            _ => false,
+                        };
+                        for path in old.keys().chain(files.keys()).collect::<BTreeSet<_>>() {
+                            let change = match (old.get(path), files.get(path)) {
+                                (None, Some(_)) => "added",
+                                (Some(_), None) => "deleted",
+                                (Some(Ok(a)), Some(Ok(b))) if a != b => "changed",
+                                (Some(Err(_)), Some(Ok(_))) => "read recovered",
+                                _ => continue,
+                            };
+                            reasons.push(format!(
+                                "source {change} {}@{} {path}",
+                                key.name, key.version
+                            ));
+                        }
+                    }
+                }
+                (Err(_) | Ok((_, Err(_))), Ok(_)) => {
+                    reasons.push("workspace acquisition recovered".to_owned());
+                }
+                _ => {}
+            }
+            if cargo_changed {
+                reasons.push("manifest/lock inputs changed".to_owned());
+            }
+            if !reasons.is_empty() {
+                eprintln!("cargo mizar: rechecking ({})", reasons.join(", "));
+            }
         }
         let mut sequents = Vec::new();
         let mut summaries = Vec::new();

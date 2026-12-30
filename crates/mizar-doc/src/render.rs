@@ -62,8 +62,10 @@ pub fn source_documentation(
         "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
     );
     let mut body = String::new();
+    let mut pending_links = Vec::new();
     let mut declarations = BTreeMap::new();
     let mut by_kind = BTreeMap::<_, String>::new();
+    let mut external_modules = BTreeMap::new();
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     let mut filters = BTreeMap::new();
     for graph in modules {
@@ -87,6 +89,9 @@ pub fn source_documentation(
         let href = encode_doc_href("", Some(&owner.module_path));
         writeln!(page, "<li><a href=\"{href}\">{module}</a></li>").unwrap();
         writeln!(body, "<section id=\"{module}\"><h2>{module}</h2>").unwrap();
+        let api_start = body.len();
+        let first_link = pending_links.len();
+        let mut module_kinds = BTreeMap::<_, String>::new();
         let exports = graph
             .public_inventory()
             .ok_or("incomplete public source inventory")?;
@@ -109,7 +114,7 @@ pub fn source_documentation(
                     links
                         .entry((graph.entry().clone(), label.label.clone()))
                         .and_modify(|target| *target = None)
-                        .or_insert(Some(href));
+                        .or_insert(Some((href, (owner.clone(), item.source_range))));
                     (
                         format!("{} {}", item.declaration_kind, label.label),
                         label.label.clone(),
@@ -212,9 +217,21 @@ pub fn source_documentation(
                 // Resolver pairs each source theorem with its actual declared label.
                 // The consumer alias is not in scope inside the original owner's comment.
                 let label = access.last().ok_or("missing source access path")?.clone();
-                links.insert((id.clone(), label.clone()), Some(link.clone()));
                 let access = access.join(".");
-                links.insert((graph.entry().clone(), access.clone()), Some(link));
+                let destination = (link, (target.clone(), item.source_range));
+                for key in [
+                    (id.clone(), label.clone()),
+                    (graph.entry().clone(), access.clone()),
+                ] {
+                    links
+                        .entry(key)
+                        .and_modify(|prior| {
+                            if prior.as_ref() != Some(&destination) {
+                                *prior = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(destination.clone()));
+                }
                 let via = if binding.target() == &id {
                     String::new()
                 } else {
@@ -282,6 +299,7 @@ pub fn source_documentation(
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
+            let mut external_anchor = None;
             if from.is_none() || id.package() != graph.entry().package() {
                 let (target, display) = match &from {
                     Some((target, display)) => (*target, display.clone()),
@@ -301,11 +319,23 @@ pub fn source_documentation(
                     .unwrap();
                     // Only the root package has module sections on this page.
                     if from.is_none() {
+                        writeln!(
+                            module_kinds.entry(kind.clone()).or_default(),
+                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a></li>"
+                        )
+                        .unwrap();
                         write!(
                             navigation,
                             " · <a\n  aria-label=\"Owning module {module}\"\n  href=\"{href}\">Module {module}</a>"
                         )
                         .unwrap();
+                    } else {
+                        let (_, items) = external_modules
+                            .entry(target.clone())
+                            .or_insert_with(|| (display.clone(), String::new()));
+                        writeln!(items, "<li><a href=\"#{anchor}\">{kind} {label}</a></li>")
+                            .unwrap();
+                        external_anchor = Some(anchor.clone());
                     }
                     navigation.push_str("</nav>");
                     let description = format!("{kind} · {display} · {path}:{line}");
@@ -328,20 +358,55 @@ pub fn source_documentation(
                 && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
             {
                 let block = MarkdownBlock::from_source_lines(lines);
+                let mut targets = Vec::new();
                 let html = block
                     .source_preview(|name| {
-                        links.get(&(id.clone(), name.to_owned())).cloned().flatten()
+                        let (href, origin) = links.get(&(id.clone(), name.to_owned()))?.as_ref()?;
+                        targets.push((escape(name, true), origin.clone()));
+                        Some(href.clone())
                     })
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
+                if !targets.is_empty() {
+                    pending_links.push((body.len(), targets, None));
+                }
             }
             if !navigation.is_empty() {
                 body.push_str("</div>\n");
+                if external_anchor.is_some() {
+                    pending_links.push((body.len(), Vec::new(), external_anchor));
+                }
             }
+        }
+        let mut api = format!("<nav aria-label=\"Public API of {module}\"><h3>Public API</h3>\n");
+        if module_kinds.is_empty() {
+            api.push_str("<p>No public declarations in this module.</p>\n");
+        }
+        for (kind, links) in module_kinds {
+            writeln!(api, "<h4>{kind}</h4>\n<ul>\n{links}</ul>").unwrap();
+        }
+        api.push_str("</nav>\n");
+        body.insert_str(api_start, &api);
+        // Only this section's deferred links moved with its details.
+        for (end, ..) in &mut pending_links[first_link..] {
+            *end += api.len();
         }
         body.push_str("</section>\n");
     }
     page.push_str("</ul></nav>\n");
+    if !external_modules.is_empty() {
+        page.push_str(
+            "<nav aria-label=\"External declarations\">\n<h2>External declarations</h2>\n",
+        );
+        for (display, items) in external_modules.values() {
+            writeln!(
+                page,
+                "<details><summary>{display}</summary>\n<ul>\n{items}</ul>\n</details>"
+            )
+            .unwrap();
+        }
+        page.push_str("</nav>\n");
+    }
     if !by_kind.is_empty() {
         page.push_str("<nav aria-label=\"Declarations by kind\">\n<h2>Declarations by kind</h2>\n");
         for (kind, links) in by_kind {
@@ -355,7 +420,8 @@ pub fn source_documentation(
     }
     // A sibling's own row can follow its consumers. Join only after all rows exist.
     for (origin, accesses) in &paths {
-        for (consumer, access, via, label) in accesses {
+        // Both views number the same ordered set of paths within this declaration.
+        for (position, (consumer, access, via, label)) in accesses.iter().enumerate() {
             let filter = filters.entry(*consumer).or_default();
             let Some((_, anchor, description)) = declarations.get(origin) else {
                 *filter = None;
@@ -366,11 +432,11 @@ pub fn source_documentation(
                 let (_, _, links) = owners
                     .entry(origin)
                     .or_insert_with(|| (anchor, description, Vec::new()));
-                links.push((access, via));
+                links.push((position, access, via));
             }
         }
     }
-    for (consumer, filter) in filters {
+    for (consumer, filter) in &filters {
         let consumer = escape(consumer, true);
         writeln!(page, "<details><summary>Imports in {consumer}</summary>").unwrap();
         match filter {
@@ -385,10 +451,14 @@ pub fn source_documentation(
                         ""
                     };
                     writeln!(page, "<dt>{}{ambiguity}</dt>", escape(label, true)).unwrap();
-                    for (anchor, description, links) in owners.into_values() {
+                    for (anchor, description, links) in owners.values() {
                         page.push_str("<dd>");
-                        for (access, via) in links {
-                            write!(page, "<a href=\"#{anchor}\">{access}</a>{via} · ").unwrap();
+                        for (position, access, via) in links {
+                            write!(
+                                page,
+                                "<a id=\"access-{anchor}-{position}\" href=\"#{anchor}\">{access}</a>{via} · "
+                            )
+                            .unwrap();
                         }
                         writeln!(page, "{description}</dd>").unwrap();
                     }
@@ -399,28 +469,71 @@ pub fn source_documentation(
         page.push_str("</details>\n");
     }
     page.push_str("<h2>Declaration index</h2>\n<p>Use browser Find for a name or access path. Only available import paths are shown. Actual usage: unavailable.</p>\n<ul>\n");
-    let mut entries: Vec<_> = declarations.into_iter().collect();
+    let mut workspace_paths = BTreeMap::<_, String>::new();
+    let mut entries: Vec<_> = declarations.iter().collect();
     entries.sort_by(|(_, a), (_, b)| a.0.cmp(&b.0));
     for (origin, (name, anchor, description)) in entries {
-        let name = escape(&name, true);
+        let name = escape(name, true);
         write!(
             page,
             "<li><a id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · {description}"
         )
         .unwrap();
-        if let Some(accesses) = paths.remove(&origin) {
-            for (consumer, access, via, _) in accesses {
+        if let Some(accesses) = paths.get(origin) {
+            for (position, (consumer, access, via, _)) in accesses.iter().enumerate() {
+                if !filters.get(*consumer).is_some_and(Option::is_some) {
+                    continue;
+                }
                 let consumer = escape(consumer, true);
+                if external_modules.contains_key(&origin.0) {
+                    write!(
+                        workspace_paths.entry(anchor).or_default(),
+                        "<li><a\n  href=\"#access-{anchor}-{position}\">{consumer}: {access}</a>{via}</li>"
+                    )
+                    .unwrap();
+                }
                 write!(
                     page,
-                    "<br>In {consumer}: <a href=\"#{anchor}\">{access}</a>{via}"
+                    "<br>In {consumer}: <a href=\"#{anchor}\">{access}</a>{via} · <a href=\"#access-{anchor}-{position}\">Imports in {consumer}</a>"
                 )
                 .unwrap();
             }
         }
         page.push_str("</li>\n");
     }
-    Ok(format!("{page}</ul>\n{body}</html>\n"))
+    page.push_str("</ul>\n");
+    // Later modules can supply both comment destinations and additional import paths.
+    let mut start = 0;
+    for (end, targets, external) in pending_links {
+        page.push_str(&body[start..end]);
+        start = end;
+        if let Some(anchor) = external {
+            if let Some(items) = workspace_paths.get(&anchor) {
+                writeln!(
+                    page,
+                    "<nav aria-label=\"Import paths in this workspace\"><p>Import paths in this workspace</p><ul>{items}</ul></nav>"
+                )
+                .unwrap();
+            }
+            continue;
+        }
+        let mut items = String::new();
+        for (name, origin) in targets {
+            if let Some((_, anchor, description)) = declarations.get(&origin) {
+                writeln!(
+                    items,
+                    "<li><a\n  aria-label=\"Declaration for {name}\"\n  href=\"#{anchor}\">{name}</a> · {description}</li>"
+                )
+                .unwrap();
+            }
+        }
+        if !items.is_empty() {
+            writeln!(page, "<nav aria-label=\"Comment references\"><p>Referenced declarations</p><ul>\n{items}</ul></nav>").unwrap();
+        }
+    }
+    page.push_str(&body[start..]);
+    page.push_str("</html>\n");
+    Ok(page)
 }
 
 /// Composes complete selected-publication search data with canonical version-1 bytes.
@@ -1706,7 +1819,7 @@ impl MarkdownBlock {
     // target allocation, external URL or citation evidence is synthesized.
     fn source_preview(
         &self,
-        lookup: impl Fn(&str) -> Option<String>,
+        mut lookup: impl FnMut(&str) -> Option<String>,
     ) -> Result<String, DocBuildError> {
         if self.fallback {
             return Ok(format!("<pre>{}</pre>", escape(&self.text, true)));
@@ -1717,7 +1830,7 @@ impl MarkdownBlock {
             if event.is_some_and(|i| matches!(self.events[i].0, Event::Start(Tag::Image { .. }))) {
                 continue;
             }
-            let Some(href) = occurrence.interpreted.as_deref().and_then(&lookup) else {
+            let Some(href) = occurrence.interpreted.as_deref().and_then(&mut lookup) else {
                 continue;
             };
             references.push((

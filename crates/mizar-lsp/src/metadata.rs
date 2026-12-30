@@ -84,17 +84,31 @@ impl Server {
                 // Driver borrows the same immutable origin (including version) and
                 // raw string per SourceId throughout this one synchronous call.
                 let key = (std::ptr::from_ref(origin), std::ptr::from_ref(raw));
-                let range = match indexes.borrow_mut().entry(key) {
-                    std::collections::hash_map::Entry::Vacant(slot) => {
-                        slot.insert(None);
-                        crate::range_mapper::raw_lsp_range(raw, span)
-                    }
-                    std::collections::hash_map::Entry::Occupied(mut slot) => {
-                        let starts = slot.get_mut().get_or_insert_with(|| {
-                            crate::range_mapper::raw_line_starts(raw, raw.len()).collect::<Vec<_>>()
-                        });
-                        crate::range_mapper::indexed_raw_range(raw, span, starts)
-                    }
+                let mut indexes = indexes.borrow_mut();
+                let (through, line, column, index) = indexes.entry(key).or_insert((0, 0, 0, None));
+                // Advance only through requested endpoints. If a site goes backwards,
+                // switch to one complete index for the rest of this original.
+                let range = if index.is_none() && span.start >= *through {
+                    crate::range_mapper::raw_range(span, |offset| {
+                        let suffix = &raw[*through..];
+                        let rows = crate::range_mapper::raw_line_starts(suffix, offset - *through);
+                        if let Some((count, last)) = rows.enumerate().last()
+                            && count != 0
+                        {
+                            *line += count;
+                            *through += last;
+                            *column = 0;
+                        }
+                        // On the same line the previous endpoint already counted the prefix.
+                        *column += crate::range_mapper::raw_utf16_len(&raw[*through..offset]);
+                        *through = offset;
+                        (*line, *column)
+                    })
+                } else {
+                    let starts = index.get_or_insert_with(|| {
+                        crate::range_mapper::raw_line_starts(raw, raw.len()).collect::<Vec<_>>()
+                    });
+                    crate::range_mapper::indexed_raw_range(raw, span, starts)
                 }
                 .ok()?;
                 Some(json!({"uri":uri,"range":{
@@ -118,26 +132,21 @@ impl Server {
                 self.document(uri)
                     .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
             })?;
-        let (uri, range) = match &origin {
-            SourceOriginInput::OpenBuffer { uri, .. } => (
-                uri.clone(),
-                lsp_range_from_open_buffer(map, None, &origin, target).ok()?,
-            ),
-            SourceOriginInput::Disk { path } => {
-                let uri = self.saved_uri(path)?;
-                map.validate_range(target).ok()?;
-                let range = crate::range_mapper::raw_lsp_range(
-                    map.source(),
-                    mizar_session::TextRange {
-                        start: target.start,
-                        end: target.end,
-                    },
-                )
-                .ok()?;
-                (uri, range)
-            }
+        let uri = match &origin {
+            SourceOriginInput::OpenBuffer { uri, .. } => uri.clone(),
+            SourceOriginInput::Disk { path } => self.saved_uri(path)?,
             _ => return None,
         };
+        // Driver already projected both spans through their respective loading maps.
+        map.validate_range(target).ok()?;
+        let range = crate::range_mapper::raw_lsp_range(
+            map.source(),
+            mizar_session::TextRange {
+                start: target.start,
+                end: target.end,
+            },
+        )
+        .ok()?;
         if hover {
             let range = crate::range_mapper::raw_lsp_range(
                 text,
@@ -212,13 +221,18 @@ impl Server {
         snapshots: &SnapshotRegistry<A>,
     ) -> Option<Value> {
         let method = message.get("method").and_then(Value::as_str);
+        if method == Some("textDocument/completion") {
+            // Snapshot completion already computes the current buffer's syntax items.
+            return self.handle_message_with_completion(message, &|server, uri, position| {
+                server.snapshot_completion(driver, snapshots, uri, position)
+            });
+        }
         if !matches!(
             method,
             Some(
                 "textDocument/hover"
                     | "textDocument/definition"
                     | "textDocument/references"
-                    | "textDocument/completion"
                     | "textDocument/codeAction"
                     | "codeAction/resolve"
             )
@@ -250,19 +264,6 @@ impl Server {
                 self.snapshot_definition(driver, snapshots, uri, position)
             }
             .unwrap_or(Value::Null);
-            return Some(response);
-        }
-        if method == Some("textDocument/completion") {
-            let params = &message["params"];
-            response["result"] = json!(self.snapshot_completion(
-                driver,
-                snapshots,
-                params["textDocument"]["uri"].as_str()?,
-                LspPosition {
-                    line: u32::try_from(params["position"]["line"].as_u64()?).ok()?,
-                    character: u32::try_from(params["position"]["character"].as_u64()?).ok()?,
-                }
-            ));
             return Some(response);
         }
         if method != Some("textDocument/hover") {

@@ -1453,6 +1453,14 @@ impl Server {
 
     /// Handles a JSON-RPC message without creating compiler snapshots.
     pub fn handle_message(&mut self, message: Value) -> Option<Value> {
+        self.handle_message_with_completion(message, &Self::completion)
+    }
+
+    fn handle_message_with_completion(
+        &mut self,
+        message: Value,
+        complete_at_position: &dyn Fn(&Self, &str, crate::LspPosition) -> Vec<Value>,
+    ) -> Option<Value> {
         if self.exit_code.is_some() {
             return None;
         }
@@ -1688,13 +1696,17 @@ impl Server {
                             }
                         }
                         let mut data = Vec::new();
+                        let mut first = 0;
                         let (mut previous_line, mut previous_column) = (0, 0);
                         let mut previous_start = 0;
                         for (span, kind) in spans {
                             if text.get(span.start..span.end).is_none() {
                                 return error(id.clone(), -32603, "Invalid token source range");
                             }
-                            let first = lines.partition_point(|(_, end)| *end <= span.start);
+                            // Sorted span starts never return to a line we have passed.
+                            while first < lines.len() && lines[first].1 <= span.start {
+                                first += 1;
+                            }
                             for (line, &(line_start, line_end)) in lines
                                 .iter()
                                 .enumerate()
@@ -1824,23 +1836,20 @@ impl Server {
                             return error(id.clone(), -32602, "Invalid params");
                         }
                         let params = params.expect("validated params");
-                        json!(
-                            self.completion(
-                                params["textDocument"]["uri"]
-                                    .as_str()
-                                    .expect("validated URI"),
-                                crate::LspPosition {
-                                    line: params["position"]["line"]
-                                        .as_u64()
-                                        .expect("validated line")
-                                        as u32,
-                                    character: params["position"]["character"]
-                                        .as_u64()
-                                        .expect("validated character")
-                                        as u32,
-                                }
-                            )
-                        )
+                        json!(complete_at_position(
+                            self,
+                            params["textDocument"]["uri"]
+                                .as_str()
+                                .expect("validated URI"),
+                            crate::LspPosition {
+                                line: params["position"]["line"].as_u64().expect("validated line")
+                                    as u32,
+                                character: params["position"]["character"]
+                                    .as_u64()
+                                    .expect("validated character")
+                                    as u32,
+                            }
+                        ))
                     }
                     "textDocument/hover"
                     | "textDocument/definition"
@@ -1900,7 +1909,10 @@ impl Server {
                     }
                 }
             };
-            return Some(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+            // Move the result into the envelope; json! would rebuild the entire value.
+            let mut response = json!({"jsonrpc": "2.0", "id": id});
+            response["result"] = result;
+            return Some(response);
         }
         if method == "exit" {
             if params.is_none_or(Value::is_null) {
