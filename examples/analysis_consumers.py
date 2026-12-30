@@ -1,9 +1,27 @@
-"""Show every shortest import route to one exact module with Python 3.9+.
+"""Explore consumers or plan a dependency-first reading with Python 3.9+.
 
 At a locked package root, keep a successful capture and copy a full node
 key including its package suffix from the list (keys can contain spaces).
 
     cargo mizar deps --all --json > graph.json && jq -r '.edges | keys[]' graph.json
+    python3 /path/to/examples/analysis_consumers.py --layers graph.json 'path@version#package'
+
+Start with layer 1, then read up to the target. Entries in the same layer
+can be read independently once all earlier layers are understood.
+Each bracketed number names one strongly connected component. The virtual
+core has no source to read and adds no length. Follow starred imports from
+the target to see every longest choice without expanding all paths.
+The example chain breaks ties by canonical path then full key. If Python
+cannot render the exact count as a decimal, the query fails.
+Look up the quoted keys in nodes[key], edges[from][to] and, for selected
+sources, modules[].module. A re-export shares the import's single edge.
+
+--layers also reads a single complete cargo mizar deps-check --all --json
+capture, even on policy failure. Keep the original exit status. This query
+doesn't check policy or use optional footprints (null means unavailable).
+
+Without --layers, a deps query shows all shortest routes to the target.
+
     python3 /path/to/examples/analysis_consumers.py graph.json 'path@version#package'
 
 For a narrower graph, capture with --file src/example.miz instead of --all.
@@ -39,20 +57,22 @@ def check_count(value, expected):
         raise ValueError("inconsistent graph count")
 
 
-if len(sys.argv) != 3:
-    sys.exit("usage: analysis_consumers.py REPORT FULL_MODULE_ID")
-target = sys.argv[2]
+layers = sys.argv[1:2] == ["--layers"]
+if len(sys.argv) != (4 if layers else 3):
+    sys.exit("usage: analysis_consumers.py [--layers] REPORT FULL_MODULE_ID")
+filename, target = sys.argv[-2:]
 try:
-    with open(sys.argv[1], encoding="utf-8") as stream:
+    with open(filename, encoding="utf-8") as stream:
         report = json.load(stream, object_pairs_hook=unique_object)
     if (
         type(report["schema_version"]) is not int or report["schema_version"] != 1
-        or report["command"] != "deps" or report["complete"] is not True
-        or report["success"] is not True or "error" in report
+        or report["complete"] is not True or "error" in report
+        or (not layers and (report["command"] != "deps" or report["success"] is not True))
         or not re.fullmatch(r"[0-9a-f]{64}", report["graph_id"])
         or report["reverse_scope"] != "distinct reaching modules in selected closure"
     ):
-        raise ValueError("expected a successful complete v1 deps graph")
+        raise ValueError("expected a complete v1 dependency graph" if layers
+                         else "expected a successful complete v1 deps graph")
     scope = text(report["scope"])
     nodes, edges, modules = report["nodes"], report["edges"], report["modules"]
     if not (isinstance(nodes, dict) and isinstance(edges, dict) and isinstance(modules, list)):
@@ -61,6 +81,16 @@ try:
         raise ValueError("expected an exact versioned node key in this closure")
     if nodes["core"]["path"] != "core" or edges.keys() != nodes.keys() - {"core"}:
         raise ValueError("incomplete edge table")
+    if layers:
+        command, violations = report["command"], report["violations"]
+        if (command not in ("deps", "deps-check") or not isinstance(violations, list)
+                or type(report["policy_active"]) is not bool
+                or report["success"] is not (violations == [])
+                or (violations and (command == "deps" or not report["policy_active"]))):
+            raise ValueError("inconsistent dependency report status")
+        core = nodes["core"]
+        if core["edition"] != "2026" or not re.fullmatch(r"[0-9a-f]{64}", core["interface_digest"]):
+            raise ValueError("missing core identity")
     for key, direct in edges.items():
         node = nodes[key]
         if key != f'{text(node["path"])}@{text(node["version"])}#{text(node["package"])}':
@@ -69,6 +99,11 @@ try:
             raise ValueError("missing or unknown dependency")
         if any(kinds not in (["import"], ["import", "re-export"]) for kinds in direct.values()):
             raise ValueError("unknown edge kinds")
+        if layers:
+            aliases = node["core_aliases"]
+            if (not re.fullmatch(r"[0-9a-f]{64}", node["source_hash"])
+                    or not isinstance(aliases, list) or aliases != sorted(set(map(text, aliases)))):
+                raise ValueError("invalid source hash or core aliases")
 
     # Dependencies precede consumers. Check the saved closure independently
     # of optional footprints and retain the minimum hop count to the target.
@@ -81,6 +116,8 @@ try:
         direct = edges[source]
         reachable[source] = set(direct).union(*(reachable[n] for n in direct))
         reverse.update(reachable[source])
+        if layers:
+            continue
         hops = [distance[n] + 1 for n in direct if n in distance]
         if hops:
             distance[source] = min(hops)
@@ -106,10 +143,72 @@ try:
         raise ValueError("inconsistent owner selection")
     if scope != "all" and len(selected) != 1:
         raise ValueError("expected one selected file")
+    if layers:
+        for row in violations:
+            start, end, path = row["source"], row["target"], row["witness"]
+            if start not in selected:
+                raise ValueError("unselected violation source")
+            if text(row["rule"]).startswith("limit "):
+                if end is not None or path is not None:
+                    raise ValueError("unexpected route for a limit")
+                continue
+            if (not isinstance(path, list) or len(path) < 2 or path[0] != start
+                    or path[-1] != end or any(b not in edges[a] for a, b in zip(path, path[1:]))):
+                raise ValueError("inconsistent saved witness")
+
+        # A successful topological pass proves every SCC is a singleton
+        # (§12.3.4 rejects cycles). Its order also orders the condensation.
+        closure = reachable[target] | {target}
+        depth = {"core": 0}
+        count = {"core": 1}
+        best = {}
+        for n in reachable:
+            if n == "core" or n not in closure:
+                continue
+            level = max(depth[d] for d in edges[n])
+            depth[n] = level + 1
+            best[n] = sorted((d for d in edges[n] if depth[d] == level),
+                             key=lambda d: (nodes[d]["path"], d))
+            count[n] = sum(count[d] for d in best[n])
+
+        # A local tie matters only if a longest chain from the target reaches it.
+        longest = {target}
+        for n in reversed(best):
+            if n in longest:
+                longest.update(best[n])
+        chain = [target]
+        while depth[chain[-1]] > 1:
+            chain.append(best[chain[-1]][0])
+        total = str(count[target])
 except (OSError, ValueError, KeyError, TypeError) as error:
     sys.exit(f"unknown reachability: {error}")
 
 print(f'graph_id={report["graph_id"]} scope={json.dumps(scope)} complete=true')
+if layers:
+    ordered = sorted(best, key=lambda n: (depth[n], nodes[n]["path"], n))
+    labels = {n: f"[{i}]" for i, n in enumerate(ordered, 1)}
+    labels["core"] = "core"
+    print(command, f'policy_active={report["policy_active"]} success={report["success"]}')
+    print("Target", labels[target], json.dumps(target))
+    print("Reading guide only. No build-order guarantee. Proof use unknown.")
+    print("No cycles. Each source is one strongly connected component. Implicit core is separate.")
+    print("core", core["edition"], core["interface_digest"])
+    print(f"Longest chains: {total} of length {depth[target]} source modules")
+    print("One longest chain, dependency first:", " then ".join(labels[n] for n in reversed(chain)))
+    print("Edges point to dependencies. * marks every longest-chain choice.")
+    previous = 0
+    for n in ordered:
+        if depth[n] != previous:
+            previous = depth[n]
+            print("Layer 1 independent entries" if previous == 1 else f"Layer {previous}")
+        print(labels[n], "selected" if n in selected else "dependency", json.dumps(n))
+        for d in sorted(edges[n], key=lambda d: (nodes[d]["path"], d)):
+            star = "*" if n in longest and d != "core" and depth[n] == depth[d] + 1 else " "
+            kinds = "+".join(edges[n][d])
+            if d == "core":
+                kinds += " aliases=" + json.dumps(nodes[n]["core_aliases"])
+            print(" ", star, "->", labels[d], kinds)
+    sys.exit(0)
 print(report["reverse_scope"], reverse[target])
 print("Module edges only. Actual use and consumers outside this closure are unknown.")
 ordered = sorted(distance, key=lambda n: (nodes[n]["path"], n))

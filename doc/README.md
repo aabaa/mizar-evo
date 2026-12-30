@@ -12,6 +12,7 @@
 | Investigate consumer imports after a public API change | [Follow direct imports and re-exports offline](../examples/analysis_routes.md) |
 | Read saved SemVer and dependency reports offline | [jq example for Cargo Mizar](../examples/analysis.jq) |
 | Compare saved reports before and after a repair | [Offline Python example](../examples/analysis_before_after.py) |
+| Choose where to start reading a module's dependencies | [Find independent entries and tied longest chains with `--layers`](../examples/analysis_consumers.py) |
 | Find direct and indirect consumers of a versioned module | [Query a saved deps graph offline](../examples/analysis_consumers.py) |
 | Compare workspace and package diagnostics offline | [Which member failed?](../examples/selected-diagnostics/README.md) |
 | Find implementation status | [Design index](design/README.md) · [Task roadmap](design/todo.md) |
