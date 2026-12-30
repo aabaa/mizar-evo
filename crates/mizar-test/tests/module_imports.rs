@@ -2713,6 +2713,112 @@ fn lemma_interfaces_preserve_status_and_citation_identity_without_proof() {
     );
 }
 
+// EN §§12.1–5, 23.2, 23.11. Only the longer path through relay forwards Via.Fact.
+#[test]
+fn fixed_version_visible_name_routes() {
+    let w = Workspace::new();
+    let fact = "theorem Fact: 0 = 0 proof thus 0 = 0; end;";
+    // Both producers are separate Cargo roots checked by source replay.
+    for dir in ["v1", "v2"] {
+        w.write(&format!("{dir}/src/facts.miz"), fact);
+        assert!(
+            Command::new(env!("CARGO"))
+                .current_dir(w.root.join(dir))
+                .args(["generate-lockfile", "--offline"])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let relay = "import old.facts as Origin; export Origin;";
+    let facade =
+        "import old.facts as Shortcut, modern.facts as Hidden, .relay as Next; export Next;";
+    w.write("app/src/relay.miz", relay);
+    w.write("app/src/facade.miz", facade);
+    let client = "import .facade as Via, modern.facts as New, old.facts as Direct;
+        theorem Use: 0 = 0 by Via.Fact, New.Fact, Direct.Fact;";
+    w.write("app/src/client.miz", client);
+    let graph = w.load(client, &BTreeMap::new()).unwrap();
+    let view = graph.documentation_leaf_imports().unwrap();
+    let labels = view.visible_labels().unwrap();
+    let definitions = graph.imported_theorem_definitions().unwrap();
+    assert_eq!((labels.len(), definitions.len()), (3, 3));
+    let definition = |name: &str| definitions.iter().find(|d| d.3 == name).unwrap();
+    assert_eq!(definition("Via.Fact").1, definition("Direct.Fact").1);
+    let [via, modern, direct] = view.resolution().resolved() else {
+        panic!("expected all three source bindings")
+    };
+    assert_ne!(modern.target().package(), direct.target().package());
+    for (binding, alias, import, origin, dir, version) in [
+        (via, "Via", ".facade", direct, "v1", "1.0.0"),
+        (modern, "New", "modern.facts", modern, "v2", "2.0.0"),
+        (direct, "Direct", "old.facts", direct, "v1", "1.0.0"),
+    ] {
+        let name = format!("{alias}.Fact");
+        let (site, symbol, declaration, _, _) = definition(&name);
+        assert_eq!(site.source_id, view.source_id());
+        assert_eq!(&client[site.start..site.end], name);
+        assert_eq!(symbol.module(), origin.target());
+        let (arena, _) = graph.source(symbol.module()).unwrap();
+        let source = arena.source_context().unwrap();
+        assert_eq!(source.file_path, w.root.join(dir).join("src/facts.miz"));
+        assert_eq!(declaration.source_id, source.source_id);
+        let (access, owner, label, _) = labels
+            .iter()
+            .find(|(_, _, _, path)| path == &[alias, "Fact"])
+            .unwrap();
+        assert_eq!(*access, binding);
+        assert_eq!(binding.spelling(), import);
+        assert_eq!(binding.explicit_alias(), Some(alias));
+        assert_eq!(owner.package_id, symbol.module().package().as_str());
+        assert_eq!(owner.package_version.as_deref(), Some(version));
+        assert_eq!(owner.module_path, "facts");
+        assert_eq!(label.owner_fully_qualified_name, symbol.fqn().as_str());
+    }
+    let local = |path| ModuleId::new(w.entry.package().clone(), ModulePath::new(path));
+    assert_eq!(via.target(), &local("facade"));
+    let imports: BTreeMap<_, _> = graph
+        .import_views()
+        .iter()
+        .map(|v| (v.module(), v))
+        .collect();
+    let front = imports[via.target()];
+    let [shortcut, hidden, next] = front.resolution().resolved() else {
+        panic!("expected both ordinary imports and the relay")
+    };
+    assert_eq!(shortcut.target(), direct.target());
+    assert_eq!(hidden.target(), modern.target());
+    assert_eq!(next.target(), &local("relay"));
+    let inner = imports[next.target()];
+    let [origin] = inner.resolution().resolved() else {
+        panic!("expected one leaf binding")
+    };
+    assert_eq!(origin.target(), direct.target());
+    for (input, text, alias, binding, path) in [
+        (front, facade, "Next", next, ".relay"),
+        (inner, relay, "Origin", origin, "old.facts"),
+    ] {
+        let [(span, exported)] = input.exports() else {
+            panic!("expected exactly one explicit export")
+        };
+        assert_eq!(span.source_id, input.source_id());
+        assert_eq!(&text[span.start..span.end], alias);
+        assert_eq!(binding.spelling(), path);
+        assert_eq!(binding.explicit_alias(), Some(alias));
+        let target = binding.target();
+        assert_eq!(exported.package_id, target.package().as_str());
+        assert_eq!(exported.package_version.as_deref(), Some("1.0.0"));
+        assert_eq!(exported.module_path, target.path().as_str());
+        assert!(
+            view.visible_surfaces()
+                .unwrap()
+                .any(|(b, s)| b == via && &s.module == exported)
+        );
+        assert_eq!(input.reexports().len(), 1);
+        assert_eq!(&input.reexports()[0].target_module, exported);
+    }
+}
+
 #[test]
 fn forwarding_and_ordinary_dependencies_have_distinct_visibility() {
     let w = Workspace::new();
