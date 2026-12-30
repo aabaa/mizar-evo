@@ -25,7 +25,8 @@ use mizar_session::{
 struct ReferenceIndex {
     files: HashMap<SourceId, (PathBuf, SourceOriginInput, String)>,
     // The declaration label precedes the citation sites in each group.
-    groups: BTreeMap<mizar_resolve::resolved_ast::SymbolId, Vec<(SourceId, TextRange)>>,
+    groups: Vec<Vec<(SourceId, TextRange)>>,
+    candidates: HashMap<SourceId, Vec<usize>>,
 }
 
 /// Immutable editor locations and public headers, independent of proof inputs.
@@ -200,15 +201,23 @@ impl ImportedDefinitions {
             }
         };
         let references = (|| {
-            let mut groups = BTreeMap::new();
-            for (symbol, (label, uses)) in locked.theorem_references(snapshot.id, &ids, &buffers)? {
+            let mut groups = Vec::new();
+            let mut candidates = HashMap::<SourceId, Vec<usize>>::new();
+            let resolved = locked.theorem_references(snapshot.id, &ids, &buffers)?;
+            for (label, uses) in resolved.into_values() {
+                let group = groups.len();
                 let mut locations = Vec::new();
                 for site in std::iter::once(label).chain(uses) {
                     locations.push((site.source_id, original_span(site)?));
+                    // Visit each symbol once per source, even for repeated citations.
+                    let ids = candidates.entry(site.source_id).or_default();
+                    if ids.last() != Some(&group) {
+                        ids.push(group);
+                    }
                 }
-                groups.insert(symbol, locations);
+                groups.push(locations);
             }
-            Some(groups)
+            Some((groups, candidates))
         })();
         let mut definitions = Vec::new();
         let mut dependencies = HashMap::new();
@@ -337,7 +346,11 @@ impl ImportedDefinitions {
         }
         buffers.truncate(open_count);
         let publication = Self {
-            references: references.map(|groups| ReferenceIndex { files, groups }),
+            references: references.map(|(groups, candidates)| ReferenceIndex {
+                files,
+                groups,
+                candidates,
+            }),
             buffers,
             definitions,
             workspace: (root.to_owned(), workspace_hash),
@@ -404,11 +417,16 @@ impl ImportedDefinitions {
     ) -> Option<Vec<T>> {
         let index = self.references.as_ref()?;
         let cursor = self.current_buffer(uri, is_current)?;
-        let mut hits = index.groups.values().filter(|locations| {
-            locations
-                .iter()
-                .any(|(id, span)| *id == cursor && (span.start..span.end).contains(&byte))
-        });
+        let mut hits = index
+            .candidates
+            .get(&cursor)?
+            .iter()
+            .map(|&group| &index.groups[group])
+            .filter(|locations| {
+                locations
+                    .iter()
+                    .any(|(id, span)| *id == cursor && (span.start..span.end).contains(&byte))
+            });
         let locations = hits.next()?;
         if hits.next().is_some() {
             return None;
