@@ -68,6 +68,7 @@ pub fn source_documentation(
     let mut external_modules = BTreeMap::new();
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     let mut filters = BTreeMap::new();
+    let mut comparisons: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     for graph in modules {
         let summary = graph.summary();
         let owner = &summary.module;
@@ -180,6 +181,23 @@ pub fn source_documentation(
             let mut visible = imports
                 .visible_symbols()
                 .ok_or("unavailable source imports")?;
+            // A visible dependency can have no public symbols on this side.
+            if external {
+                let packages: BTreeSet<_> = imports
+                    .visible_surfaces()
+                    .ok_or("unavailable source imports")?
+                    .map(|(_, summary)| summary.module.package_id.as_str())
+                    .collect();
+                for (key, package) in locked.packages() {
+                    let id = package.package_id.as_str();
+                    if id != owner.package_id && packages.contains(id) {
+                        comparisons
+                            .entry((&owner.module_path, key.name.clone()))
+                            .or_default()
+                            .insert((key.version.clone(), id.to_owned()));
+                    }
+                }
+            }
             // Index the consumer's complete visible paths, including sibling modules.
             // Import order is not a lookup priority.
             visible.sort_by(|a, b| a.3.cmp(&b.3));
@@ -467,6 +485,66 @@ pub fn source_documentation(
             }
         }
         page.push_str("</details>\n");
+    }
+    for ((consumer, package), versions) in comparisons {
+        if versions.first().map(|v| &v.0) == versions.last().map(|v| &v.0) {
+            continue;
+        }
+        let Some(Some(names)) = filters.get(consumer) else {
+            continue;
+        };
+        // Align spellings only. Each route still goes through its original access row.
+        let mut rows = BTreeMap::new();
+        for (label, owners) in names {
+            for ((target, _), (anchor, _, links)) in owners {
+                if !versions.iter().any(|(_, id)| id == &target.package_id) {
+                    continue;
+                }
+                let cells: &mut BTreeMap<_, String> =
+                    rows.entry((&target.module_path, label)).or_default();
+                let cell = cells.entry(&target.package_id).or_default();
+                cell.push_str("<div>");
+                for (position, access, via) in links {
+                    write!(
+                        cell,
+                        "<a href=\"#access-{anchor}-{position}\">{access}</a>{via} "
+                    )
+                    .unwrap();
+                }
+                cell.push_str("</div>");
+            }
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        let consumer = escape(consumer, true);
+        let package = escape(&package, true);
+        writeln!(
+            page,
+            "<details><summary>Compare {package} versions in {consumer}</summary>"
+        )
+        .unwrap();
+        page.push_str("<table><caption>Public import paths by original module and name</caption>\n<tr><th scope=\"col\">Name</th>");
+        for (version, _) in &versions {
+            write!(page, "<th scope=\"col\">{version}</th>").unwrap();
+        }
+        page.push_str("</tr>\n");
+        for ((module, label), cells) in rows {
+            let module = escape(module, true);
+            let label = escape(label, true);
+            let shared = if cells.len() == versions.len() {
+                " (all versions)"
+            } else {
+                ""
+            };
+            write!(page, "<tr><th scope=\"row\">{module}.{label}{shared}</th>").unwrap();
+            for (_, id) in &versions {
+                let cell = cells.get(id).map_or("No route", String::as_str);
+                write!(page, "<td>{cell}</td>").unwrap();
+            }
+            page.push_str("</tr>\n");
+        }
+        page.push_str("</table>\n</details>\n");
     }
     page.push_str("<h2>Declaration index</h2>\n<p>Use browser Find for a name or access path. Only available import paths are shown. Actual usage: unavailable.</p>\n<ul>\n");
     let mut workspace_paths = BTreeMap::<_, String>::new();

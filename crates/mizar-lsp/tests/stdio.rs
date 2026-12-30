@@ -2938,6 +2938,143 @@ public theorem Gate: 4 = 4 proof thus 4 = 4 by Bolt; end;";
 }
 
 #[test]
+fn offline_doc_compares_dependency_routes_per_caller() {
+    fn between<'a>(text: &'a str, left: &str, right: &str) -> &'a str {
+        text.split_once(left)
+            .unwrap()
+            .1
+            .split_once(right)
+            .unwrap()
+            .0
+    }
+
+    let root = std::env::temp_dir().join(format!("mizar-doc-orchard-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "harvest",
+            "0.1.0",
+            "[workspace]\nexclude=['cedar','birch']\n[dependencies]\nspring={package='orchard',path='cedar'}\nfall={package='orchard',path='birch'}",
+        ),
+        ("cedar", "orchard", "1.4.0", ""),
+        ("birch", "orchard", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    let hidden = "private theorem Hidden: 3 = 3 proof thus 3 = 3; end;";
+    for (file, input) in [
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname='harvest'\nversion='0.1.0'\ndependencies=['orchard 1.4.0','orchard 2.0.0']\n[[package]]\nname='orchard'\nversion='1.4.0'\n[[package]]\nname='orchard'\nversion='2.0.0'\n",
+        ),
+        (
+            "cedar/src/tree.miz",
+            "public theorem Leaf: 3 = 3 proof thus 3 = 3; end;\nlemma Bud: 1 = 1 proof thus 1 = 1; end;",
+        ),
+        ("cedar/src/grove.miz", "import .tree as Twig; export Twig;"),
+        (
+            "cedar/src/root.miz",
+            "lemma Leaf: 4 = 4 proof thus 4 = 4; end;",
+        ),
+        (
+            "birch/src/tree.miz",
+            "lemma Leaf: 9 = 9 proof thus 9 = 9; end;\ntheorem Fruit: 2 = 2 proof thus 2 = 2; end;",
+        ),
+        ("birch/src/root.miz", hidden),
+        (
+            "src/pick'.miz",
+            "import spring.grove as Lane, spring.tree as Row, fall.tree as Plot, spring.root as Bed;",
+        ),
+        (
+            "src/pack.miz",
+            "import fall.tree as Row, spring.tree as Plot;",
+        ),
+        ("src/press.miz", "import fall.tree as Row;"),
+        (
+            "src/store.miz",
+            "import spring.root as Bed, fall.root as Box;",
+        ),
+    ] {
+        fs::write(root.join(file), input).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert_eq!(page.matches("<summary>Compare ").count(), 3);
+    assert!(!page.contains("Hidden") && !page.contains("proof thus"));
+    assert!(!page.contains(root.to_str().unwrap()) && !page.contains("<script"));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    for (caller, count) in [("pick&#39;", 7), ("pack", 4), ("store", 1)] {
+        let table = between(
+            &page,
+            &format!("Compare orchard versions in {caller}</summary>"),
+            "</table>",
+        );
+        let imports = between(
+            &page,
+            &format!("Imports in {caller}</summary>"),
+            "</details>",
+        );
+        assert!(table.contains("<th scope=\"col\">1.4.0</th><th scope=\"col\">2.0.0</th>"));
+        assert_eq!(table.matches("href=").count(), count);
+        let row = |name: &str| between(table, &format!("<th scope=\"row\">{name}</th>"), "</tr>");
+        if caller != "pack" {
+            assert!(row("root.Leaf").ends_with("<td>No route</td>"));
+            assert!(row("root.Leaf").contains(">Bed.Leaf</a>"));
+        }
+        if caller == "store" {
+            assert!(!table.contains("tree."));
+            continue;
+        }
+        assert!(row("tree.Bud").ends_with("<td>No route</td>"));
+        assert!(row("tree.Fruit").starts_with("<td>No route</td>"));
+        let leaf = row("tree.Leaf (all versions)");
+        let (early, late) = leaf.split_once("</td><td>").unwrap();
+        let (old, new) = if caller == "pack" {
+            ("Plot", "Row")
+        } else {
+            ("Row", "Plot")
+        };
+        assert!(row("tree.Bud").contains(&format!(">{old}.Bud</a>")));
+        assert!(row("tree.Fruit").contains(&format!(">{new}.Fruit</a>")));
+        let original = |cell: &str, alias: &str| {
+            let before = cell.split_once(&format!("\">{alias}.Leaf</a>")).unwrap().0;
+            let route = before.rsplit_once("href=\"#access-").unwrap().1;
+            between(
+                imports,
+                &format!("id=\"access-{route}\" href=\"#"),
+                &format!("\">{alias}.Leaf</a>"),
+            )
+        };
+        let first = original(early, old);
+        let second = original(late, new);
+        assert_ne!(first, second);
+        for (target, dir) in [(first, "cedar"), (second, "birch")] {
+            let detail = between(&page, &format!("<div id=\"{target}\">"), "</div>");
+            assert!(detail.contains(&format!("Source: {dir}/src/tree.miz:1")));
+        }
+        if caller != "pack" {
+            assert_eq!(first, original(early, "Lane"));
+            assert!(early.contains(">Lane.Leaf</a> (re-export via grove)"));
+            assert!(row("tree.Bud").contains(">Lane.Bud</a>"));
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};
 
