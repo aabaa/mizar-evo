@@ -1022,6 +1022,9 @@ fn field(text: &str, paragraph: &Paragraph) -> Option<TagField> {
 }
 
 fn inline_math(block: &mut MarkdownBlock, paragraph: &Paragraph, conditions: &mut Vec<Condition>) {
+    if !block.text.as_bytes()[paragraph.range.clone()].contains(&b'$') {
+        return;
+    }
     let mut barriers = Vec::new();
     let mut labels = Vec::new();
     let mut links: Vec<(Range<usize>, Option<Range<usize>>, bool)> = Vec::new();
