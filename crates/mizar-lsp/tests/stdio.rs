@@ -2672,6 +2672,129 @@ public theorem Local: 6 = 6 proof thus 6 = 6; end;";
 }
 
 #[test]
+fn offline_doc_reverses_public_descriptions_by_original_declaration() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-inlets-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "logbook",
+            "0.1.0",
+            "[workspace]\nexclude=['ebb','flow']\n[dependencies]\nold={package='tides',path='ebb'}\nnewer={package='tides',path='flow'}",
+        ),
+        ("ebb", "tides", "1.0.0", ""),
+        ("flow", "tides", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    // Identical ranges and labels in three owners. Each pair mentions each other.
+    let shore = "private theorem Cave: 3 = 3 proof thus 3 = 3; end;
+::: North faces `South`. Outside: `Map.Quiet`.
+public theorem North: 3 = 3 proof thus 3 = 3; end;
+::: South faces [north](North).
+public lemma South: 3 = 3 proof thus 3 = 3; end;
+public theorem Quiet: 3 = 3 proof thus 3 = 3; end;";
+    let guide = "import old.shore as Map, old.gate as Via, newer.shore as Far, .shore as Home;
+::: Compare `Map.North` with [again](Via.North) and `Map.North`. See `Route`.
+::: Ignore Map.Quiet, `North`, `Map.Cave`, `Missing` and ![image](Far.Quiet).
+:::
+::: @see Home.South
+public theorem Route: 3 = 3 by Map.Quiet;
+::: Hidden mention `Far.Quiet`.
+private theorem Aside: 3 = 3 proof thus 3 = 3; end;";
+    for (file, text) in [
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname='logbook'\nversion='0.1.0'\ndependencies=['tides 1.0.0','tides 2.0.0']\n[[package]]\nname='tides'\nversion='1.0.0'\n[[package]]\nname='tides'\nversion='2.0.0'\n",
+        ),
+        ("ebb/src/shore.miz", shore),
+        ("flow/src/shore.miz", shore),
+        ("src/shore.miz", shore),
+        ("ebb/src/gate.miz", "import .shore as Sea; export Sea;"),
+        ("src/guide.miz", guide),
+        (
+            "src/notes.miz",
+            "import newer.shore as Map;\n::: Follow `Map.North`.\npublic theorem Route: 3 = 3 proof thus 3 = 3; end;",
+        ),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let details: Vec<_> = page
+        .split("<div id=\"")
+        .skip(1)
+        .map(|row| {
+            let (anchor, body) = row.split_once("\">").unwrap();
+            (anchor, body.split_once("</div>").unwrap().0)
+        })
+        .collect();
+    assert_eq!(details.len(), 11);
+    let detail = |location: &str| {
+        let marker = format!("Source: {location}<");
+        *details
+            .iter()
+            .find(|(_, body)| body.contains(&marker))
+            .unwrap()
+    };
+    let reverse = "<nav aria-label=\"Mentioned in public descriptions\">";
+    let check = |target: &str, sources: &[&str]| {
+        let (_, body) = detail(target);
+        if sources.is_empty() {
+            assert!(!body.contains(reverse), "{body}");
+            return;
+        }
+        let (_, nav) = body.split_once(reverse).unwrap();
+        let (nav, _) = nav.split_once("</nav>").unwrap();
+        assert_eq!(nav.matches("href=").count(), sources.len(), "{nav}");
+        for source in sources {
+            let (anchor, original) = detail(source);
+            assert!(original.contains("<blockquote>"));
+            assert!(nav.contains(&format!("href=\"#{anchor}\"")), "{nav}");
+            assert!(nav.contains(source), "{nav}");
+        }
+    };
+    let guide = "src/guide.miz:6";
+    let notes = "src/notes.miz:3";
+    check(guide, &[guide]);
+    check(notes, &[]);
+    for (prefix, extra) in [("ebb/", Some(guide)), ("flow/", Some(notes)), ("", None)] {
+        let north = format!("{prefix}src/shore.miz:3");
+        let south = format!("{prefix}src/shore.miz:5");
+        let mut sources = vec![south.as_str()];
+        sources.extend(extra);
+        check(&north, &sources);
+        let mut sources = vec![north.as_str()];
+        if prefix.is_empty() {
+            sources.push(guide);
+        }
+        check(&south, &sources);
+        check(&format!("{prefix}src/shore.miz:6"), &[]);
+    }
+    assert_eq!(page.matches(reverse).count(), 7);
+    assert_eq!(
+        detail(guide).1.matches("Declaration for Map.North").count(),
+        2
+    );
+    assert!(!page.contains("Hidden mention") && !page.contains("theorem Cave"));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    assert!(page.contains("Actual usage: unavailable"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_groups_each_modules_own_public_declarations() {
     let root = std::env::temp_dir().join(format!("mizar-doc-orchard-{}", std::process::id()));
     fs::create_dir(&root).unwrap();

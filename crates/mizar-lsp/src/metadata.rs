@@ -139,12 +139,15 @@ impl Server {
         };
         // Driver already projected both spans through their respective loading maps.
         map.validate_range(target).ok()?;
-        let range = crate::range_mapper::raw_lsp_range(
+        // Imported definitions exclude lone CR, so the raw map's LF starts
+        // also index editor lines for mixed LF and CRLF.
+        let range = crate::range_mapper::indexed_raw_range(
             map.source(),
             mizar_session::TextRange {
                 start: target.start,
                 end: target.end,
             },
+            map.line_starts(),
         )
         .ok()?;
         if hover {

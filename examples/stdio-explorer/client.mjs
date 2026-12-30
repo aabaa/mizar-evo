@@ -11,9 +11,12 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [, , executable, workspace, caller] = process.argv;
-assert(process.argv.length === 5 && isAbsolute(executable),
-  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz');
+const [, , executable, workspace, caller, mode, row, column] = process.argv;
+const tokens = mode === '--tokens';
+const colors = new Map([['keyword', 36], ['operator', 33], ['number', 35], ['comment', 32]]);
+assert((process.argv.length === 5 || (tokens && process.argv.length === 8 &&
+  /^\d+$/.test(row) && /^\d+$/.test(column))) && isAbsolute(executable),
+  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz [--tokens LINE COLUMN]');
 const binary = realpathSync(executable);
 assert(basename(binary) === 'mizar' && statSync(binary).isFile(), 'Expected a trusted local mizar');
 accessSync(binary, constants.X_OK);
@@ -56,10 +59,18 @@ const text = source(caller);
 const lines = text.split(/\r\n?|\n/);
 const uri = pathToFileURL(join(root, caller)).href;
 const textDocument = { uri };
-const server = spawn(binary, ['lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
+const version = 1;
+const cursor = { line: Number(row), character: Number(column) };
+if (tokens) assert(valid(lines, cursor), 'Invalid UTF-16 position');
+const server = spawn(binary, ['lsp'], { cwd: root, stdio: ['pipe', 'pipe', tokens ? 'ignore' : 'inherit'] });
 const closed = once(server, 'close');
 const input = createInterface({ input: process.stdin, terminal: false });
-const answers = input[Symbol.asyncIterator]();
+const answers = tokens ? null : input[Symbol.asyncIterator]();
+let cancelled = false;
+if (tokens) {
+  process.on('SIGINT', () => { cancelled = true; });
+  input.on('line', line => { if (line.trim() === 'cancel') cancelled = true; });
+}
 
 function send(method, params, id) {
   const body = JSON.stringify({ jsonrpc: '2.0', id, method, params });
@@ -101,6 +112,82 @@ function valid(rows, { line, character }) {
   return Number.isSafeInteger(line) && line >= 0 && line < rows.length &&
     Number.isSafeInteger(character) && character >= 0 && character <= rows[line].length &&
     !/[\uDC00-\uDFFF]/.test(rows[line].charAt(character));
+}
+
+function quote(value) {
+  // JSON already escapes C0. Also neutralize terminal, bidi and line controls.
+  return JSON.stringify(value).replace(/[\x7f-\x9f\u2028\u2029\p{Cf}]/gu,
+    c => c.split('').map(unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')).join(''));
+}
+
+function display(outline, result, legend) {
+  const before = (a, b) => a.line < b.line || (a.line === b.line && a.character < b.character);
+  let selected;
+  for (let items = outline; items != null; items = selected.children) {
+    assert(Array.isArray(items), 'Expected hierarchical document symbols');
+    const matches = items.filter(({ range: { start, end } }) => {
+      assert(valid(lines, start) && valid(lines, end) && before(start, end));
+      return !before(cursor, start) && before(cursor, end);
+    });
+    if (!matches.length) break;
+    assert(matches.length === 1, 'Ambiguous declaration');
+    selected = matches[0];
+  }
+
+  const data = result === null ? [] : result.data;
+  assert(Array.isArray(data) && data.length % 5 === 0 &&
+    data.every(n => Number.isInteger(n) && n >= 0 && n <= 0x7fffffff));
+  const status = result === null ? 'Tokens unavailable.' : data.length ? 'Syntax tokens.' : 'Tokens empty.';
+  if (!selected) {
+    const reason = outline === null ? 'Outline unavailable.' :
+      outline.length ? 'No declaration here.' : 'Outline empty.';
+    return `${reason} ${status}`;
+  }
+
+  const { name, detail, kind, range, selectionRange: { start, end } } = selected;
+  assert(Number.isInteger(kind) && valid(lines, start) && valid(lines, end) &&
+    start.line === end.line && before(start, end) &&
+    !before(start, range.start) && !before(range.end, end) &&
+    lines[start.line].slice(start.character, end.character) === name);
+  const first = Math.max(0, range.start.line - 1);
+  const last = range.end.line - Number(range.end.character === 0);
+  const annotations = lines.slice(first, last + 2).map(() => []);
+  // Same-line offsets count from the previous start. A new line resets the column.
+  let line = 0, character = 0, previousEnd = 0;
+  for (let i = 0; i < data.length; i += 5) {
+    const [delta, offset, length, type, modifiers] = data.slice(i, i + 5);
+    line += delta;
+    character = delta ? offset : character + offset;
+    assert(length && (delta || character >= previousEnd) && valid(lines, { line, character }));
+    previousEnd = character + length;
+    assert(valid(lines, { line, character: previousEnd }) && modifiers === 0 &&
+      typeof legend.tokenTypes[type] === 'string');
+    const label = legend.tokenTypes[type];
+    if (colors.has(label)) annotations[line - first]?.push({ from: character, to: previousEnd, label });
+  }
+  const output = [
+    `${quote(caller)} v${version}  ${quote(name)} ${quote(detail)} (${kind})  ${status}`,
+    `Name ${start.line}:[${start.character},${end.character})  ` +
+      `Declaration [${range.start.line}:${range.start.character}, ${range.end.line}:${range.end.character})`,
+  ];
+  annotations.forEach((spans, i) => {
+    const n = first + i;
+    let source = quote(lines[n]);
+    if (process.stdout.isTTY && !process.env.NO_COLOR) {
+      // Slice before escaping. Only fixed client styles may emit terminal controls.
+      const part = (a, b) => quote(lines[n].slice(a, b)).slice(1, -1);
+      let at = 0;
+      source = '"';
+      for (const { from, to, label } of spans) {
+        source += part(at, from) + `\x1b[${colors.get(label)}m${part(from, to)}\x1b[0m`;
+        at = to;
+      }
+      source += part(at) + '"';
+    }
+    output.push(`${n >= range.start.line && n <= last ? '>' : ' '} ${n}  ${source}`);
+    if (spans.length) output.push('     ' + spans.map(s => `[${s.from},${s.to}) ${s.label}`).join('  '));
+  });
+  return output.join('\n');
 }
 
 function references(position, includeDeclaration) {
@@ -165,14 +252,7 @@ async function explore(position) {
   return output.join('\n');
 }
 
-try {
-  const { capabilities } = await request('initialize', {
-    processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {},
-  });
-  assert(capabilities.positionEncoding === 'utf-16' && capabilities.hoverProvider &&
-    capabilities.definitionProvider && capabilities.referencesProvider);
-  send('initialized', {});
-  send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version: 1, text } });
+async function browseCitations() {
   console.log('Enter line and UTF-16 column (zero-based), or quit.');
   lines.forEach((line, i) => console.log(i, JSON.stringify(line)));
   for await (const answer of answers) {
@@ -190,11 +270,45 @@ try {
     }
     console.log(result);
   }
+}
+
+try {
+  const { capabilities } = await request('initialize', {
+    processId: process.pid, rootUri: pathToFileURL(root).href,
+    capabilities: tokens ? { textDocument: {
+      documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+      semanticTokens: { requests: { full: true }, formats: ['relative'],
+        tokenTypes: [...colors.keys()], tokenModifiers: [] },
+    } } : {},
+  });
+  assert(capabilities.positionEncoding === 'utf-16');
+  if (!tokens) assert(capabilities.hoverProvider && capabilities.definitionProvider && capabilities.referencesProvider);
+  send('initialized', {});
+  send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version, text } });
+  let output;
+  if (tokens) {
+    // Both replies are unversioned. No change or reopen can intervene on this connection.
+    const provider = capabilities.semanticTokensProvider;
+    const outline = !cancelled && capabilities.documentSymbolProvider
+      ? await request('textDocument/documentSymbol', { textDocument }) : null;
+    const result = !cancelled && provider?.full
+      ? await request('textDocument/semanticTokens/full', { textDocument }) : null;
+    if (!cancelled) output = display(outline, result, provider?.legend);
+  } else await browseCitations();
   send('textDocument/didClose', { textDocument });
   assert.equal(await request('shutdown', null), null);
   send('exit');
   server.stdin.end();
   assert.equal((await closed)[0], 0);
+  if (tokens) {
+    let current = false;
+    try {
+      current = source(caller) === text && realpathSync(`/proc/self/fd/${base}`) === root;
+    } catch { /* Missing, replaced or unreadable source. */ }
+    if (cancelled) console.log('Cancelled. Results discarded.');
+    else if (!current) console.log('Stale buffer. Results discarded.');
+    else console.log(output);
+  }
 } finally {
   input.close();
   closeSync(base);

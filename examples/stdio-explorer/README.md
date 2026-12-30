@@ -44,3 +44,40 @@ cannot authenticate or sandbox them. It launches only the explicit binary
 with `lsp`. The client reads the caller and local source locations returned
 by the server inside the chosen root, rejecting links and nonregular files.
 It makes no edits, installs nothing and grants no proof or build credit.
+
+## Inspect a declaration with syntax tokens
+
+For a single view, append `--tokens LINE COLUMN` with a position anywhere
+inside the declaration. Use a trusted server built from this checkout.
+For example, given this saved `src/prism.miz` in your locked workspace,
+
+```mizar
+:: reflected light
+::= 🔭 =:: lemma Ray: 12 = 12;
+:: next observation
+```
+
+run the following from the repository root with `project` set to that workspace.
+
+```sh
+node examples/stdio-explorer/client.mjs "$CARGO_TARGET_DIR/debug/mizar" "$project" src/prism.miz --tokens 1 17
+```
+
+Expect `Ray` at `1:[17,20)`. The innermost declaration from
+`documentSymbol` has a `>` beside each row and one context line on
+either side where available. Ranges count zero-based UTF-16 units in
+the original text before escaping or colouring. CRLF counts as one
+break. A multiline comment has separate spans on each nonempty row.
+
+The labels below each row come from `semanticTokens/full` and the
+server's legend. Set `NO_COLOR=1` or pipe the output for plain text.
+Unclassified text stays plain. The outline may be partial. An unavailable
+reply, an empty result and a position outside the outline are distinct.
+
+The client opens one immutable version and exits after one lookup.
+Send `cancel` on stdin or interrupt before display to discard it. The
+client also discards the view if the saved source differs or becomes
+unreadable at the final check. Restart to read a new version.
+
+Run `node --test examples/stdio-explorer/tokens.test.mjs` with the same
+target directory. The tests create temporary offline Cargo workspaces.
