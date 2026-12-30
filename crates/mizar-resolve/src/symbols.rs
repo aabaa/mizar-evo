@@ -7493,6 +7493,7 @@ pub(crate) fn render_theorem_headers(
         };
         let mut matching = shells.declarations().iter().filter(|shell| {
             shell.kind() == shell_kind
+                && owner.origin().anchor() == &SourceAnchor::Range(shell.range())
                 && shell_origin(
                     ast.source_id,
                     source.module(),
