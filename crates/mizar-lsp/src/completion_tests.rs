@@ -507,6 +507,30 @@ fn byte_offsets_preserve_bom_and_crlf_utf16_coordinates() {
 }
 
 #[test]
+fn qualified_exact_match_and_overload_ties_keep_distinct_rows_before_numbering() {
+    let row = |label, rank, identity, detail| {
+        json!({
+            "label": label,
+            "data": {"rank": rank, "identity": identity},
+            "detail": detail,
+        })
+    };
+    let rows = [
+        row("Ax", 1, "z", "exact"),
+        row("Axis", 0, "b", "local"),
+        row("Axe", 1, "a", "first"),
+        row("Axe", 1, "a", "second"),
+        row("Axe", 1, "b", "another"),
+    ];
+    let input = [3, 4, 2, 1, 3, 0].map(|i| rows[i].clone());
+    let mut expected = rows;
+    for (i, item) in expected.iter_mut().enumerate() {
+        item["sortText"] = json!(format!("{i:08}"));
+    }
+    assert_eq!(sort_items(input.into(), "Group.Ax"), expected);
+}
+
+#[test]
 fn repeated_and_permuted_candidate_rows_have_identical_order_and_sort_text() {
     let rows = vec![
         json!({"label":"Beta","data":{"rank":1,"identity":"b"}}),
