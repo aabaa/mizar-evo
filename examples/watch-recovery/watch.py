@@ -1,0 +1,134 @@
+"""Save one bounded cargo mizar watch process or read its reports offline."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+COMMAND = ["cargo", "mizar", "watch", "--locked", "--offline", "--message-format", "json", "--count"]
+USAGE = "watch.py record DIR COUNT (--workspace | --package NAME)  or  watch.py read DIR"
+
+
+def selection(args):
+    match args:
+        case [count, "--workspace"]:
+            pass
+        case [count, "--package", name] if re.fullmatch(r"\w[\w-]*", name):
+            pass
+        case _:
+            raise ValueError(USAGE)
+    if not re.fullmatch(r"[1-9][0-9]*", count):
+        raise ValueError(USAGE)
+    return int(count), args[1:]
+
+
+def record(directory, args):
+    selection(args)
+    directory.mkdir()
+    argv = COMMAND + args
+    digest = hashlib.sha256()
+    with (directory / "watch.jsonl").open("xb") as log:
+        with subprocess.Popen(argv, stdout=subprocess.PIPE) as child:
+            try:
+                for line in child.stdout:
+                    digest.update(line)
+                    log.write(line)
+                    sys.stdout.buffer.write(line)
+                    sys.stdout.buffer.flush()
+            except BaseException:
+                child.kill()
+                raise
+            code = child.wait()
+    # Only a completed process gets a receipt. Bind scope and exit to the bytes read.
+    digest.update(json.dumps([argv, code]).encode())
+    receipt = dict(argv=argv, exit=code, sha256=digest.hexdigest())
+    (directory / "run.json").write_bytes(json.dumps(receipt).encode() + b"\n")
+    return code
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return obj
+
+
+def report_error(line, scope):
+    row = json.loads(line.decode(), object_pairs_hook=unique)
+    header = dict(schema_version=1, kind="command_finished", command="watch")
+    if (not isinstance(row, dict) or type(row.get("schema_version")) is not int
+            or any(row.get(k) != v for k, v in header.items())
+            or type(row.get("success")) is not bool or "error" not in row
+            or row.keys() - header.keys() - {"success", "error", "sequents"}):
+        raise ValueError("expected a v1 watch report")
+    error = row["error"]
+    if not row["success"]:
+        if not isinstance(error, str) or not error.strip() or "sequents" in row:
+            raise ValueError("invalid failure report")
+        error.encode()  # Reject unpaired surrogates before printing any report.
+        return error
+    if error is not None:
+        raise ValueError("unexpected error on success")
+    if "sequents" in row:
+        items = row["sequents"]
+        if not isinstance(items, list) or not items:
+            raise ValueError("expected sequent summaries")
+        for item in items:
+            if (not isinstance(item, dict)
+                    or item.keys() != {"package", "target", "profile", "disposition", "method"}
+                    or not all(isinstance(v, str) and v.strip().encode() for v in item.values())
+                    or (scope[0] == "--package" and item["package"] != scope[1])):
+                raise ValueError("invalid sequent summary")
+    return None
+
+
+def read(directory):
+    receipt = (directory / "run.json").read_bytes()
+    run = json.loads(receipt.decode(), object_pairs_hook=unique)
+    if (not receipt.endswith(b"\n") or not isinstance(run, dict)
+            or run.keys() != {"argv", "exit", "sha256"} or type(run["exit"]) is not int
+            or not isinstance(run["argv"], list) or run["argv"][:len(COMMAND)] != COMMAND):
+        raise ValueError("invalid watch receipt")
+    argv, code = run["argv"], run["exit"]
+    count, scope = selection(argv[len(COMMAND):])
+    raw = (directory / "watch.jsonl").read_bytes()
+    digest = hashlib.sha256(raw)
+    digest.update(json.dumps([argv, code]).encode())
+    if digest.hexdigest() != run["sha256"]:
+        raise ValueError("watch capture mismatch")
+    lines = raw.split(b"\n")
+    if lines.pop() or len(lines) != count:
+        raise ValueError("incomplete or extra reports")
+    reports = [report_error(line, scope) for line in lines]
+    if code != int(reports[-1] is not None):
+        raise ValueError("watch exit disagrees with final report")
+
+    print(*scope, f"(watch exit {code})")
+    previous = "none"
+    for number, error in enumerate(reports, 1):
+        if number == 1:
+            event = "first"
+        elif reports[number - 2] is None:
+            event = "continued pass" if error is None else "new failure"
+        else:
+            event = "recovery" if error is None else "continued failure"
+        result = "passed" if error is None else "failed " + json.dumps(error, ensure_ascii=False)
+        current = f"#{number} {result}"
+        print(f"{event} | {current} | previous {previous}")
+        previous = current
+    return code
+
+
+try:
+    match sys.argv[1:]:
+        case ["record", directory, *args]:
+            sys.exit(record(Path(directory), args))
+        case ["read", directory]:
+            sys.exit(read(Path(directory)))
+        case _:
+            raise ValueError(USAGE)
+except (OSError, ValueError, TypeError, RecursionError) as exc:
+    print(f"watch.py: {exc}", file=sys.stderr)
+    sys.exit(2)
