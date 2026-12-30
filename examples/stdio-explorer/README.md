@@ -44,3 +44,29 @@ cannot authenticate or sandbox them. It launches only the explicit binary
 with `lsp`. The client reads the caller and local source locations returned
 by the server inside the chosen root, rejecting links and nonregular files.
 It makes no edits, installs nothing and grants no proof or build credit.
+
+## Find a declaration and its neighbors
+
+Use the same setup with a server that provides hierarchical document symbols.
+
+```sh
+node examples/stdio-explorer/client.mjs "$CARGO_TARGET_DIR/debug/mizar" examples/stdio-explorer/recital src/duet.miz --neighbors
+```
+
+Enter `select 1 17` to find `Lead` by its name. Try `select 1 35` inside the
+citation and expect no name there. At that same position `contain 1 35`
+finds the enclosing lemma. Its next declaration is `Reply`. Enter
+`select 2 6` to visit it and see `Lead` as its previous neighbor.
+
+Both commands use zero-based UTF-16 and exclude the end of each range.
+`select` uses the name's `selectionRange`. `contain` uses the innermost
+declaration's full `range`. For a field, Parent is its structure. Previous
+and Next stay within that structure's returned children, even if another
+structure has an identically named field. Top-level declarations have no
+parent. Use a result's selection start for the next lookup.
+
+Each lookup reads the open v1 syntax outline. Recovery and unsupported
+syntax can leave gaps. An unavailable outline, an empty outline and a
+miss are distinct. Invalid spans and overlapping or unordered siblings
+discard the result. If the saved source changes or disappears, restart
+to open a fresh snapshot. Enter `quit` or send EOF to finish.
