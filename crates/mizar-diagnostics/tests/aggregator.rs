@@ -1564,6 +1564,57 @@ fn obsolete_accounting_is_independent_of_stale_input_order() {
 }
 
 #[test]
+fn mixed_revisions_keep_all_stale_ties_and_only_the_best_current_presentation() {
+    let (first, second, current) = (snapshot_id(71), snapshot_id(72), snapshot_id(73));
+    let one = |snapshot, message| {
+        let phase = PipelinePhase::Parser;
+        let item = draft(DraftFixture::new(
+            snapshot,
+            source_id(snapshot),
+            phase,
+            0,
+            1,
+            message,
+        ));
+        batch(snapshot, phase, "parser.retry", vec![item])
+    };
+    let mut batches = vec![
+        one(second, "z"),
+        one(current, "z"),
+        one(first, "b"),
+        one(current, "b"),
+        one(second, "a"),
+        one(current, "m"),
+        one(second, "a"),
+    ];
+    let index = BuildDiagnosticIndex::from_batches(current, batches.clone()).unwrap();
+    batches.reverse();
+    assert_eq!(
+        index,
+        BuildDiagnosticIndex::from_batches(current, batches).unwrap()
+    );
+    assert_eq!(index.len(), 1);
+    let record = &index.records()[0];
+    assert_eq!(record.message(), "b");
+    assert_eq!(record.handle().snapshot, current);
+    assert_eq!(record.handle().id.get(), 0);
+    assert_eq!(
+        record.freshness(),
+        &DiagnosticFreshness::Current {
+            source_snapshot: current
+        }
+    );
+    assert_eq!(
+        index
+            .obsolete_drafts()
+            .iter()
+            .map(|item| (item.source_snapshot(), item.draft().message()))
+            .collect::<Vec<_>>(),
+        [(first, "b"), (second, "a"), (second, "a"), (second, "z")]
+    );
+}
+
+#[test]
 fn obsolete_accounting_uses_same_snapshot_tie_breakers() {
     let current = snapshot_id(14);
     let stale = snapshot_id(15);

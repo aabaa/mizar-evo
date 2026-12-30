@@ -1,6 +1,10 @@
 //! Deterministic build-snapshot diagnostic aggregation.
 
-use std::{collections::BTreeMap, error::Error, fmt};
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    error::Error,
+    fmt,
+};
 
 use mizar_session::{BuildSnapshotId, SourceId};
 
@@ -148,7 +152,7 @@ impl BuildDiagnosticIndex {
         batches: Vec<DiagnosticBatch>,
     ) -> Result<Self, DiagnosticAggregationError> {
         let registry = DiagnosticRegistry::builtin();
-        let mut representatives = BTreeMap::<DedupKey, DraftCandidate>::new();
+        let mut representatives = BTreeMap::<DedupKey, (DiagnosticDraft, Option<String>)>::new();
         let mut obsolete_drafts = Vec::new();
 
         for batch in batches {
@@ -180,36 +184,60 @@ impl BuildDiagnosticIndex {
                     continue;
                 }
 
-                let candidate = DraftCandidate::new(draft, registry);
-                representatives
-                    .entry(candidate.dedup_key.clone())
-                    .and_modify(|existing| {
-                        if candidate.presentation_key < existing.presentation_key {
-                            *existing = candidate.clone();
+                match representatives.entry(DedupKey::from_draft(&draft)) {
+                    Entry::Vacant(entry) => {
+                        entry.insert((draft, None));
+                    }
+                    Entry::Occupied(mut entry) => {
+                        let (existing, cached) = entry.get_mut();
+                        let presentation = draft.debug_snapshot();
+                        let best = cached.get_or_insert_with(|| existing.debug_snapshot());
+                        if presentation < *best {
+                            *existing = draft;
+                            *best = presentation;
                         }
-                    })
-                    .or_insert(candidate);
+                    }
+                }
             }
         }
 
-        let mut candidates = representatives.into_values().collect::<Vec<_>>();
-        candidates.sort_by(|left, right| left.sort_key.cmp(&right.sort_key));
-        obsolete_drafts.sort_by_key(obsolete_sort_key);
+        // Distinct representatives cannot tie on the final dedup key.
+        let mut candidates = representatives
+            .into_iter()
+            .map(|(key, (draft, _))| {
+                let severity = registry.lookup(draft.code()).map_or_else(
+                    || draft.code().severity(),
+                    |descriptor| descriptor.default_severity,
+                );
+                (AggregationSortKey::from_draft(&draft, severity, key), draft)
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by(|left, right| left.0.cmp(&right.0));
+        obsolete_drafts.sort_by(|left, right| {
+            render_snapshot(left.source_snapshot())
+                .cmp(&render_snapshot(right.source_snapshot()))
+                .then_with(|| left.producer_name.cmp(right.producer_name))
+                .then_with(|| left.local_ordinal.cmp(&right.local_ordinal))
+                .then_with(|| {
+                    left.draft
+                        .debug_snapshot()
+                        .cmp(&right.draft.debug_snapshot())
+                })
+        });
 
         let mut records = Vec::with_capacity(candidates.len());
         let mut by_source = BTreeMap::<DiagnosticSourceKey, Vec<DiagnosticHandle>>::new();
         let mut by_id = BTreeMap::new();
 
-        for (ordinal, candidate) in candidates.into_iter().enumerate() {
+        for (ordinal, (_, draft)) in candidates.into_iter().enumerate() {
             let id = DiagnosticId::new(
                 u64::try_from(ordinal).expect("diagnostic ordinal fits into u64"),
             );
             let handle = DiagnosticHandle::new(publication_snapshot, id);
-            let source_key =
-                DiagnosticSourceKey::from_primary_location(candidate.draft.primary_location());
-            let code = candidate.draft.code();
+            let source_key = DiagnosticSourceKey::from_primary_location(draft.primary_location());
+            let code = draft.code();
             let record = DiagnosticRecord::from_draft_with_registry(
-                candidate.draft,
+                draft,
                 registry,
                 handle,
                 DiagnosticFreshness::Current {
@@ -382,38 +410,6 @@ impl Error for DiagnosticAggregationError {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct DraftCandidate {
-    dedup_key: DedupKey,
-    sort_key: AggregationSortKey,
-    presentation_key: String,
-    draft: DiagnosticDraft,
-}
-
-impl DraftCandidate {
-    fn new(draft: DiagnosticDraft, registry: DiagnosticRegistry<'_>) -> Self {
-        let dedup_key = DedupKey::from_draft(&draft);
-        let presentation_key = draft.debug_snapshot();
-        let severity = registry.lookup(draft.code()).map_or_else(
-            || draft.code().severity(),
-            |descriptor| descriptor.default_severity,
-        );
-        let sort_key = AggregationSortKey::from_draft(
-            &draft,
-            severity,
-            dedup_key.clone(),
-            presentation_key.clone(),
-        );
-
-        Self {
-            dedup_key,
-            sort_key,
-            presentation_key,
-            draft,
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct AggregationSortKey {
     primary_source: DiagnosticSourceKey,
@@ -425,7 +421,6 @@ struct AggregationSortKey {
     category: FailureCategory,
     stable_detail_key: String,
     dedup_key: DedupKey,
-    presentation_key: String,
 }
 
 impl AggregationSortKey {
@@ -433,7 +428,6 @@ impl AggregationSortKey {
         draft: &DiagnosticDraft,
         severity: DiagnosticSeverity,
         dedup_key: DedupKey,
-        presentation_key: String,
     ) -> Self {
         let (primary_source, primary_start, primary_end) = match draft.primary_location() {
             DiagnosticPrimaryLocation::Span(span) => {
@@ -466,7 +460,6 @@ impl AggregationSortKey {
             category: draft.category(),
             stable_detail_key: draft.stable_detail_key().to_owned(),
             dedup_key,
-            presentation_key,
         }
     }
 }
@@ -585,23 +578,6 @@ impl SpanFreshnessKey {
             SpanFreshness::Stale { reason } => Self::Stale(reason.as_str()),
             SpanFreshness::Historical => Self::Historical,
         }
-    }
-}
-
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct ObsoleteSortKey {
-    source_snapshot: String,
-    producer_name: &'static str,
-    local_ordinal: usize,
-    draft_snapshot: String,
-}
-
-fn obsolete_sort_key(obsolete: &ObsoleteDiagnosticDraft) -> ObsoleteSortKey {
-    ObsoleteSortKey {
-        source_snapshot: render_snapshot(obsolete.source_snapshot()),
-        producer_name: obsolete.producer_name(),
-        local_ordinal: obsolete.local_ordinal(),
-        draft_snapshot: obsolete.draft().debug_snapshot(),
     }
 }
 
