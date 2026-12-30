@@ -11,6 +11,7 @@
 | Build the development version | [Development setup](../README.md#restore-a-development-environment) |
 | Read saved SemVer and dependency reports offline | [jq example for Cargo Mizar](../examples/analysis.jq) |
 | Find direct and indirect consumers of a versioned module | [Query a saved deps graph offline](../examples/analysis_consumers.py) |
+| Inspect one shortest route, its mandatory intermediates and the number of ties | [Query two saved module IDs](../examples/analysis_shortest.py) |
 | Find implementation status | [Design index](design/README.md) · [Task roadmap](design/todo.md) |
 | Explore library sources | [Base and Stdlib](https://github.com/aabaa/mizar-evo-base) · [MML](https://github.com/aabaa/mizar-evo-mml) |
 | Understand independent validation | [Formal](https://github.com/aabaa/mizar-evo-formal) |
