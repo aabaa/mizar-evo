@@ -1979,7 +1979,14 @@ fn stage(
                     &policy,
                     &available,
                 )
-                .map_err(verification_error)
+                .map_err(|error| {
+                    // This check also collects definitions and registrations.
+                    if error == "kernel.theorem.unproved" {
+                        verification_error(error)
+                    } else {
+                        error
+                    }
+                })
                 .map_err(describe)?;
                 // Project only after checking the entire current module. Raw
                 // Core with assertions stays inadmissible to transfer Codegen.

@@ -2538,6 +2538,40 @@ fn cargo_build_guidance_tracks_the_failing_stage() {
 }
 
 #[test]
+fn cargo_build_definition_failure_omits_claim_advice() {
+    let f = linked_library();
+    f.write(
+        "src/claim.miz",
+        "definition func Impossible: phantom -> set means it <> it; end;",
+    );
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let reason = "linked src/claim.miz: claim: kernel.definition.existence";
+    for format in ["human", "json"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .args(["mizar", "build", "--locked", "--offline"])
+            .args(["--message-format", format])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        if format == "human" {
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.stderr, format!("cargo mizar: {reason}\n").as_bytes());
+        } else {
+            assert!(output.stderr.is_empty());
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+                serde_json::json!({
+                    "schema_version": 1, "kind": "command_finished", "command": "build",
+                    "success": false, "error": reason
+                })
+            );
+        }
+    }
+    assert!(!f.root().join("built").exists());
+}
+
+#[test]
 fn cargo_checks_local_theorem_without_native_build() {
     let fixture = SourcePathFixture::new();
     let root = fixture.root();

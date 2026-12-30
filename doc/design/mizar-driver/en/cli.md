@@ -58,6 +58,8 @@ Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
 In human mode, `cargo mizar build` can append a `note:` pointing to workspace
 inputs, the selected package, source and imports, or a claim under verification.
 Choose the note at the failing operation and discard it with a stale result.
+For staged definitions, give claim advice only when the check returns exactly
+`kernel.theorem.unproved`, before adding module or package context.
 Never infer a cause from error text or recommend changing the lock or proof policy.
 
 `cargo mizar --help` lists the commands. Each analysis or refinement tool
