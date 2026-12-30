@@ -62,6 +62,7 @@ pub fn source_documentation(
         "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
     );
     let mut body = String::new();
+    let mut module_ids = BTreeSet::new();
     let mut pending_links = Vec::new();
     let mut declarations = BTreeMap::new();
     let mut by_kind = BTreeMap::<_, String>::new();
@@ -84,6 +85,9 @@ pub fn source_documentation(
             || !summary.reexports.is_empty()
         {
             return Err("unsupported source documentation binding".into());
+        }
+        if !module_ids.insert(&owner.module_path) {
+            return Err("duplicate documentation module destination".into());
         }
         let module = escape(&owner.module_path, true);
         let href = encode_doc_href("", Some(&owner.module_path));
@@ -2910,6 +2914,67 @@ pub fn validate_search_assets(assets: &[(&str, &[u8])]) -> Result<(), DocBuildEr
 #[cfg(test)]
 mod source_tests {
     use super::*;
+
+    #[test]
+    fn source_index_refuses_duplicate_module_destinations() {
+        use mizar_resolve::{imports::LockedWorkspace, resolved_ast::ModuleId};
+        use mizar_session::{
+            DiskSourceLoader, InMemorySessionIdAllocator, ModulePath, SourceInput,
+            SourceOriginInput, ToolchainInfo, hash_text, normalize_source_path,
+        };
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("mizar-doc-meridian-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
+        fs::write(root.join("Cargo.toml"), "[workspace]\n[package]\nname='sundial'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n").unwrap();
+        let lock = "version = 4\n[[package]]\nname='sundial'\nversion='0.1.0'\n";
+        fs::write(root.join("Cargo.lock"), lock).unwrap();
+        let path = root.join("src/noon.miz");
+        fs::write(&path, "public theorem Zenith: 8 = 8 proof thus 8 = 8; end;").unwrap();
+        let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+        let locked = LockedWorkspace::read(&workspace, None).unwrap();
+        let (key, package, manifest) = locked.members().next().unwrap();
+        let input = SourceInput {
+            package_id: package.package_id.clone(),
+            module_path: ModulePath::new("noon"),
+            normalized_path: normalize_source_path(&root, &path).unwrap(),
+            edition: package.edition.clone(),
+            origin: SourceOriginInput::Disk { path },
+        };
+        let entry = ModuleId::new(input.package_id.clone(), input.module_path.clone());
+        let ids = InMemorySessionIdAllocator::new();
+        let registry = SnapshotRegistry::new();
+        let (snapshot, _lease, loaded) = registry
+            .load_snapshot(
+                ids.next_request_id().unwrap(),
+                (
+                    workspace,
+                    vec![],
+                    hash_text(lock),
+                    ToolchainInfo::new(env!("CARGO_PKG_VERSION")),
+                    manifest,
+                ),
+                vec![(DiskSourceLoader::new(&root), input)],
+            )
+            .unwrap();
+        let load = || {
+            locked
+                .load_local(key, &entry, loaded[0].0.source_hash, snapshot.id, &ids)
+                .unwrap()
+        };
+        let graphs = [load(), load()];
+        let page = source_documentation(&key.name, &graphs[..1]).unwrap();
+        assert_eq!(page.matches("id=\"noon\"").count(), 1);
+        assert!(page.contains("href=\"#noon\""));
+        assert!(page.contains("href=\"../src/noon.miz\""));
+        assert_eq!(
+            source_documentation(&key.name, &graphs).unwrap_err(),
+            "duplicate documentation module destination"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn opaque_display_suppresses_only_enclosed_breaks_and_rules() {
