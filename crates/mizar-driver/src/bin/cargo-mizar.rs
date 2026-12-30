@@ -37,7 +37,8 @@ use std::{
 };
 
 const GENERATED: &str = "MIZAR_GENERATED_RS";
-const USAGE: &str = "usage: cargo mizar <check|verify|watch [--count N]|diagnostics|build|fmt --check|clean> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script";
+const USAGE: &str = "usage: cargo mizar <check|verify|watch [--count N]|diagnostics|build|fmt --check> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script
+       cargo mizar clean --package NAME [--locked] [--offline] [--message-format human|json] outside a build script";
 const TOOLS: &[(&str, &[&str])] = &[
     ("semver-check", &["--baseline", "--check", "--json"]),
     ("deps", &["--file", "--all", "--json"]),
