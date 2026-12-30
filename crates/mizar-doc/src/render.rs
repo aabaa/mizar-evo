@@ -280,7 +280,7 @@ pub fn source_documentation(
             let path = escape(path, true);
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
-            let mut indexed = false;
+            let mut navigation = String::new();
             if from.is_none() || id.package() != graph.entry().package() {
                 let (target, display) = match &from {
                     Some((target, display)) => (*target, display.clone()),
@@ -292,14 +292,29 @@ pub fn source_documentation(
                 {
                     writeln!(body, "<div id=\"{anchor}\">").unwrap();
                     let kind = escape(&item.declaration_kind, true);
+                    let label = escape(&name, true);
+                    write!(
+                        navigation,
+                        "<nav><a\n  aria-label=\"Declaration index for {label} · {display}\"\n  href=\"#index-{anchor}\">Declaration index</a>"
+                    )
+                    .unwrap();
+                    // Only the root package has module sections on this page.
+                    if from.is_none() {
+                        write!(
+                            navigation,
+                            " · <a\n  aria-label=\"Owning module {module}\"\n  href=\"{href}\">Module {module}</a>"
+                        )
+                        .unwrap();
+                    }
+                    navigation.push_str("</nav>");
                     entry.insert((name, anchor, format!("{kind} · {display} · {path}:{line}")));
-                    indexed = true;
                 }
             }
             if let Some((_, from)) = from {
                 writeln!(body, "<p>Imported <a href=\"{link}\">{heading}</a> from {from}<br><code>{signature}</code> · Source: {path}:{line}</p>").unwrap();
+                body.push_str(&navigation);
             } else {
-                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre><a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
+                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
             if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
                 && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
@@ -312,7 +327,7 @@ pub fn source_documentation(
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
             }
-            if indexed {
+            if !navigation.is_empty() {
                 body.push_str("</div>\n");
             }
         }
@@ -369,7 +384,11 @@ pub fn source_documentation(
     entries.sort_by(|(_, a), (_, b)| a.0.cmp(&b.0));
     for (origin, (name, anchor, description)) in entries {
         let name = escape(&name, true);
-        write!(page, "<li><a href=\"#{anchor}\">{name}</a> · {description}").unwrap();
+        write!(
+            page,
+            "<li><a id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · {description}"
+        )
+        .unwrap();
         if let Some(accesses) = paths.remove(&origin) {
             for (consumer, access, via, _) in accesses {
                 let consumer = escape(consumer, true);
