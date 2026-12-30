@@ -309,6 +309,7 @@ fn main() -> ExitCode {
         }
         Ok::<_, String>((inputs, packages, manifests, sources))
     };
+    let json = format == Some("json") || seen.contains("--json");
     let mut previous = None;
     let result = loop {
         let before = watch.then(observe);
@@ -319,12 +320,11 @@ fn main() -> ExitCode {
         let result = match &before {
             _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
             Some(Err(error)) => Err(error.clone().into()),
-            _ => dispatch(if watch { "check" } else { command }, package),
+            _ => dispatch(if watch { "check" } else { command }, package, json),
         };
         if watch && before != Some(observe()) {
             continue;
         }
-        let json = format == Some("json") || seen.contains("--json");
         let mut sequents = Vec::new();
         let mut summaries = Vec::new();
         if let Ok(claims) = &result {
@@ -1080,6 +1080,7 @@ fn sequent_method_requires_matching_decision_and_refutation() {
 fn dispatch(
     command: &str,
     package: Option<&str>,
+    json: bool,
 ) -> Result<Vec<(String, EvaluatedClaimClosure)>, Box<dyn std::error::Error>> {
     let root = env::current_dir()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
@@ -1103,15 +1104,22 @@ fn dispatch(
             let path = member.root.join(&file.normalized_path);
             let text = fs::read_to_string(&path)
                 .map_err(|e| format!("{} {}: {e}", key.name, file.normalized_path))?;
-            if command == "fmt"
-                && formatting.is_none()
-                && ((!text.is_empty() && !text.ends_with('\n'))
-                    || mizar_session::normalize_source_text(&text).1.is_some())
-            {
-                formatting = Some(format!(
-                    "{} {}: formatting required",
-                    key.name, file.normalized_path
-                ));
+            if command == "fmt" && formatting.is_none() {
+                let missing_newline = !text.is_empty() && !text.ends_with('\n');
+                let needs_normalization = mizar_session::normalize_source_text(&text).1.is_some();
+                let detail = match (needs_normalization, missing_newline) {
+                    (false, false) => None,
+                    _ if json => Some(""),
+                    (true, false) => Some(" (Session normalization)"),
+                    (false, true) => Some(" (missing final newline)"),
+                    (true, true) => Some(" (Session normalization and missing final newline)"),
+                };
+                formatting = detail.map(|reason| {
+                    format!(
+                        "{} {}: formatting required{reason}",
+                        key.name, file.normalized_path
+                    )
+                });
             }
             sources.push((path, text));
         }
