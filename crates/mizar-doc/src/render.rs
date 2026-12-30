@@ -66,6 +66,11 @@ pub fn source_documentation(
     let mut declarations = BTreeMap::new();
     let mut by_kind = BTreeMap::<_, String>::new();
     let mut external_modules = BTreeMap::new();
+    let description_summary = |[present, empty, missing, unknown]: [usize; 4]| {
+        format!(
+            "<p>Source descriptions · Present: {present} · Empty: {empty} · Missing: {missing} · Unknown: {unknown}</p>"
+        )
+    };
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     let mut filters = BTreeMap::new();
     for graph in modules {
@@ -92,6 +97,7 @@ pub fn source_documentation(
         let api_start = body.len();
         let first_link = pending_links.len();
         let mut module_kinds = BTreeMap::<_, String>::new();
+        let mut module_counts = [0; 4];
         let exports = graph
             .public_inventory()
             .ok_or("incomplete public source inventory")?;
@@ -297,6 +303,12 @@ pub fn source_documentation(
             let heading = escape(&heading, true);
             let signature = escape(&item.rendered_signature, true);
             let path = escape(path, true);
+            let (lines, attached) = match item.declaration_kind.as_str() {
+                "theorem" | "lemma" => crate::comments::source_lines(graph, &id, loaded),
+                _ => None,
+            }
+            .unwrap_or_default();
+            let block = (!lines.is_empty()).then(|| MarkdownBlock::from_source_lines(lines));
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
@@ -313,6 +325,19 @@ pub fn source_documentation(
                     writeln!(body, "<div id=\"{anchor}\">").unwrap();
                     let kind = escape(&item.declaration_kind, true);
                     let label = escape(&name, true);
+                    // Count only the original detail, never another path to it.
+                    let describe = |[present, empty, missing, unknown]: &mut [usize; 4]| {
+                        let (count, status) = match (attached, &block) {
+                            (Some(true), Some(block)) if block.text.trim().is_empty() => {
+                                (empty, "Empty")
+                            }
+                            (Some(true), Some(_)) => (present, "Present"),
+                            (Some(false), _) => (missing, "Missing"),
+                            _ => (unknown, "Unknown"),
+                        };
+                        *count += 1;
+                        status
+                    };
                     write!(
                         navigation,
                         "<nav><a\n  aria-label=\"Declaration index for {label} · {display}\"\n  href=\"#index-{anchor}\">Declaration index</a>"
@@ -320,9 +345,10 @@ pub fn source_documentation(
                     .unwrap();
                     // Only the root package has module sections on this page.
                     if from.is_none() {
+                        let status = describe(&mut module_counts);
                         writeln!(
                             module_kinds.entry(kind.clone()).or_default(),
-                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a></li>"
+                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a> · {status}</li>"
                         )
                         .unwrap();
                         write!(
@@ -331,11 +357,15 @@ pub fn source_documentation(
                         )
                         .unwrap();
                     } else {
-                        let (_, items) = external_modules
+                        let (_, items, counts) = external_modules
                             .entry(target.clone())
-                            .or_insert_with(|| (display.clone(), String::new()));
-                        writeln!(items, "<li><a href=\"#{anchor}\">{kind} {label}</a></li>")
-                            .unwrap();
+                            .or_insert_with(|| (display.clone(), String::new(), [0; 4]));
+                        let status = describe(counts);
+                        writeln!(
+                            items,
+                            "<li><a href=\"#{anchor}\">{kind} {label}</a> · {status}</li>"
+                        )
+                        .unwrap();
                         external_anchor = Some(anchor.clone());
                     }
                     navigation.push_str("</nav>");
@@ -401,10 +431,7 @@ pub fn source_documentation(
             } else {
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
-            if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
-                && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
-            {
-                let block = MarkdownBlock::from_source_lines(lines);
+            if let Some(block) = block {
                 let mut targets = Vec::new();
                 let html = block
                     .source_preview(|name| {
@@ -428,6 +455,8 @@ pub fn source_documentation(
         let mut api = format!("<nav aria-label=\"Public API of {module}\"><h3>Public API</h3>\n");
         if module_kinds.is_empty() {
             api.push_str("<p>No public declarations in this module.</p>\n");
+        } else {
+            writeln!(api, "{}", description_summary(module_counts)).unwrap();
         }
         for (kind, links) in module_kinds {
             writeln!(api, "<h4>{kind}</h4>\n<ul>\n{links}</ul>").unwrap();
@@ -445,10 +474,11 @@ pub fn source_documentation(
         page.push_str(
             "<nav aria-label=\"External declarations\">\n<h2>External declarations</h2>\n",
         );
-        for (display, items) in external_modules.values() {
+        for (display, items, counts) in external_modules.values() {
+            let summary = description_summary(*counts);
             writeln!(
                 page,
-                "<details><summary>{display}</summary>\n<ul>\n{items}</ul>\n</details>"
+                "<details><summary>{display}</summary>\n{summary}\n<ul>\n{items}</ul>\n</details>"
             )
             .unwrap();
         }

@@ -188,12 +188,14 @@ pub fn attach_comments<'a>(
 }
 
 /// Select source trivia only at a public theorem or lemma supplied by Resolver.
+/// Keep preview lines separate from whether they count as attached for the index.
+/// Missing metadata or an unsupported boundary leaves the status unknown.
 /// This never constructs an Artifact attachment or a verified target.
 pub(crate) fn source_lines<'a>(
     graph: &'a mizar_resolve::imports::ModuleResolver,
     module: &mizar_resolve::resolved_ast::ModuleId,
     range: TextRange,
-) -> Option<&'a [mizar_lexer::CommentTrivia]> {
+) -> Option<(&'a [mizar_lexer::CommentTrivia], Option<bool>)> {
     let witness = graph.source_comments(module)?;
     let loaded = witness.loaded_text();
     let boundaries = witness.boundaries();
@@ -239,12 +241,43 @@ pub(crate) fn source_lines<'a>(
         first -= 1;
     }
     // The entire trivia prefix is module-only, even across ordinary comments.
-    (first < end
-        && boundaries
+    if first == end
+        || !boundaries
             .iter()
             .take_while(|b| b.range().start <= start)
-            .any(|b| b.range().end <= start))
-    .then_some(&comments[first..end])
+            .any(|b| b.range().end <= start)
+    {
+        return Some((&[], Some(false)));
+    }
+    let lines = &comments[first..end];
+    // Leading annotations are inside the theorem range. Follow only direct
+    // children, skipping nested landmarks such as the inner library annotation.
+    let mut children = boundaries[index + 1..]
+        .iter()
+        .take_while(|b| b.range().start < range.end)
+        .filter(|b| b.parent() == Some(index));
+    let mut cursor = range.start;
+    while loaded[cursor..range.end].starts_with('@') {
+        let Some(child) = children
+            .next()
+            .filter(|b| b.range().start == cursor && !b.recovered())
+        else {
+            return Some((lines, None));
+        };
+        let after = child.range().end;
+        let Some(offset) = loaded[after..range.end].find(|ch: char| !ch.is_whitespace()) else {
+            return Some((lines, None));
+        };
+        cursor = after + offset;
+        if !annotation_gap(loaded, after, cursor)
+            || comments
+                .binary_search_by_key(&cursor, |line| line.span.start)
+                .is_ok()
+        {
+            return Some((lines, Some(false)));
+        }
+    }
+    Some((lines, Some(true)))
 }
 
 fn prefix_trivia(loaded: &str, comments: &[CanonicalJson], end: usize) -> bool {

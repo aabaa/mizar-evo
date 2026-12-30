@@ -15,6 +15,8 @@
 
 公開定理・補題には、元の Frontend の記録から隣接する `:::` 行を抜粋する。モジュール冒頭のコメント、離れたブロック、非公開宣言は項目の抜粋に含めない。Doc の Markdown イベントと安全な HTML 描画を再利用する。インラインコード、明示リンク、`@see` は、記述元のモジュール内の公開ラベルまたはそこで Resolver が示すアクセス名と完全一致した場合に元ファイルへリンクできる。利用側の別名は宣言元のコメントに適用しない。それ以外の宛先はリンクにしない。検証済みの対応付け、公開物へのリンク、引用の根拠は与えない。
 
+一覧の公開宣言はインポート経路の数にかかわらず宣言元のモジュールで一度だけ数え、既存の原宣言へのリンクに説明の状態を併記する。元の記録で項目に隣接するコメントを確認できた場合、本文に空白以外の文字があれば記載あり、なければ空とする。対応する宣言の境界を確認でき、項目に付くコメントがない場合だけ未記載とする。記録が得られない場合や未対応の宣言は不明とし、公開宣言がないモジュールは別に示す。
+
 ## Adopted Opaque Math Transport
 Doc11 Q6/Q7/Q12 と Doc13 Q6/Q11 の opaque-client 部分だけを採用する。[英語の所有定義](../en/render.md#adopted-opaque-math-transport)が正本。[runtime](./math.md) と連携する `render::opaque_math_fragments` は ParsedComments を借用し、Doc8 block/occurrence 順に fragment を出す。MathRange interior segment のみを順に連結し、target/publication、outer range、独立 map は同じ ordinal の元入力に保持する。unavailable/不正範囲は拒否し、available-empty は空のままとする。page renderer/provenance schema は作らない。
 inline span/display div の属性順は class、data-mizar-block、data-mizar-occurrence、data-mizar-display、data-mizar-tex。ordinal は unpadded decimal、payload は lowercase hex UTF-8 とし、entity/newline/NUL を正確に運ぶ。role=status と code 子要素を持つ pending fallback は HTML metacharacter を escape し、HTML が保存できない control を可視の `\u{hex}` とする。client fallback は元 payload の textContent を使い、payload から実行 source/innerHTML/URL を作らない。
