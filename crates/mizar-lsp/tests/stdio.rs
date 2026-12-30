@@ -245,6 +245,164 @@ fn native_stdio_publishes_editor_frontend_errors_and_clean_clearing_while_idle()
 
 #[cfg(target_os = "linux")]
 #[test]
+fn native_stdio_export_terminator_edit_and_explanation_share_publication() {
+    let mut process = Process::native();
+    let uri = format!("file://{}", process.root.join("src/Unicode.miz").display());
+    let text = "\u{feff}:: 前置\r\nexport Std ::=😀=:: definition end;\r\n";
+    let request = |process: &mut Process, id: u32, method: &str, params: &Value| {
+        process.send(&frame(
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+        ));
+        let response = process.response();
+        assert_eq!(response["id"], id, "{response}");
+        response
+    };
+    let root = format!("file://{}", process.root.display());
+    let initialized = request(
+        &mut process,
+        1,
+        "initialize",
+        &json!({
+            "processId":null,"rootUri":root,
+            "capabilities":{"textDocument":{"codeAction":{"dataSupport":true,
+                "resolveSupport":{"properties":["edit","command"]}}}}
+        }),
+    );
+    let capabilities = &initialized["result"]["capabilities"];
+    assert_eq!(capabilities["codeActionProvider"]["resolveProvider"], true);
+    assert!(capabilities.get("executeCommandProvider").is_none());
+    let open = json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":uri,"languageId":"mizar","version":7,"text":text}
+    }});
+    let mut clean = open.clone();
+    clean["params"]["textDocument"]["version"] = json!(6);
+    clean["params"]["textDocument"]["text"] = json!("definition end;");
+    process.send(&frame(clean));
+    assert_eq!(process.response()["params"]["diagnostics"], json!([]));
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":7},"contentChanges":[{"text":text}]
+        }}),
+    ));
+    let publication = process.response();
+    assert_eq!(publication["method"], "textDocument/publishDiagnostics");
+    assert_eq!(publication["params"]["uri"], uri);
+    assert_eq!(publication["params"]["version"], 7);
+    let diagnostic = &publication["params"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "E0041", "{publication}");
+    let start = json!({"line":1,"character":20});
+    assert_eq!(
+        diagnostic["range"],
+        json!({"start":start,"end":{"line":1,"character":30}})
+    );
+    let selection = json!({
+        "textDocument":{"uri":uri},"range":diagnostic["range"],
+        "context":{"diagnostics":[diagnostic],"only":["quickfix"]}
+    });
+    let actions = request(&mut process, 2, "textDocument/codeAction", &selection);
+    assert_eq!(actions["result"].as_array().unwrap().len(), 1, "{actions}");
+    let action = &actions["result"][0];
+    assert_eq!(action["kind"], "quickfix");
+    assert!(action.get("edit").is_none() && action.get("command").is_none());
+    assert_eq!(action["data"]["snapshot"], diagnostic["data"]["snapshot"]);
+    assert_eq!(action["data"]["id"], diagnostic["data"]["id"]);
+    let initial = request(&mut process, 3, "codeAction/resolve", action);
+    assert!(initial["result"].get("command").is_none());
+    let mut wrong_source = action.clone();
+    wrong_source["data"]["uri"] = json!(format!("{root}/src/Other.miz"));
+    assert_eq!(
+        request(&mut process, 4, "codeAction/resolve", &wrong_source)["error"]["code"],
+        -32801
+    );
+
+    let query =
+        json!({"snapshot":diagnostic["data"]["snapshot"],"diagnosticId":diagnostic["data"]["id"]});
+    let explanation = request(&mut process, 5, "mizar/explain", &query);
+    let context = &explanation["result"];
+    assert_eq!(context["status"], "available");
+    assert_eq!(context["freshness"], "current");
+    assert_eq!(context["snapshot"], query["snapshot"]);
+    assert_eq!(
+        context["locations"],
+        json!([{"uri":uri,"version":7,"range":diagnostic["range"]}])
+    );
+    let payload = &context["payload"];
+    assert_eq!(payload["format"], "structured_text");
+    assert_eq!(payload["truncated"], false);
+    assert_eq!(payload["summaryHash"].as_str().unwrap().len(), 64);
+    let expected = json!({"category":"syntax.missing_semicolon","site":"export-before-item",
+        "expected":";","insertion_offset":":: 前置\nexport Std ::=😀=:: ".len()});
+    assert_eq!(payload["text"], format!("{expected}\n"));
+
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":uri}
+        }}),
+    ));
+    let mut retained = context.clone();
+    retained["freshness"] = json!("stale_artifact");
+    assert_eq!(
+        request(&mut process, 6, "mizar/explain", &query)["result"],
+        retained
+    );
+    process.send(&frame(open));
+    let reopened = process.response();
+    assert_eq!(reopened["params"]["diagnostics"][0]["code"], "E0041");
+    assert_eq!(
+        request(&mut process, 7, "codeAction/resolve", action)["error"]["code"],
+        -32801
+    );
+    let fresh = request(&mut process, 8, "textDocument/codeAction", &selection);
+    let current = &fresh["result"][0];
+    assert_ne!(
+        current["data"]["publication"],
+        action["data"]["publication"]
+    );
+    let resolved = request(&mut process, 9, "codeAction/resolve", current);
+    assert_eq!(resolved["result"]["edit"], initial["result"]["edit"]);
+    assert!(resolved["result"].get("command").is_none());
+    assert_eq!(
+        resolved["result"]["edit"],
+        json!({"documentChanges":[{
+            "textDocument":{"uri":uri,"version":7},
+            "edits":[{"range":{"start":start,"end":start},"newText":";"}]
+        }]})
+    );
+
+    // Only the client applies the returned insertion.
+    let mut corrected = text.to_owned();
+    let insertion = &resolved["result"]["edit"]["documentChanges"][0]["edits"][0];
+    corrected.insert_str(
+        text.find("definition").unwrap(),
+        insertion["newText"].as_str().unwrap(),
+    );
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":8},"contentChanges":[{"text":corrected}]
+        }}),
+    ));
+    assert_eq!(
+        process.response(),
+        json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+        "params":{"uri":uri,"version":8,"diagnostics":[]}})
+    );
+    assert_eq!(
+        request(&mut process, 10, "codeAction/resolve", current)["error"]["code"],
+        -32801
+    );
+    assert_eq!(
+        request(&mut process, 11, "textDocument/codeAction", &selection)["result"],
+        json!([])
+    );
+    assert_eq!(
+        request(&mut process, 12, "mizar/explain", &query)["result"]["status"],
+        "stale_handle"
+    );
+    process.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn native_stdio_import_edits_match_fresh_diagnostics() {
     let mut editor = Process::native();
     let root = format!("file://{}", editor.root.display());
@@ -3208,5 +3366,116 @@ fn sibling_index_and_references_share_the_raw_owner() {
         reference_result(&mut editor, &uri, 1, 15, true),
         Value::Null
     );
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn n15_first_root_caller_invalidates_member_references() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("observer");
+    let uri = |path: &str| format!("file://{}", root.join(path).display());
+    let north = uri("north/src/beacon.miz");
+    let south = uri("south/src/beacon.miz");
+    let owner = "theorem Signal: 0 = 0 proof thus 0 = 0; end;\ntheorem Local: 0 = 0 by Signal;\n";
+    let manifest = "[package]\nname='observer'\nversion='0.1.0'\nedition='2024'\n\
+                    [workspace]\nmembers=['north','south','src/empty']\n\
+                    [dependencies]\nnorth={path='north'}\nsouth={path='south'}\n";
+    let edition = "[package.metadata.mizar]\nedition='2026'\n";
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='empty'\nversion='0.1.0'\n\
+         [[package]]\nname='north'\nversion='0.1.0'\n\
+         [[package]]\nname='observer'\nversion='0.1.0'\ndependencies=['north','south']\n\
+         [[package]]\nname='south'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    // An indexed member under src need not own any Mizar sources yet.
+    for (dir, name) in [
+        ("north", "north"),
+        ("south", "south"),
+        ("src/empty", "empty"),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n{edition}"),
+        )
+        .unwrap();
+        if name != "empty" {
+            fs::write(package.join("src/beacon.miz"), owner).unwrap();
+        }
+    }
+    editor.initialize(json!(format!("file://{}", root.display())));
+    for uri in [&north, &south] {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri,"languageId":"mizar","version":1,"text":owner}
+            }}),
+        ));
+    }
+    editor.assert_silent();
+    for uri in [&north, &south] {
+        let local = reference_location(uri, 1, 24, 30);
+        assert_eq!(
+            reference_result(&mut editor, uri, 0, 8, false),
+            json!([local])
+        );
+        assert_eq!(
+            reference_result(&mut editor, uri, 0, 8, true),
+            json!([reference_location(uri, 0, 8, 14), local])
+        );
+    }
+
+    // The first Mizar source in the root changes the selection without a Cargo edit.
+    let caller = root.join("src/caller.miz");
+    let qualified = "import north.beacon as N;\ntheorem Caller: 0 = 0 by N.Signal;\n";
+    fs::write(&caller, qualified).unwrap();
+    for uri in [&north, &south] {
+        assert_eq!(reference_result(&mut editor, uri, 0, 8, false), Value::Null);
+    }
+    for version in 2..=5 {
+        match version {
+            2 => {} // The default root edition still lacks a complete projection.
+            3 => fs::write(root.join("Cargo.toml"), format!("{manifest}{edition}")).unwrap(),
+            4 => fs::write(
+                &caller,
+                "import north.beacon as N, south.beacon as S;\ntheorem Caller: 0 = 0 by Signal;\n",
+            )
+            .unwrap(),
+            _ => fs::write(&caller, qualified).unwrap(),
+        }
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":north,"version":version},"contentChanges":[{"text":owner}]
+            }}),
+        ));
+        editor.assert_silent();
+        if version == 2 || version == 4 {
+            for uri in [&north, &south] {
+                assert_eq!(reference_result(&mut editor, uri, 0, 8, true), Value::Null);
+            }
+            continue;
+        }
+        let local = reference_location(&north, 1, 24, 30);
+        let remote = reference_location(&uri("src/caller.miz"), 1, 25, 33);
+        assert_eq!(
+            reference_result(&mut editor, &north, 0, 8, false),
+            json!([local, remote])
+        );
+        assert_eq!(
+            reference_result(&mut editor, &north, 0, 8, true),
+            json!([reference_location(&north, 0, 8, 14), local, remote])
+        );
+        assert_eq!(
+            reference_result(&mut editor, &south, 0, 8, false),
+            json!([reference_location(&south, 1, 24, 30)])
+        );
+    }
     editor.shutdown();
 }
