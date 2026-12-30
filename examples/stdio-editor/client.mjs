@@ -1,0 +1,176 @@
+// Node 22, one open native source, one outstanding request at a time.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
+
+const [, , executable, source] = process.argv;
+assert(process.argv.length === 4 && isAbsolute(executable),
+  'Usage: node client.mjs /absolute/path/to/mizar workspace/src/Module.miz');
+const binary = realpathSync(executable);
+assert(basename(binary) === 'mizar' && statSync(binary).isFile(), 'Expected a trusted local mizar');
+accessSync(binary, constants.X_OK);
+const file = realpathSync(source);
+assert(basename(dirname(file)) === 'src' && file.endsWith('.miz'));
+const root = dirname(dirname(file));
+for (const name of ['mizar.pkg', 'mizar.lock']) assert(statSync(join(root, name)).isFile());
+const uri = pathToFileURL(file).href;
+let text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(file));
+let version = 1;
+
+const server = spawn(binary, ['lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] });
+const closed = once(server, 'close');
+const input = createInterface({ input: process.stdin, terminal: false });
+const answers = input[Symbol.asyncIterator]();
+
+function send(method, params, id) {
+  const body = JSON.stringify({ jsonrpc: '2.0', id, method, params });
+  server.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+}
+
+// Headers count bytes. A pipe read can split a character or contain several frames.
+async function* frames() {
+  let bytes = Buffer.alloc(0);
+  for await (const chunk of server.stdout) {
+    bytes = Buffer.concat([bytes, chunk]);
+    while (true) {
+      const end = bytes.indexOf('\r\n\r\n');
+      if (end < 0) break;
+      const header = /^Content-Length: (\d+)$/i.exec(bytes.toString('ascii', 0, end));
+      assert(header, 'Invalid LSP header');
+      const next = end + 4 + Number(header[1]);
+      if (bytes.length < next) break;
+      yield JSON.parse(bytes.toString('utf8', end + 4, next));
+      bytes = bytes.subarray(next);
+    }
+  }
+}
+const messages = frames();
+
+async function receive() {
+  const timeout = setTimeout(() => server.kill(), 10000);
+  try {
+    const { value } = await messages.next();
+    assert(value?.jsonrpc === '2.0', 'Invalid reply, timeout or server exit');
+    return value;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+let sequence = 0;
+async function request(method, params) {
+  send(method, params, ++sequence);
+  const reply = await receive();
+  assert.equal(reply.id, sequence, `Unexpected response to ${method}`);
+  assert(!reply.error && 'result' in reply, JSON.stringify(reply.error));
+  return reply.result;
+}
+
+async function publication() {
+  const { method, params } = await receive();
+  assert.equal(method, 'textDocument/publishDiagnostics');
+  assert.equal(params.uri, uri);
+  assert.equal(params.version, version);
+  console.log(`Diagnostics v${version}`, params.diagnostics.map(d => [d.code, d.message]));
+  const symbols = await request('textDocument/documentSymbol', { textDocument: { uri } });
+  console.log(`Outline v${version}`, symbols.map(s => [s.name, s.selectionRange.start]));
+  return params.diagnostics;
+}
+
+async function edit() {
+  console.log('Opening', uri);
+  send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version, text } });
+  let diagnostics = await publication();
+  while (diagnostics.length) {
+    const [d] = diagnostics;
+    assert(diagnostics.length === 1 && d.code === 'E0041', 'Expected one export terminator error');
+    const { snapshot, id } = d.data;
+    const why = await request('mizar/explain', { snapshot, diagnosticId: id });
+    assert(why.status === 'available' && why.freshness === 'current' && why.snapshot === snapshot);
+    assert.deepEqual(why.locations, [{ uri, version, range: d.range }]);
+    assert(why.payload.format === 'structured_text' && why.payload.truncated === false);
+    console.log('Explanation', JSON.parse(why.payload.text));
+
+    const actions = await request('textDocument/codeAction', {
+      textDocument: { uri }, range: d.range, context: { diagnostics: [d], only: ['quickfix'] },
+    });
+    const [action] = actions;
+    assert(actions.length === 1 && action.kind === 'quickfix' && !('command' in action) && !('edit' in action));
+    assert(action.data.snapshot === snapshot && action.data.id === id);
+    const fix = await request('codeAction/resolve', action);
+    assert(!('command' in fix));
+    const [change] = fix.edit.documentChanges;
+    const { line, character } = d.range.start;
+    // Only accept the single, versioned insertion at this diagnostic's raw UTF-16 start.
+    assert.deepEqual(fix.edit, { documentChanges: [{
+      textDocument: { uri, version },
+      edits: [{ range: { start: d.range.start, end: d.range.start }, newText: ';' }],
+    }] });
+    const lines = text.split('\n');
+    assert(Number.isInteger(line) && line >= 0 && line < lines.length);
+    const row = lines[line].replace(/\r$/, '');
+    assert(Number.isInteger(character) && character >= 0 && character <= row.length);
+    const insertion = change.edits[0].newText;
+    const preview = row.slice(0, character) + insertion + row.slice(character);
+    console.log(fix.title, { version, line, character });
+    console.log('-', JSON.stringify(row));
+    console.log('+', JSON.stringify(preview));
+
+    console.log('Type "apply", "note <comment>" to edit first, or "quit". All edits stay in memory.');
+    const { value: answer } = await answers.next();
+    if (answer?.startsWith('note ')) {
+      text = `:: ${answer.slice(5)}\n${text}`;
+      send('textDocument/didChange', {
+        textDocument: { uri, version: ++version }, contentChanges: [{ text }],
+      });
+      diagnostics = await publication();
+      console.log('Type apply to try the pending fix, or quit.');
+      if ((await answers.next()).value !== 'apply') return;
+    } else if (answer !== 'apply') return;
+
+    if (change.textDocument.version !== version) {
+      console.log(`Refused stale v${change.textDocument.version} fix for v${version}. Requesting a fresh fix.`);
+      continue;
+    }
+    lines[line] = preview + lines[line].slice(row.length);
+    text = lines.join('\n');
+    send('textDocument/didChange', {
+      textDocument: { uri, version: ++version }, contentChanges: [{ text }],
+    });
+    diagnostics = await publication();
+    assert.equal(diagnostics.length, 0, 'Edited buffer still has diagnostics');
+  }
+}
+
+try {
+  const { capabilities } = await request('initialize', {
+    processId: process.pid, rootUri: pathToFileURL(root).href,
+    capabilities: {
+      workspace: { workspaceEdit: { documentChanges: true } },
+      textDocument: {
+        documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+        publishDiagnostics: { versionSupport: true, dataSupport: true },
+        codeAction: { dataSupport: true, resolveSupport: { properties: ['edit'] } },
+      },
+    },
+  });
+  assert(capabilities.positionEncoding === 'utf-16' && capabilities.codeActionProvider.resolveProvider);
+  send('initialized', {});
+  await edit();
+  send('textDocument/didClose', { textDocument: { uri } });
+  assert.equal(await request('shutdown', null), null);
+  send('exit');
+  server.stdin.end();
+  const timeout = setTimeout(() => server.kill(), 10000);
+  const [code] = await closed;
+  clearTimeout(timeout);
+  assert.equal(code, 0);
+  console.log('Server exited cleanly. Buffer discarded.');
+} finally {
+  input.close();
+  if (server.exitCode === null) server.kill();
+}
