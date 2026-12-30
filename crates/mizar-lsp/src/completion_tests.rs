@@ -286,6 +286,98 @@ fn comments_strings_and_invalid_utf16_boundaries_refuse_completion() {
 }
 
 #[test]
+fn g2_resolver_lemma_label_keeps_origin_and_activation() {
+    use mizar_resolve::{
+        imports::{LockedWorkspace, ModuleResolver},
+        resolved_ast::ModuleId,
+    };
+    use mizar_session::{BuildSnapshotId, InMemorySessionIdAllocator, ModulePath, WorkspaceRoot};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("g2-labels-{}", std::process::id()));
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("lib.rs"), "").unwrap();
+    fs::write(root.join("Cargo.toml"), "[package]\nname='grove'\nversion='0.2.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n").unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='grove'\nversion='0.2.0'\n",
+    )
+    .unwrap();
+    let client = "import .bough as Twig; theorem Bud: 4 = 4 by Twig.Seed;";
+    fs::write(src.join("bud.miz"), client).unwrap();
+    fs::write(src.join("bough.miz"), "import .root as Tree; export Tree;").unwrap();
+    fs::write(src.join("root.miz"), "private lemma Pit: 4 = 4 proof thus 4 = 4; end;\npublic lemma Seed: 4 = 4 proof thus 4 = 4 by Pit; end;").unwrap();
+    let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+    let locked = LockedWorkspace::read(&workspace, None).unwrap();
+    let package = locked.members().next().unwrap().1.package_id.clone();
+    let graph = ModuleResolver::load(
+        &workspace,
+        &ModuleId::new(package, ModulePath::new("bud")),
+        mizar_session::hash_text(client),
+        BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{:064x}",
+            15
+        ))
+        .unwrap(),
+        &InMemorySessionIdAllocator::new(),
+        &Default::default(),
+    )
+    .unwrap();
+    let imports = graph.source_leaf_imports().unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let leaf = imports
+        .summaries()
+        .iter()
+        .find(|s| s.module.module_path == "root")
+        .unwrap();
+    let [label] = leaf.exported_labels.as_slice() else {
+        panic!("only the public lemma")
+    };
+    let owner = &leaf.exported_symbols[0];
+    assert_eq!(label.target_kind, "lemma");
+    assert_eq!(label.label, "Seed");
+    assert_eq!(label.owner_fully_qualified_name, owner.fully_qualified_name);
+    assert_eq!(label.origin_id, owner.origin_id);
+    let complete = |prefix: &str, offset, summary, view| {
+        let mut items = vec![];
+        super::append_semantic_items(
+            &mut items,
+            summary,
+            None,
+            view,
+            (offset, offset),
+            &at_end(prefix).unwrap(),
+            "Source: grove",
+        );
+        items
+    };
+    let end = owner.source_range.end_byte as usize;
+    assert!(complete("by Se", end - 1, leaf, None).is_empty());
+    let local = complete("by Se", end, leaf, None);
+    assert_eq!(labels(&local), ["Seed"]);
+    assert_eq!(local[0]["data"]["identity"], label.origin_id);
+    let imported = complete(
+        "by Twig.",
+        client.find("Seed").unwrap(),
+        graph.summary(),
+        Some(&imports),
+    );
+    assert_eq!(labels(&imported), ["Seed"]);
+    assert_eq!(imported[0]["data"]["accessPath"], "Twig.Seed");
+    assert_eq!(
+        imported[0]["data"]["identity"],
+        format!("{:?}/{}", leaf.module, label.origin_id)
+    );
+    assert!(
+        imported[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("lemma Seed : 4 = 4")
+    );
+}
+
+#[test]
 fn local_citation_resumes_at_closed_block_comment_end() {
     use mizar_resolve::{
         declarations::DeclarationShellCollector, env::NamespacePath, resolved_ast::ModuleId,
