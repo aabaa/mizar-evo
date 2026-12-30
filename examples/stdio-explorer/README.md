@@ -1,8 +1,49 @@
-# Follow a Mizar citation in a locked Cargo workspace
+# Explore a saved Mizar file in a locked Cargo workspace
 
-Use Node 22 on Linux with procfs and a trusted local `mizar` from #402 R1
-(`7ca954fc3`). From the repository root, with the isolated target directory
-set and the server already built, run
+Use Node 22 on Linux with procfs and a trusted local `mizar`. Run these
+examples from the repository root with the isolated target directory set
+and the server already built.
+
+## Find a declaration in the current file
+
+Append `--symbols` after the relative path of any saved `.miz` file to
+query only `textDocument/documentSymbol`. This works independently of
+import resolution and index publication. The following shell commands
+create a temporary workspace. The client itself only reads the file.
+
+```sh
+work=$(mktemp -d)
+cp -R examples/stdio-explorer/recital "$work/"
+file="$work/recital/src/coast.miz"
+printf '\357\273\277::= 🪸 =:: lemma Tide: 2 = 2;\r:: coastline\n::= 🌊 =:: theorem Tide:\r\n  1 = 1;\nlemma Drift: ' > "$file"
+node examples/stdio-explorer/client.mjs "$CARGO_TARGET_DIR/debug/mizar" "$work/recital" src/coast.miz --symbols
+```
+
+| Input | Expected result |
+| --- | --- |
+| `list` or `list Tide` | Both names appear in source order. The unfinished `Drift` is omitted. |
+| `list * 14` | Both have LSP kind 14. Use `list Tide theorem` to narrow by the server's detail. |
+| `go 0 18` | The lemma has `selectionRange [0:18, 0:22)`. The BOM counts once and 🪸 twice. |
+| `go 2 19` | The theorem has `selectionRange [2:19, 2:23)` and excerpt `"theorem Tide:\r\n  1 = 1;"`. |
+| `go 2 23` | No match. The end of the name is excluded. |
+
+Use `list [NAME [KIND]]` with an exact, case-sensitive name or `*`. For a
+member displayed as `Parent.member`, filter by `member`. Each `go` requests
+a fresh outline and selects only a unique name at the given zero-based
+UTF-16 position. CRLF, CR and LF each count as one line break. The JSON
+excerpt covers the full declaration range, preserving original breaks.
+An unavailable outline (`null`), an empty outline (`[]`) and no match in a
+nonempty outline are distinct. Recovery can leave only some declarations.
+The server gives no completeness or proof status.
+
+The client opens the saved text once at version 1. To try a stale selection,
+change just a line ending in the temporary file from another terminal, then
+repeat `go 2 19`. The client rechecks the raw file before display and discards
+the result. Restart to load the changed file. Use `quit` or EOF to exit.
+
+## Follow a citation
+
+For the original citation workflow (#402 R1, `7ca954fc3`), run
 
 ```sh
 node examples/stdio-explorer/client.mjs "$CARGO_TARGET_DIR/debug/mizar" examples/stdio-explorer/recital src/duet.miz
@@ -35,9 +76,11 @@ temporary copy of `recital`. After the first lookup, change a comment in
 message and no old lines. Restart to open a new snapshot. These checks
 cannot make concurrent filesystem changes atomic.
 
+## Use your own workspace
+
 For your own project pass a trusted workspace directory with regular
 `Cargo.toml` and `Cargo.lock` files and a relative path to a saved UTF-8
-`.miz` caller. Use a self-contained workspace with local dependencies,
+`.miz` file. Use a self-contained workspace with local dependencies,
 working offline Cargo metadata and no native Mizar manifest. Trust the
 binary, Cargo configuration and project before running. The example
 cannot authenticate or sandbox them. It launches only the explicit binary
