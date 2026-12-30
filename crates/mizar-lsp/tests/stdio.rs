@@ -2576,7 +2576,8 @@ fn offline_doc_links_comment_references_to_original_details() {
 ::: Neighbour `Slope`, outside `Map.Slope`.
 public theorem Peak: 6 = 6 proof thus 6 = 6 by Cave; end;
 public theorem Slope: 6 = 6 proof thus 6 = 6; end;";
-    let guide = "import old.summit as Map, old.pass as Ridge, newer.summit as Trail, .summit as Home;
+    let guide =
+        "import old.summit as Map, old.pass as Ridge, newer.summit as Trail, .summit as Home;
 ::: Compare `Local`, `Home.Peak`, `Map.Peak`, [slope](Map.Slope) and `Trail.Peak`.
 ::: Skip `Peak`, `Map.Cave`, `Map.Peak + 1` and ![image](Trail.Slope).
 :::
@@ -2631,7 +2632,10 @@ public theorem Local: 6 = 6 proof thus 6 = 6; end;";
         assert_eq!(page.matches(&marker).count(), 1);
         let (_, target) = page.split_once(&marker).unwrap();
         let (detail, _) = target.split_once("</div>").unwrap();
-        assert!(detail.contains(&format!("Source: {file}:{line}")), "{detail}");
+        assert!(
+            detail.contains(&format!("Source: {file}:{line}")),
+            "{detail}"
+        );
         if name == "Map.Peak" {
             direct = Some(anchor);
         } else if name == "Ridge.Peak" {
