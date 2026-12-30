@@ -2143,6 +2143,108 @@ mod original_metadata {
         private theorem Inside: for v being CrateBox holds v = v by Unchecked;";
 
     #[test]
+    fn red_applicable_original_declaration_order() {
+        // Formal 9f8455874b8e74187c9615ca5b840bda048602d3 formal/source/reductions.miz
+        // bytes 5014..5758. Only the declaration is original. Supply local shapes for parsing.
+        const BLOCK: &str = "definition
+  let S be FolSignature;
+  let V be TypVocabulary;
+  let G, J, E, t, u be set;
+  let r be RedRule;
+  pred RedApplicableDef: red_applicable(S, V, G, J, E, r, t, u) means
+    r in J & red_rule(S, V, r) &
+    (ex R, g, c, o, h being set st red_goal(S, V, r, g, o) &
+      fol_subst(S, r.variable_count, G, fol_zero, r.variable_count, R, fol_zero, r.lhs, t) &
+      fol_subst(S, r.variable_count, G, fol_zero, r.variable_count, R, fol_zero, r.rhs, u) &
+      fol_subst(S, r.variable_count, G, fol_zero, r.variable_count, R, fol_one, g, h) &
+      fol_subst(S, r.variable_count, G, fol_zero, r.variable_count, R, fol_one, r.side_formula, c) &
+      (r.variable_count = fol_zero or h in E) &
+      (c = fol_not(fol_false) or c in E));
+end;";
+        let shapes = "definition struct FolSignature where field functions -> set; end; end;
+            definition struct TypVocabulary where field types -> set; end; end;
+            definition struct RedRule where field lhs -> set; end; end;";
+        let text = format!("{shapes:5014}{BLOCK}");
+        let client = "import .depot;
+            open theorem Probe: for a being FolSignature, b being TypVocabulary,
+              q being RedRule, x,y being set holds red_applicable(a,b,x,x,y,q,q.lhs,y);";
+        let files = originals(&[(BASE, &text), (STATION, client)]);
+        let (ast, locals) = comparison_syntax(BASE, files[BASE], Some(&[]), true).unwrap();
+        let rows = comparison_declarations(BASE, &text, &ast, locals, &[], None).unwrap();
+        let row = rows.last().unwrap();
+        assert_eq!(&text[row.name.start..row.name.end], "RedApplicableDef");
+        assert_eq!(row.symbol.as_ref().unwrap().0.start, 5149);
+        let names = row
+            .binders
+            .iter()
+            .map(|r| &text[r.start..r.end])
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["S", "V", "G", "J", "E", "t", "u", "r"]);
+        assert_eq!(
+            row.written.iter().map(|i| i + 1).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 8, 6, 7]
+        );
+        assert_eq!(
+            row.declared_to_written
+                .iter()
+                .map(|i| i + 1)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 7, 8, 6]
+        );
+
+        // Compare only this fresh call. The original body supplies no evidence.
+        let imports = [(span(client, ".depot"), ".depot", None, BASE)];
+        let calls = compare_original_predicate_arguments(
+            TREE,
+            &files,
+            &[module(BASE, &text, &[]), module(STATION, client, &imports)],
+            (
+                BASE,
+                "RedApplicableDef",
+                span(&text, "red_applicable(S, V, G, J, E, r, t, u)"),
+            ),
+            &[(STATION, span(client, "red_applicable(a,b,x,x,y,q,q.lhs,y)"))],
+        )
+        .unwrap();
+        let args = &calls[0];
+        for (slot, expected) in ["a", "b", "x", "x", "y", "q.lhs", "y", "q"]
+            .iter()
+            .enumerate()
+        {
+            let arg = &args[row.declared_to_written[slot]];
+            assert_eq!((arg.slot, arg.formal), (slot, row.binders[slot]));
+            assert_eq!(arg.domain, row.domains[slot].1);
+            assert_eq!(&client[arg.actual.start..arg.actual.end], *expected);
+        }
+        assert_eq!(args[5].binding, args[6].binding);
+        assert_eq!(args[5].domain.as_ref(), Some(&args[6].selections[0].owner));
+    }
+
+    #[test]
+    fn pattern_refusals_keep_the_original_locus() {
+        for (pattern, bad, reason) in [
+            ("glows(x,x)", "x", "duplicate locus"),
+            ("glows(x,z)", "z", "foreign locus"),
+            ("glows(x)", "glows(x)", "invalid pattern"),
+        ] {
+            let law = LAW.replace("glows(x,y)", pattern);
+            let err = compare_original_predicate_owner(
+                TREE,
+                &originals(&[(OWNER, &law)]),
+                &[module(OWNER, &law, &[])],
+                (OWNER, "Glint", span(&law, pattern)),
+                &[],
+            )
+            .unwrap_err();
+            let start = law.find(pattern).unwrap() + pattern.rfind(bad).unwrap();
+            assert_eq!(
+                err,
+                format!("{OWNER}[{start}..{}]: {reason}", start + bad.len())
+            );
+        }
+    }
+
+    #[test]
     fn collection_lexical_locations() {
         use mizar_lexer::UserSymbolKind::{Functor, Structure};
         let files = originals(&[(BASE, DEPOT)]);
@@ -2391,6 +2493,67 @@ mod original_metadata {
             ],
             inspect,
         )
+    }
+
+    #[test]
+    fn dg_declared_order_keeps_repeated_uses_and_rejects_foreign_formals() {
+        use OriginalExpression as E;
+        let channels = ":: 束縛
+            definition struct Basin where field inlet -> set; end; end;
+            definition let t,u,w be set;
+              pred FlowLaw: flowTrace(w,u,t) means t in w & u in w; end;
+            definition let t,u be set; let p be Basin;
+              pred GateLaw: gateTrace(p,t,u) means ex w being set st flowTrace(w,u,t) & w in p.inlet; end;";
+        let route = "import .depot;
+            open theorem RouteLaw: for b being Basin, x being set st gateTrace(b,x,x) holds
+              for k being set st k in x holds k in b.inlet;";
+        route_obligation(
+            channels,
+            route,
+            |roots, [outer, _, _], [guard, _], [_, support], _| {
+                let (_, declared) = predicate_instance(guard, &roots[1]).unwrap();
+                let [t, u, p] = declared.as_slice() else {
+                    panic!()
+                };
+                assert_eq!((t.0, u.0, p.0), (0, 1, 2));
+                assert!(matches!(&p.2.1, E::Bound(b) if b == &outer[0]));
+                assert!(p.1.1.1.is_some());
+                let start = route.find("x,x").unwrap();
+                for (operand, at) in [(t, start), (u, start + 2)] {
+                    assert!(matches!(&operand.2.1, E::Bound(b) if b == &outer[1]));
+                    assert_eq!(operand.2.0.start, at);
+                    assert_eq!(operand.2.0.source_id, roots[0].0.source_id);
+                    assert_eq!(operand.1.0.source_id, roots[1].0.source_id);
+                }
+                let E::Binary(_, left, right) = &support.1 else {
+                    panic!()
+                };
+                for (member, operand) in [(left, t), (right, u)] {
+                    assert!(matches!(&member.1, E::Member(x, _, _) if x.0 == operand.2.0));
+                }
+
+                // Both declarations have a set-valued t in slot zero.
+                let E::PredicateBody { parameters, .. } = &roots[2].1 else {
+                    panic!()
+                };
+                let mut mixed = guard.clone();
+                let E::Apply { arguments, .. } = &mut mixed.1 else {
+                    panic!()
+                };
+                arguments[1].1 = parameters[0].clone();
+                assert_eq!(predicate_instance(&mixed, &roots[1]).unwrap_err(), t.2.0);
+            },
+        )
+        .unwrap();
+
+        // Both operands are ill-typed. Check t before p but report its written site.
+        let bad = route.replace("gateTrace(b,x,x)", "gateTrace(x,b,x)");
+        let at = bad.find("b,x)").unwrap();
+        let err = route_obligation(channels, &bad, |_, _, _, _, _| panic!()).unwrap_err();
+        assert_eq!(
+            err,
+            format!("{STATION}[{at}..{}]: operand type mismatch", at + 1)
+        );
     }
 
     #[test]
