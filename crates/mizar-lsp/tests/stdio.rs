@@ -2392,6 +2392,124 @@ fn offline_doc_links_original_declarations_to_consumer_access_paths() {
 }
 
 #[test]
+fn offline_doc_links_comment_references_to_original_details() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-peaks-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "guidebook",
+            "0.1.0",
+            "[workspace]\nexclude=['low','high']\n[dependencies]\nold={package='ridges',path='low'}\nnewer={package='ridges',path='high'}",
+        ),
+        ("low", "ridges", "1.0.0", ""),
+        ("high", "ridges", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    let summit = "private theorem Cave: 6 = 6 proof thus 6 = 6; end;
+::: Neighbour `Slope`, outside `Map.Slope`.
+public theorem Peak: 6 = 6 proof thus 6 = 6 by Cave; end;
+public theorem Slope: 6 = 6 proof thus 6 = 6; end;";
+    let guide = "import old.summit as Map, old.pass as Ridge, newer.summit as Trail, .summit as Home;
+::: Compare `Local`, `Home.Peak`, `Map.Peak`, [slope](Map.Slope) and `Trail.Peak`.
+::: Skip `Peak`, `Map.Cave`, `Map.Peak + 1` and ![image](Trail.Slope).
+:::
+::: @see Ridge.Peak
+public theorem Route: 6 = 6 proof thus 6 = 6; end;
+::: Unresolved `Missing`.
+public theorem Local: 6 = 6 proof thus 6 = 6; end;";
+    for (file, raw) in [
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname='guidebook'\nversion='0.1.0'\ndependencies=['ridges 1.0.0','ridges 2.0.0']\n[[package]]\nname='ridges'\nversion='1.0.0'\n[[package]]\nname='ridges'\nversion='2.0.0'\n",
+        ),
+        ("low/src/summit.miz", summit),
+        ("high/src/summit.miz", summit),
+        ("src/summit.miz", summit),
+        ("low/src/pass.miz", "import .summit as Hill; export Hill;"),
+        ("src/guide.miz", guide),
+    ] {
+        fs::write(root.join(file), raw).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, route) = page.split_once("<h3>theorem Route</h3>").unwrap();
+    let (route, _) = route.split_once("</div>").unwrap();
+    let (_, preview) = route.split_once("<blockquote>").unwrap();
+    let adjacent = "</blockquote>\n<nav aria-label=\"Comment references\">";
+    let (comment, list) = preview.split_once(adjacent).unwrap();
+    let low = "low/src/summit.miz";
+    let high = "high/src/summit.miz";
+    let home = "src/summit.miz";
+    let expected = [
+        ("Local", "<code>Local</code>", "src/guide.miz", 8),
+        ("Home.Peak", "<code>Home.Peak</code>", home, 3),
+        ("Map.Peak", "<code>Map.Peak</code>", low, 3),
+        ("Map.Slope", "slope", low, 4),
+        ("Trail.Peak", "<code>Trail.Peak</code>", high, 3),
+        ("Ridge.Peak", "Ridge.Peak", low, 3),
+    ];
+    assert_eq!(comment.matches("<a ").count(), expected.len());
+    assert_eq!(list.matches("<li>").count(), expected.len());
+    let mut direct = None;
+    for (name, display, file, line) in expected {
+        assert!(comment.contains(&format!("<a href=\"../{file}\">{display}</a>")));
+        let (before, _) = list.split_once(&format!("\">{name}</a>")).unwrap();
+        let anchor = before.rsplit_once("href=\"#").unwrap().1;
+        let marker = format!("<div id=\"{anchor}\">");
+        assert_eq!(page.matches(&marker).count(), 1);
+        let (_, target) = page.split_once(&marker).unwrap();
+        let (detail, _) = target.split_once("</div>").unwrap();
+        assert!(detail.contains(&format!("Source: {file}:{line}")), "{detail}");
+        if name == "Map.Peak" {
+            direct = Some(anchor);
+        } else if name == "Ridge.Peak" {
+            assert_eq!(Some(anchor), direct);
+        }
+        if name == "Local" {
+            assert!(detail.contains("Unresolved") && !detail.contains(adjacent));
+        }
+        if file == home {
+            assert!(page.find(adjacent).unwrap() < page.find(&marker).unwrap());
+            assert!(detail.contains("<h3>theorem Peak</h3>"));
+        }
+        if file == low || file == high {
+            let version = if file == low { "1.0.0" } else { "2.0.0" };
+            assert!(detail.contains(&format!("from ridges {version} · summit")));
+        }
+        if name.ends_with(".Peak") {
+            // The owner's prose can see Slope, but never the consumer's Map alias.
+            let (note, links) = detail.split_once(adjacent).unwrap();
+            assert!(note.contains(&format!("<a href=\"../{file}\"><code>Slope</code></a>")));
+            assert!(note.contains("outside <code>Map.Slope</code>"));
+            assert_eq!(links.matches("<li>").count(), 1);
+            let (before, _) = links.split_once("\">Slope</a>").unwrap();
+            let slope = before.rsplit_once("href=\"#").unwrap().1;
+            let (_, target) = page.split_once(&format!("<div id=\"{slope}\">")).unwrap();
+            let (target, _) = target.split_once("</div>").unwrap();
+            assert!(target.contains(&format!("Source: {file}:4")));
+        }
+    }
+    assert!(comment.contains("<code>Peak</code>, <code>Map.Cave</code>"));
+    assert!(!page.contains("theorem Cave") && !page.contains("pass.miz"));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};
 

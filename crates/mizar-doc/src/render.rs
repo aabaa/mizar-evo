@@ -62,6 +62,7 @@ pub fn source_documentation(
         "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
     );
     let mut body = String::new();
+    let mut comment_targets = Vec::new();
     let mut declarations = BTreeMap::new();
     let mut by_kind = BTreeMap::<_, String>::new();
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
@@ -109,7 +110,7 @@ pub fn source_documentation(
                     links
                         .entry((graph.entry().clone(), label.label.clone()))
                         .and_modify(|target| *target = None)
-                        .or_insert(Some(href));
+                        .or_insert(Some((href, (owner.clone(), item.source_range))));
                     (
                         format!("{} {}", item.declaration_kind, label.label),
                         label.label.clone(),
@@ -212,9 +213,21 @@ pub fn source_documentation(
                 // Resolver pairs each source theorem with its actual declared label.
                 // The consumer alias is not in scope inside the original owner's comment.
                 let label = access.last().ok_or("missing source access path")?.clone();
-                links.insert((id.clone(), label.clone()), Some(link.clone()));
                 let access = access.join(".");
-                links.insert((graph.entry().clone(), access.clone()), Some(link));
+                let destination = (link, (target.clone(), item.source_range));
+                for key in [
+                    (id.clone(), label.clone()),
+                    (graph.entry().clone(), access.clone()),
+                ] {
+                    links
+                        .entry(key)
+                        .and_modify(|prior| {
+                            if prior.as_ref() != Some(&destination) {
+                                *prior = None;
+                            }
+                        })
+                        .or_insert_with(|| Some(destination.clone()));
+                }
                 let via = if binding.target() == &id {
                     String::new()
                 } else {
@@ -328,12 +341,18 @@ pub fn source_documentation(
                 && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
             {
                 let block = MarkdownBlock::from_source_lines(lines);
+                let mut targets = Vec::new();
                 let html = block
                     .source_preview(|name| {
-                        links.get(&(id.clone(), name.to_owned())).cloned().flatten()
+                        let (href, origin) = links.get(&(id.clone(), name.to_owned()))?.as_ref()?;
+                        targets.push((escape(name, true), origin.clone()));
+                        Some(href.clone())
                     })
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
+                if !targets.is_empty() {
+                    comment_targets.push((body.len(), targets));
+                }
             }
             if !navigation.is_empty() {
                 body.push_str("</div>\n");
@@ -428,7 +447,29 @@ pub fn source_documentation(
         }
         page.push_str("</li>\n");
     }
-    Ok(format!("{page}</ul>\n{body}</html>\n"))
+    page.push_str("</ul>\n");
+    // Resolve forward references only after every owner has its detail anchor.
+    let mut start = 0;
+    for (end, targets) in comment_targets {
+        page.push_str(&body[start..end]);
+        start = end;
+        let mut items = String::new();
+        for (name, origin) in targets {
+            if let Some((_, anchor, description)) = declarations.get(&origin) {
+                writeln!(
+                    items,
+                    "<li><a\n  aria-label=\"Declaration for {name}\"\n  href=\"#{anchor}\">{name}</a> · {description}</li>"
+                )
+                .unwrap();
+            }
+        }
+        if !items.is_empty() {
+            writeln!(page, "<nav aria-label=\"Comment references\"><p>Referenced declarations</p><ul>\n{items}</ul></nav>").unwrap();
+        }
+    }
+    page.push_str(&body[start..]);
+    page.push_str("</html>\n");
+    Ok(page)
 }
 
 /// Composes complete selected-publication search data with canonical version-1 bytes.
@@ -1714,7 +1755,7 @@ impl MarkdownBlock {
     // target allocation, external URL or citation evidence is synthesized.
     fn source_preview(
         &self,
-        lookup: impl Fn(&str) -> Option<String>,
+        mut lookup: impl FnMut(&str) -> Option<String>,
     ) -> Result<String, DocBuildError> {
         if self.fallback {
             return Ok(format!("<pre>{}</pre>", escape(&self.text, true)));
@@ -1725,7 +1766,7 @@ impl MarkdownBlock {
             if event.is_some_and(|i| matches!(self.events[i].0, Event::Start(Tag::Image { .. }))) {
                 continue;
             }
-            let Some(href) = occurrence.interpreted.as_deref().and_then(&lookup) else {
+            let Some(href) = occurrence.interpreted.as_deref().and_then(&mut lookup) else {
                 continue;
             };
             references.push((
