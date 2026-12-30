@@ -11,9 +11,10 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [, , executable, workspace, caller] = process.argv;
-assert(process.argv.length === 5 && isAbsolute(executable),
-  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz');
+const [, , executable, workspace, caller, option] = process.argv;
+const neighbors = option === '--neighbors';
+assert(process.argv.length === (neighbors ? 6 : 5) && isAbsolute(executable),
+  'Usage: node client.mjs /absolute/path/to/mizar workspace src/caller.miz [--neighbors]');
 const binary = realpathSync(executable);
 assert(basename(binary) === 'mizar' && statSync(binary).isFile(), 'Expected a trusted local mizar');
 accessSync(binary, constants.X_OK);
@@ -165,14 +166,7 @@ async function explore(position) {
   return output.join('\n');
 }
 
-try {
-  const { capabilities } = await request('initialize', {
-    processId: process.pid, rootUri: pathToFileURL(root).href, capabilities: {},
-  });
-  assert(capabilities.positionEncoding === 'utf-16' && capabilities.hoverProvider &&
-    capabilities.definitionProvider && capabilities.referencesProvider);
-  send('initialized', {});
-  send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version: 1, text } });
+async function citations() {
   console.log('Enter line and UTF-16 column (zero-based), or quit.');
   lines.forEach((line, i) => console.log(i, JSON.stringify(line)));
   for await (const answer of answers) {
@@ -190,6 +184,87 @@ try {
     }
     console.log(result);
   }
+}
+
+function neighborhood(outline, mode, position) {
+  if (outline === null) return 'Outline unavailable.';
+  if (Array.isArray(outline) && !outline.length) return 'Outline empty.';
+  const compare = (a, b) => a.line - b.line || a.character - b.character;
+  const span = r => r?.start && r.end && valid(lines, r.start) && valid(lines, r.end) &&
+    compare(r.start, r.end) < 0;
+  const contains = r => compare(r.start, position) <= 0 && compare(position, r.end) < 0;
+
+  // Only children establish nesting. Check the entire outline before displaying any part.
+  let hit;
+  function visit(items, parent) {
+    if (!Array.isArray(items)) return 'Invalid outline.';
+    for (const [i, item] of items.entries()) {
+      if (typeof item?.detail !== 'string') return 'Invalid outline.';
+      const { range, selectionRange: name } = item;
+      if (!span(range) || !span(name) || compare(range.start, name.start) > 0 ||
+          compare(name.end, range.end) > 0 || name.start.line !== name.end.line ||
+          lines[name.start.line].slice(name.start.character, name.end.character) !== item.name ||
+          (parent && (compare(parent.selectionRange.end, range.start) > 0 ||
+            compare(range.end, parent.range.end) > 0))) return 'Invalid outline range.';
+      if (i && compare(items[i - 1].range.end, range.start) > 0) {
+        return 'Ambiguous outline. Overlapping or unordered siblings.';
+      }
+      if (contains(mode === 'select' ? name : range)) {
+        hit = [item, parent, items[i - 1], items[i + 1]];
+      }
+      if (item.children !== undefined) {
+        const error = visit(item.children, item);
+        if (error) return error;
+      }
+    }
+  }
+  const error = visit(outline);
+  if (error) return error;
+  if (!hit) return mode === 'select' ? 'No name here.' : 'No declaration here.';
+  const format = ({ start, end }) => `[${start.line}:${start.character}, ${end.line}:${end.character})`;
+  const labels = ['Current', 'Parent', 'Previous', 'Next'];
+  return hit.map((item, i) => item
+    ? `${labels[i]} ${JSON.stringify(item.name)} ${JSON.stringify(item.detail)} ` +
+      `selectionRange ${format(item.selectionRange)} range ${format(item.range)}`
+    : `${labels[i]} none`).join('\n');
+}
+
+async function declarations() {
+  console.log(JSON.stringify(uri), 'v1. Syntax outline may be partial.');
+  console.log('select LINE COLUMN | contain LINE COLUMN | quit');
+  for await (const answer of answers) {
+    if (answer.trim() === 'quit') break;
+    const match = /^(select|contain)\s+(\d+)\s+(\d+)$/.exec(answer.trim());
+    const position = match && { line: Number(match[2]), character: Number(match[3]) };
+    if (!position || !valid(lines, position)) {
+      console.log('Invalid command or UTF-16 position.');
+      continue;
+    }
+    const outline = await request('textDocument/documentSymbol', { textDocument });
+    const result = neighborhood(outline, match[1], position);
+    let current;
+    try {
+      if (realpathSync(`/proc/self/fd/${base}`) === root) current = source(caller);
+    } catch { /* Missing or unsafe source. */ }
+    if (current !== text) {
+      console.log('Stale or unavailable source. Results discarded. Restart.');
+      break;
+    }
+    console.log(result);
+  }
+}
+
+try {
+  const { capabilities } = await request('initialize', {
+    processId: process.pid, rootUri: pathToFileURL(root).href,
+    capabilities: neighbors ? { textDocument: { documentSymbol: { hierarchicalDocumentSymbolSupport: true } } } : {},
+  });
+  assert(capabilities.positionEncoding === 'utf-16' && (neighbors ? capabilities.documentSymbolProvider :
+    capabilities.hoverProvider && capabilities.definitionProvider && capabilities.referencesProvider));
+  send('initialized', {});
+  send('textDocument/didOpen', { textDocument: { uri, languageId: 'mizar', version: 1, text } });
+  if (neighbors) await declarations();
+  else await citations();
   send('textDocument/didClose', { textDocument });
   assert.equal(await request('shutdown', null), null);
   send('exit');
