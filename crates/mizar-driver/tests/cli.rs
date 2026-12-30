@@ -1442,6 +1442,84 @@ fn cargo_semver_forwarded_lemma_source_and_module_boundary() {
 }
 
 #[test]
+fn cargo_semver_mixed_public_changes_report_each_required_bump() {
+    let f = SourcePathFixture::new();
+    fs::create_dir(f.root().join("scratch")).unwrap();
+    f.write("src/lib.rs", "");
+    let manifest = |version: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "[workspace]\n[package]\nname='sample'\nversion='{version}'\nedition='2024'\n\
+                 [package.metadata.mizar]\nedition='2026'\n"
+            ),
+        );
+        f.write(
+            "Cargo.lock",
+            &format!("version = 4\n[[package]]\nname='sample'\nversion='{version}'\n"),
+        );
+    };
+    manifest("1.2.0");
+    f.write("src/api.miz", "type Legacy = set;");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "-f", "Cargo.toml", "Cargo.lock", "src"],
+        &["commit", "-m", "released API"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    let normal = ["mizar", "semver-check", "--baseline", "HEAD"];
+    let check = ["mizar", "semver-check", "--baseline", "HEAD", "--check"];
+    assert_eq!(
+        f.cargo(&check, 0, ""),
+        b"1.2.0 -> 1.2.0: no MAJOR/MINOR bump required\n"
+    );
+    f.write("src/api.miz", "type Fresh = object;");
+    manifest("1.3.0");
+    let changes = "W0301 removed sample.api type-alias Legacy (requires MAJOR)\n\
+                   W0302 added sample.api type-alias Fresh (requires MINOR)\n";
+    let insufficient = format!(
+        "1.2.0 -> 1.3.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
+         {changes}W0304 insufficient Cargo.toml (requires MAJOR)\n"
+    );
+    assert_eq!(f.cargo(&normal, 0, ""), insufficient.as_bytes());
+    assert_eq!(f.cargo(&check, 1, ""), insufficient.as_bytes());
+    let mut json = check.to_vec();
+    json.push("--json");
+    let report: serde_json::Value = serde_json::from_slice(&f.cargo(&json, 1, "")).unwrap();
+    assert_eq!(report["success"], false);
+    assert_eq!(report["sufficient"], false);
+    assert_eq!(report["required_bump"], "MAJOR");
+    assert_eq!(report["minimum_version"], "2.0.0");
+    assert_eq!(report["changes"][0]["bump"], "MAJOR");
+    assert_eq!(report["changes"][1]["bump"], "MINOR");
+    assert_eq!(report["changes"][2]["bump"], "MAJOR");
+    assert_eq!(report["changes"][2]["minimum"], "2.0.0");
+
+    manifest("2.0.0");
+    let sufficient = format!(
+        "1.2.0 -> 2.0.0: required MAJOR, minimum 2.0.0 (declared bump sufficient)\n{changes}"
+    );
+    assert_eq!(f.cargo(&check, 0, ""), sufficient.as_bytes());
+}
+
+#[test]
 fn cargo_semver_compares_resolved_origins() {
     let f = SourcePathFixture::new();
     let git = |args: &[&str]| {

@@ -223,19 +223,32 @@ fn main() -> ExitCode {
         } else if let Some(error) = report["error"].as_str() {
             eprintln!("cargo mizar: {error}");
         } else if command == "semver-check" {
-            println!(
-                "{} -> {}: required {}, minimum {}",
+            print!(
+                "{} -> {}: ",
                 report["baseline"].as_str().unwrap(),
-                report["candidate"].as_str().unwrap(),
-                report["required_bump"].as_str().unwrap(),
-                report["minimum_version"].as_str().unwrap()
+                report["candidate"].as_str().unwrap()
             );
+            if report["required_bump"] == "none" {
+                println!("no MAJOR/MINOR bump required");
+            } else {
+                let status = if report["sufficient"] == true {
+                    "sufficient"
+                } else {
+                    "insufficient"
+                };
+                println!(
+                    "required {}, minimum {} (declared bump {status})",
+                    report["required_bump"].as_str().unwrap(),
+                    report["minimum_version"].as_str().unwrap()
+                );
+            }
             for change in report["changes"].as_array().unwrap() {
                 println!(
-                    "{} {} {}",
+                    "{} {} {} (requires {})",
                     change["code"].as_str().unwrap(),
                     change["change"].as_str().unwrap(),
-                    change["element"].as_str().unwrap()
+                    change["element"].as_str().unwrap(),
+                    change["bump"].as_str().unwrap()
                 );
             }
         } else {
