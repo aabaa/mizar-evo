@@ -143,7 +143,7 @@ pub(crate) fn raw_line_starts(text: &str, through: usize) -> impl Iterator<Item 
     }))
 }
 
-fn raw_range(
+pub(crate) fn raw_range(
     text: &str,
     original: TextRange,
     mut row_at: impl FnMut(usize) -> (usize, usize),
