@@ -85,21 +85,24 @@ impl Server {
                 // raw string per SourceId throughout this one synchronous call.
                 let key = (std::ptr::from_ref(origin), std::ptr::from_ref(raw));
                 let mut indexes = indexes.borrow_mut();
-                let (through, line, start, index) = indexes.entry(key).or_insert((0, 0, 0, None));
+                let (through, line, column, index) = indexes.entry(key).or_insert((0, 0, 0, None));
                 // Advance only through requested endpoints. If a site goes backwards,
                 // switch to one complete index for the rest of this original.
                 let range = if index.is_none() && span.start >= *through {
-                    crate::range_mapper::raw_range(raw, span, |offset| {
+                    crate::range_mapper::raw_range(span, |offset| {
                         let suffix = &raw[*through..];
                         let rows = crate::range_mapper::raw_line_starts(suffix, offset - *through);
                         if let Some((count, last)) = rows.enumerate().last()
                             && count != 0
                         {
                             *line += count;
-                            *start = *through + last;
+                            *through += last;
+                            *column = 0;
                         }
+                        // On the same line the previous endpoint already counted the prefix.
+                        *column += crate::range_mapper::raw_utf16_len(&raw[*through..offset]);
                         *through = offset;
-                        (*line, *start)
+                        (*line, *column)
                     })
                 } else {
                     let starts = index.get_or_insert_with(|| {

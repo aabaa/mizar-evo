@@ -127,11 +127,11 @@ pub(crate) fn raw_lsp_range(text: &str, original: TextRange) -> Result<LspRange,
     // Metadata supplies one validated range. Visit its prefix once, without an index.
     let mut starts = raw_line_starts(text, original.end).enumerate().peekable();
     let mut row = (0, 0);
-    raw_range(text, original, |offset| {
+    raw_range(original, |offset| {
         while let Some(next) = starts.next_if(|&(_, start)| start <= offset) {
             row = next;
         }
-        row
+        (row.0, raw_utf16_len(&text[row.1..offset]))
     })
 }
 
@@ -143,18 +143,20 @@ pub(crate) fn raw_line_starts(text: &str, through: usize) -> impl Iterator<Item 
     }))
 }
 
+pub(crate) fn raw_utf16_len(segment: &str) -> usize {
+    // Only a CRLF interior can leave a trailing CR in this line segment.
+    segment.trim_end_matches('\r').encode_utf16().count()
+}
+
 pub(crate) fn raw_range(
-    text: &str,
     original: TextRange,
-    mut row_at: impl FnMut(usize) -> (usize, usize),
+    mut coordinates: impl FnMut(usize) -> (usize, usize),
 ) -> Result<LspRange, RangeMapError> {
     let mut position = |offset| -> Result<_, RangeMapError> {
-        let (line, start) = row_at(offset);
-        // Only a CRLF interior can leave a trailing CR in this line prefix.
-        let prefix = text[start..offset].trim_end_matches('\r');
+        let (line, column) = coordinates(offset);
         Ok(LspPosition {
             line: u32_lsp_coordinate(line, MAX_LSP_POSITION)?,
-            character: u32_lsp_coordinate(prefix.encode_utf16().count(), MAX_LSP_POSITION)?,
+            character: u32_lsp_coordinate(column, MAX_LSP_POSITION)?,
         })
     };
     Ok(LspRange {
@@ -186,9 +188,9 @@ pub(crate) fn indexed_raw_range(
     original: TextRange,
     starts: &[usize],
 ) -> Result<LspRange, RangeMapError> {
-    raw_range(text, original, |offset| {
+    raw_range(original, |offset| {
         let line = starts.partition_point(|&start| start <= offset) - 1;
-        (line, starts[line])
+        (line, raw_utf16_len(&text[starts[line]..offset]))
     })
 }
 
