@@ -2344,6 +2344,15 @@ fn comment_view(
         if !overlaps(range) {
             continue;
         }
+        // A partially consumed tab leaves spaces at a zero-width offset.
+        // The byte clipping loop below cannot emit those parser events.
+        if range.is_empty()
+            && !inside_math
+            && let Event::Text(indent) = event
+        {
+            html.push_str(&escape(indent, true));
+            continue;
+        }
         let mut overlays: Vec<(Range<usize>, String, bool)> = block
             .math
             .iter()
