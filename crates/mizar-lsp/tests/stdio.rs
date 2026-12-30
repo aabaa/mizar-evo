@@ -4900,3 +4900,183 @@ fn public_lemma_completion_references_and_doc_kind_share_original_declaration() 
     }
     editor.shutdown();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn saved_crlf_imports_project_original_sites_and_owners() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("shore");
+    let uri = |path: &str| format!("file://{}", root.join(path).display());
+    let client = uri("src/surf.miz");
+    let caller = "import jade.inlet as Mint, jade.wave as Real, lilac.inlet as Plum;\n::= 🐬🌊 =:: theorem Surf: 8 = 8 by Mint.Crest, Real.Crest, Plum.Crest;\n";
+    let leaf = ":: lake\n::= 🐚 =:: public lemma Crest: 8 = 8 proof\n  thus 8 = 8; end;\n";
+    let relay = "import .wave as Tide;\nexport Tide;\n";
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "shore",
+            "0.1.0",
+            "[workspace]\nexclude=['bay','cape']\n[dependencies]\njade={package='lagoon',path='bay'}\nlilac={package='lagoon',path='cape'}",
+        ),
+        ("bay", "lagoon", "1.2.3", ""),
+        ("cape", "lagoon", "4.5.6", ""),
+    ] {
+        let package = root.join(dir);
+        let src = package.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+        if !dir.is_empty() {
+            fs::write(src.join("inlet.miz"), relay).unwrap();
+            fs::write(src.join("wave.miz"), leaf).unwrap();
+        }
+    }
+    let lock = "version = 4\n[[package]]\nname='shore'\nversion='0.1.0'\ndependencies=['lagoon 1.2.3','lagoon 4.5.6']\n[[package]]\nname='lagoon'\nversion='1.2.3'\n[[package]]\nname='lagoon'\nversion='4.5.6'\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    let open = |editor: &mut Process, file: &str, text: &str| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri(file),"languageId":"mizar","version":1,"text":text}
+            }}),
+        ));
+    };
+    let change = |editor: &mut Process, version: u32, text: &str| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":client,"version":version},"contentChanges":[{"text":text}]
+            }}),
+        ));
+        editor.assert_silent();
+    };
+    let query = |editor: &mut Process, method: &str, column: u32| {
+        let mut params =
+            json!({"textDocument":{"uri":client},"position":{"line":1,"character":column}});
+        if method == "references" {
+            params["context"] = json!({"includeDeclaration":true});
+        }
+        editor.send(&frame(json!({"jsonrpc":"2.0","id":71,"method":format!("textDocument/{method}"),"params":params})));
+        let reply = editor.response();
+        eprintln!("{method} {column} {reply}");
+        assert_eq!(reply["id"], 71);
+        reply.get("result").unwrap().clone()
+    };
+    let absent = |editor: &mut Process, column| {
+        for method in ["definition", "hover", "references"] {
+            assert_eq!(query(editor, method, column), Value::Null);
+        }
+        assert_eq!(query(editor, "completion", column), json!([]));
+    };
+    let check = |editor: &mut Process, version: u32, raw: &str| {
+        let start = raw.find("lemma Crest").unwrap();
+        let end = raw.trim_end().len();
+        let site = |column| reference_location(&client, 1, column, column + 10);
+        for (column, access, dir, package) in [
+            (36, "Mint.Crest", "bay", "1.2.3"),
+            (48, "Real.Crest", "bay", "1.2.3"),
+            (60, "Plum.Crest", "cape", "4.5.6"),
+        ] {
+            let file = format!("{dir}/src/wave.miz");
+            let owner = format!("lagoon {package} · wave");
+            let detail = format!("lemma Crest : 8 = 8\nDeclared in {owner}\nAccessed as {access}");
+            // The last character is outside the loaded site when CRLF precedes it.
+            let cursor = column + 9;
+            assert_eq!(
+                query(editor, "definition", cursor),
+                json!({"uri":uri(&file),"range":{
+                    "start":{"line":1,"character":18},"end":{"line":2,"character":18}
+                }})
+            );
+            assert_eq!(
+                query(editor, "hover", cursor),
+                json!({
+                    "contents":{"kind":"plaintext","value":detail},"range":site(column)["range"]
+                })
+            );
+            assert_eq!(
+                query(editor, "completion", cursor),
+                json!([{
+                    "label":"Crest","insertText":"Crest","insertTextFormat":1,"kind":6,"sortText":"00000000",
+                    "detail":format!("Source: {client} (version {version})\n{detail}"),
+                    "data":{"rank":1,"identity":json!([owner,root.join(&file),start,end]).to_string(),"accessPath":access}
+                }])
+            );
+            let label = reference_location(&uri(&file), 1, 24, 29);
+            let group = if dir == "bay" {
+                json!([label, site(36), site(48)])
+            } else {
+                json!([label, site(60)])
+            };
+            assert_eq!(query(editor, "references", cursor), group);
+        }
+        absent(editor, 46);
+    };
+
+    let input = root.join("src/surf.miz");
+    let crlf = caller.replace('\n', "\r\n");
+    let owner = leaf.replace('\n', "\r\n");
+    fs::write(&input, &crlf).unwrap();
+    editor.initialize(json!(uri("")));
+    open(&mut editor, "src/surf.miz", &crlf);
+    editor.assert_silent();
+    check(&mut editor, 1, leaf);
+
+    // Only the never-opened targets changed. Even the other version must go stale.
+    fs::write(root.join("bay/src/wave.miz"), &owner).unwrap();
+    absent(&mut editor, 69);
+    fs::write(root.join("cape/src/wave.miz"), &owner).unwrap();
+    change(&mut editor, 2, &crlf);
+    check(&mut editor, 2, &owner);
+
+    fs::write(&input, caller).unwrap();
+    absent(&mut editor, 45);
+    open(&mut editor, "bay/src/wave.miz", &owner);
+    change(&mut editor, 3, caller);
+    check(&mut editor, 3, &owner);
+
+    // An unsaved newline edit has identical loaded text. Saving alone cannot
+    // publish the rejected buffer. Recapture also covers a mapped re-export.
+    change(&mut editor, 4, &crlf);
+    absent(&mut editor, 45);
+    fs::write(&input, &crlf).unwrap();
+    absent(&mut editor, 45);
+    let forward = root.join("bay/src/inlet.miz");
+    let mixed = relay.replacen('\n', "\r\n", 1);
+    fs::write(&forward, &mixed).unwrap();
+    change(&mut editor, 5, &crlf);
+    check(&mut editor, 5, &owner);
+    let shifted = format!("{}\r\n", relay.trim_end());
+    assert_eq!(mixed.len(), shifted.len());
+    let (before, map) = mizar_session::normalize_source_text(&mixed);
+    let (after, other) = mizar_session::normalize_source_text(&shifted);
+    assert_eq!(before, after);
+    assert_ne!(map, other);
+    fs::write(&forward, shifted).unwrap();
+    absent(&mut editor, 69);
+    fs::write(&forward, mixed).unwrap();
+    fs::write(root.join("Cargo.lock"), format!("{lock}\n")).unwrap();
+    absent(&mut editor, 45);
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+
+    // Rebuilding while an open target has a different map from disk must
+    // refuse the closure, even when both texts load to the very same lemma.
+    let bay = root.join("bay/src/wave.miz");
+    fs::write(&bay, owner.replacen("\r\n", "\n", 1)).unwrap();
+    change(&mut editor, 6, &crlf);
+    absent(&mut editor, 45);
+    fs::write(&bay, &owner).unwrap();
+    change(&mut editor, 7, &crlf);
+    assert_eq!(
+        query(&mut editor, "definition", 45)["uri"],
+        uri("bay/src/wave.miz")
+    );
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":uri("bay/src/wave.miz")}
+        }}),
+    ));
+    editor.assert_silent();
+    absent(&mut editor, 45);
+    editor.shutdown();
+}

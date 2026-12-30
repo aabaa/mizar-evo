@@ -132,26 +132,21 @@ impl Server {
                 self.document(uri)
                     .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
             })?;
-        let (uri, range) = match &origin {
-            SourceOriginInput::OpenBuffer { uri, .. } => (
-                uri.clone(),
-                lsp_range_from_open_buffer(map, None, &origin, target).ok()?,
-            ),
-            SourceOriginInput::Disk { path } => {
-                let uri = self.saved_uri(path)?;
-                map.validate_range(target).ok()?;
-                let range = crate::range_mapper::raw_lsp_range(
-                    map.source(),
-                    mizar_session::TextRange {
-                        start: target.start,
-                        end: target.end,
-                    },
-                )
-                .ok()?;
-                (uri, range)
-            }
+        let uri = match &origin {
+            SourceOriginInput::OpenBuffer { uri, .. } => uri.clone(),
+            SourceOriginInput::Disk { path } => self.saved_uri(path)?,
             _ => return None,
         };
+        // Driver already projected both spans through their respective loading maps.
+        map.validate_range(target).ok()?;
+        let range = crate::range_mapper::raw_lsp_range(
+            map.source(),
+            mizar_session::TextRange {
+                start: target.start,
+                end: target.end,
+            },
+        )
+        .ok()?;
         if hover {
             let range = crate::range_mapper::raw_lsp_range(
                 text,

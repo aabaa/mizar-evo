@@ -1749,7 +1749,21 @@ impl ModuleResolver {
     ) -> Option<Vec<(SourceRange, SymbolId, SourceRange, String, String)>> {
         let entry = self.sources.get(self.entry())?;
         let nodes = entry.arena.arena();
-        let imports = self.source_leaf_imports()?;
+        let imports = self.documentation_leaf_imports()?;
+        // Only CRLF normalization is supported for imported editor locations.
+        for source in self.sources.values() {
+            let unit = source.arena.source_context()?;
+            if unit.source_text.contains('\r')
+                || (unit.loading_map.is_some()
+                    && source
+                        .comments
+                        .as_ref()?
+                        .original_text()
+                        .starts_with('\u{feff}'))
+            {
+                return None;
+            }
+        }
         let visible = imports.visible_symbols()?;
         let mut definitions = Vec::new();
         for (_, reference) in self.references().ok()?.iter() {
