@@ -1,0 +1,3 @@
+import alto.score as Horn, bass.score as Flute;
+::= 🎼 =:: lemma Lead: 3 = 3 by Horn.Pulse;
+lemma Reply: 6 = 6 by Flute.Pulse;
