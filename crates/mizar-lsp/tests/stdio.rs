@@ -3479,3 +3479,182 @@ fn n15_first_root_caller_invalidates_member_references() {
     }
     editor.shutdown();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stdio_member_references_survive_export_repair_until_first_root_caller() {
+    let mut editor = Process::new(&["lsp".into()], false);
+    let root = editor.root.join("observer");
+    let member = root.join("north");
+    let uri = |path: &str| format!("file://{}", root.join(path).display());
+    let beacon = uri("north/src/beacon.miz");
+    let relay = uri("north/src/relay.miz");
+    let owner =
+        "public theorem Signal: 0 = 0 proof thus 0 = 0; end;\ntheorem Local: 0 = 0 by Signal;\n";
+    for dir in [&root, &member] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+    }
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='observer'\nversion='0.1.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n[workspace]\nmembers=['north']\n\
+         [dependencies]\nnorth={path='north'}\n",
+    )
+    .unwrap();
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname='north'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='north'\nversion='0.1.0'\n\
+         [[package]]\nname='observer'\nversion='0.1.0'\ndependencies=['north']\n",
+    )
+    .unwrap();
+    fs::write(member.join("src/beacon.miz"), owner).unwrap();
+    fs::write(
+        member.join("src/relay.miz"),
+        "import .beacon as B; export B;",
+    )
+    .unwrap();
+
+    let request = |editor: &mut Process, id: u32, method: &str, params: &Value| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+        ));
+        let response = editor.response();
+        assert_eq!(response["id"], id, "{response}");
+        response
+    };
+    request(
+        &mut editor,
+        1,
+        "initialize",
+        &json!({"processId":null,"rootUri":format!("file://{}", root.display()),
+            "capabilities":{"textDocument":{"codeAction":{"dataSupport":true,
+                "resolveSupport":{"properties":["edit"]}}}}}),
+    );
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":beacon,"languageId":"mizar","version":1,"text":owner}
+        }}),
+    ));
+    let declaration = reference_location(&beacon, 0, 15, 21);
+    let local = reference_location(&beacon, 1, 24, 30);
+    let await_references = |editor: &mut Process, expected: Value| {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let result = reference_result(editor, &beacon, 0, 15, true);
+            if !result.is_null() {
+                assert_eq!(result, expected);
+                break;
+            }
+            assert!(Instant::now() < deadline, "missing references: {expected}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    await_references(&mut editor, json!([declaration, local]));
+
+    // Native diagnostics select the same member and require both sources open.
+    let workspace = root.join("mizar.workspace");
+    fs::write(&workspace, "[workspace]\nmembers=['north']\n").unwrap();
+    fs::write(
+        member.join("mizar.pkg"),
+        "[package]\nname='north'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("mizar.lock"),
+        "schema_version = 1\n[[package]]\nname='north'\nversion='0.1.0'\n\
+         source = { kind = 'workspace', path = 'north' }\ndependencies = []\n",
+    )
+    .unwrap();
+    let mut text = String::from("export Std definition end;");
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":relay,"languageId":"mizar","version":7,"text":text}
+        }}),
+    ));
+    let publication = |editor: &Process, uri: &str, version: i32| {
+        let message = editor.response();
+        assert_eq!(
+            message["method"], "textDocument/publishDiagnostics",
+            "{message}"
+        );
+        assert_eq!(message["params"]["uri"], uri);
+        assert_eq!(message["params"]["version"], version);
+        message["params"]["diagnostics"].clone()
+    };
+    assert_eq!(publication(&editor, &beacon, 1), json!([]));
+    let diagnostics = publication(&editor, &relay, 7);
+    assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{diagnostics}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic["code"], "E0041");
+    let start = json!({"line":0,"character":11});
+    assert_eq!(
+        diagnostic["range"],
+        json!({"start":start,"end":{"line":0,"character":21}})
+    );
+    let actions = request(
+        &mut editor,
+        2,
+        "textDocument/codeAction",
+        &json!({"textDocument":{"uri":relay},"range":diagnostic["range"],
+            "context":{"diagnostics":diagnostics,"only":["quickfix"]}}),
+    );
+    assert_eq!(actions["result"].as_array().unwrap().len(), 1, "{actions}");
+    let action = &actions["result"][0];
+    assert_eq!(action["kind"], "quickfix");
+    assert_eq!(action["data"]["id"], diagnostic["data"]["id"]);
+    assert_eq!(action["data"]["snapshot"], diagnostic["data"]["snapshot"]);
+    let resolved = request(&mut editor, 3, "codeAction/resolve", action);
+    let edit = &resolved["result"]["edit"];
+    assert_eq!(
+        edit,
+        &json!({"documentChanges":[{
+            "textDocument":{"uri":relay,"version":7},
+            "edits":[{"range":{"start":start,"end":start},"newText":";"}]
+        }]})
+    );
+    let insertion = &edit["documentChanges"][0]["edits"][0];
+    text.insert_str(11, insertion["newText"].as_str().unwrap());
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":relay,"version":8},"contentChanges":[{"text":text}]
+        }}),
+    ));
+    assert_eq!(publication(&editor, &beacon, 1), json!([]));
+    assert_eq!(publication(&editor, &relay, 8), json!([]));
+    assert_eq!(
+        request(&mut editor, 4, "codeAction/resolve", action)["error"]["code"],
+        -32801
+    );
+
+    // Close the unsaved overlay and reacquire the locked Cargo publication.
+    fs::remove_file(workspace).unwrap();
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didClose","params":{
+            "textDocument":{"uri":relay}
+        }}),
+    ));
+    await_references(&mut editor, json!([declaration, local]));
+    fs::write(
+        root.join("src/caller.miz"),
+        "import north.beacon as N;\ntheorem Caller: 0 = 0 by N.Signal;\n",
+    )
+    .unwrap();
+    assert_eq!(
+        reference_result(&mut editor, &beacon, 0, 15, true),
+        Value::Null
+    );
+    editor.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+            "textDocument":{"uri":beacon,"version":2},"contentChanges":[{"text":owner}]
+        }}),
+    ));
+    let remote = reference_location(&uri("src/caller.miz"), 1, 25, 33);
+    await_references(&mut editor, json!([declaration, local, remote]));
+    editor.shutdown();
+}
