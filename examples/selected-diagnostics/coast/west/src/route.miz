@@ -1,0 +1,7 @@
+definition
+  let x be set;
+  algorithm route(x) -> set
+  do
+    return x;
+  end;
+end;
