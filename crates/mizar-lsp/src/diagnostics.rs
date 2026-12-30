@@ -947,16 +947,17 @@ pub(crate) fn convert_code_actions_with_deferred(
     let selection = selection
         .map(|range| code_action_range(text, range).ok_or("invalid code-action selection"))
         .transpose()?;
+    // Each URI's diagnostics are a subsequence of the index in canonical order.
+    // Keep the next diagnostic pending across records for other sources.
+    let mut diagnostics = publication["params"]["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .peekable();
     let mut actions = Vec::new();
     for record in index.records() {
         let Some(diagnostic) =
-            publication["params"]["diagnostics"]
-                .as_array()
-                .and_then(|diagnostics| {
-                    diagnostics
-                        .iter()
-                        .find(|diagnostic| diagnostic["data"]["id"] == record.handle().id.get())
-                })
+            diagnostics.next_if(|diagnostic| diagnostic["data"]["id"] == record.handle().id.get())
         else {
             continue;
         };

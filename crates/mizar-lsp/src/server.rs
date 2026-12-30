@@ -45,6 +45,8 @@ pub struct Server {
     shutdown: bool,
     exit_code: Option<i32>,
     documents: BTreeMap<String, (i32, String, std::sync::Arc<()>)>,
+    // Keep one syntax-only result, without the request id or the expanded JSON tree.
+    last_document_symbols: Option<(std::sync::Weak<()>, i32, Vec<u8>)>,
     native_open_buffers: Option<std::sync::Arc<NativeOpenBufferSnapshot>>,
     diagnostic_overlays: BTreeMap<(String, i32), std::sync::Arc<LspDiagnosticOverlay>>,
     lsp_snapshot: Option<std::sync::Arc<LspSnapshot>>,
@@ -1586,20 +1588,33 @@ impl Server {
                         else {
                             return error(id.clone(), -32602, "Invalid params");
                         };
-                        let Some((version, text)) = self.document(uri) else {
+                        let Some((version, text, lifetime)) = self.documents.get(uri) else {
                             return Some(json!({"jsonrpc":"2.0","id":id,"result":null}));
                         };
-                        let origin = mizar_session::SourceOriginInput::OpenBuffer {
-                            uri: uri.to_owned(),
-                            expected_version: version.into(),
-                            actual_version: version.into(),
-                            text: text.into(),
-                        };
-                        mizar_driver::BufferOutline::parse(&origin)
-                            .and_then(|outline| {
-                                document_symbols(&outline, outline.declarations(), &mut None)
-                            })
-                            .unwrap_or(Value::Null)
+                        let lifetime = std::sync::Arc::downgrade(lifetime);
+                        if let Some((previous, revision, bytes)) = &self.last_document_symbols
+                            && previous.ptr_eq(&lifetime)
+                            && revision == version
+                            && let Ok(symbols) = serde_json::from_slice(bytes)
+                        {
+                            symbols
+                        } else {
+                            let origin = mizar_session::SourceOriginInput::OpenBuffer {
+                                uri: uri.to_owned(),
+                                expected_version: (*version).into(),
+                                actual_version: (*version).into(),
+                                text: text.as_str().into(),
+                            };
+                            let result =
+                                mizar_driver::BufferOutline::parse(&origin).and_then(|outline| {
+                                    document_symbols(&outline, outline.declarations(), &mut None)
+                                });
+                            self.last_document_symbols = result
+                                .as_ref()
+                                .and_then(|symbols| serde_json::to_vec(symbols).ok())
+                                .map(|bytes| (lifetime, *version, bytes));
+                            result.unwrap_or(Value::Null)
+                        }
                     }
                     "textDocument/semanticTokens/full" => {
                         let Some(uri) = params
@@ -1879,6 +1894,7 @@ impl Server {
                             return error(id.clone(), -32602, "Invalid params");
                         }
                         self.shutdown = true;
+                        self.last_document_symbols = None;
                         self.pending_non_range_clear
                             .get_mut()
                             .expect("non-range clear lock poisoned")
@@ -1917,6 +1933,7 @@ impl Server {
         if method == "exit" {
             if params.is_none_or(Value::is_null) {
                 self.exit_code = Some(if self.shutdown { 0 } else { 1 });
+                self.last_document_symbols = None;
                 self.pending_non_range_clear
                     .get_mut()
                     .expect("non-range clear lock poisoned")
@@ -1971,6 +1988,7 @@ impl Server {
                         buffer.1 = text.to_owned();
                     }
                     buffer.0 = version;
+                    self.last_document_symbols = None;
                     self.invalidate_non_range_document(uri);
                     self.diagnostic_overlays.retain(|_, overlay| {
                         !overlay
@@ -2001,6 +2019,7 @@ impl Server {
                     self.native_open_buffers = None;
                 }
                 if removed {
+                    self.last_document_symbols = None;
                     // Closing a target must not turn it into a disk-only endpoint
                     // for the remaining documents on the next publication.
                     if self.documents.is_empty() {
