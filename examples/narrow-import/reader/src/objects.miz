@@ -1,0 +1,6 @@
+::: Reflexivity needs only an object.
+public lemma ObjectIdentity: for x being object holds x = x
+proof
+  let x be object;
+  thus x = x;
+end;

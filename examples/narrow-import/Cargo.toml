@@ -1,0 +1,17 @@
+[workspace]
+members = ["reader"]
+
+[package]
+name = "course"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+reader = { path = "reader" }
+
+[package.metadata.mizar]
+edition = "2026"
+
+[package.metadata.mizar.dependency_policy]
+deny = [{ from = "course.intro", to = "reader.sets" }]
