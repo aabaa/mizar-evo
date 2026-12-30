@@ -1,0 +1,8 @@
+::: 恒等式 ∀x 🧭
+::= outer
+  ::= inner ::: proof "λ"
+=::theorem Theorem: for proof', _end, theorem2 being set holds proof' = proof'
+proof :: τέλος
+  let proof', _end, theorem2 be set;
+  thus proof'::=α=::= proof';
+end;:: no newline
