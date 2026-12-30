@@ -1363,6 +1363,8 @@ fn sequent_method_requires_matching_decision_and_refutation() {
     assert_eq!(sequent_method("independent", "dependency", None), None);
 }
 
+const WORKSPACE_NOTE: &str = "Workspace loading is locked and offline. Check the manifest, lockfile and local dependency availability.";
+
 fn dispatch(
     command: &str,
     package: Option<&str>,
@@ -1387,12 +1389,8 @@ fn dispatch(
             "Check that the workspace root contains readable, regular Cargo.toml and Cargo.lock files.",
         )
     })?;
-    let selection = LockedWorkspace::read(&workspace, package).map_err(|error| {
-        explain(
-            error,
-            "Workspace loading is locked and offline. Check the manifest, lockfile and local dependency availability.",
-        )
-    })?;
+    let selection = LockedWorkspace::read(&workspace, package)
+        .map_err(|error| explain(error, WORKSPACE_NOTE))?;
     let packages = selection.packages();
     let members = selection.members().collect::<Vec<_>>();
     if !json {
@@ -1769,7 +1767,9 @@ fn stage(
     while let Some(entry) = pending.pop_first() {
         seen.insert(entry);
         let graph = if !multiple && client.dependencies.is_empty() {
-            selection.load_local(key, entry, hashes[entry], snapshot.id, &ids)
+            selection
+                .load_local(key, entry, hashes[entry], snapshot.id, &ids)
+                .map_err(source_error)
         } else {
             ModuleResolver::load(
                 workspace,
@@ -1779,8 +1779,16 @@ fn stage(
                 &ids,
                 &Default::default(),
             )
+            .map_err(|error| {
+                // Only this load re-queries Cargo. Match Build's exact label
+                // before adding source context, leaving Cargo's stderr opaque.
+                if let Some(("cargo metadata failed", _)) = error.split_once(": ") {
+                    explain(error, WORKSPACE_NOTE)
+                } else {
+                    source_error(error)
+                }
+            })
         }
-        .map_err(source_error)
         .map_err(|error| {
             if multiple {
                 format!(

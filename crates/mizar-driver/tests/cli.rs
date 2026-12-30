@@ -2587,6 +2587,72 @@ fn cargo_build_definition_failure_omits_claim_advice() {
 }
 
 #[test]
+fn cargo_build_reports_transient_metadata_failure_during_module_load() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+
+    let f = linked_library();
+    f.write(
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"linked\"\nversion = \"0.1.0\"\n",
+    );
+    // Two sources force a locked workspace read during module resolution.
+    f.write("src/client.miz", "import .producer;");
+    f.write("src/producer.miz", "type Gauge = set;");
+    f.write(
+        "query-cargo",
+        r#"#!/bin/sh
+set -eu
+test "$1 $2 $3 $4 $5" = "metadata --format-version 1 --locked --offline"
+if [ "$(wc -l < queries)" -eq 1 ]; then
+    echo failed >> queries
+    printf 'path.UnknownModule' >&2
+    exit 1
+fi
+"$REAL_CARGO" "$@"
+echo ok >> queries
+"#,
+    );
+    let query = f.root().join("query-cargo");
+    fs::set_permissions(&query, fs::Permissions::from_mode(0o700)).unwrap();
+    let reason = "linked: src/client.miz: cargo metadata failed: path.UnknownModule";
+    for mode in ["human", "json"] {
+        f.write("queries", "");
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .env("CARGO", &query)
+            .env("REAL_CARGO", env!("CARGO"))
+            .env("CARGO_TARGET_DIR", f.root().join("target"))
+            .args(["mizar", "build", "--locked", "--offline"])
+            .args(["--message-format", mode])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(
+            fs::read(f.root().join("queries")).unwrap(),
+            b"ok\nfailed\nok\n"
+        );
+        if mode == "human" {
+            assert!(output.stdout.is_empty());
+            assert_eq!(
+                output.stderr,
+                format!(
+                    "cargo mizar: {reason}\nnote: Workspace loading is locked and offline. \
+                     Check the manifest, lockfile and local dependency availability.\n"
+                )
+                .as_bytes()
+            );
+        } else {
+            assert!(output.stderr.is_empty());
+            let status = serde_json::json!({
+                "schema_version": 1, "kind": "command_finished", "command": "build",
+                "success": false, "error": reason
+            });
+            assert_eq!(output.stdout, format!("{status}\n").as_bytes());
+        }
+    }
+}
+
+#[test]
 fn cargo_build_selection_and_recovery_across_repairs() {
     use std::{os::unix::fs::PermissionsExt, process::Command};
 
