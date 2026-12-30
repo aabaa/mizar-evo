@@ -2938,6 +2938,100 @@ public theorem Gate: 4 = 4 proof thus 4 = 4 by Bolt; end;";
 }
 
 #[test]
+fn offline_doc_shows_only_witnessed_original_headings() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-prism-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "prism",
+            "0.2.0",
+            "[workspace]\nexclude=['red','blue']\n[dependencies]\nfirst={package='ray',path='red'}\nsecond={package='ray',path='blue'}",
+        ),
+        ("red", "ray", "1.0.0", ""),
+        ("blue", "ray", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    for (file, text) in [
+        (
+            "Cargo.lock",
+            "version = 4\n[[package]]\nname='prism'\nversion='0.2.0'\ndependencies=['ray 1.0.0','ray 2.0.0']\n[[package]]\nname='ray'\nversion='1.0.0'\n[[package]]\nname='ray'\nversion='2.0.0'\n",
+        ),
+        (
+            "src/view.miz",
+            "import first.glass as A, first.origin' as B, second.origin' as C;",
+        ),
+        ("red/src/glass.miz", "import .origin' as Base; export Base;"),
+        (
+            "red/src/origin'.miz",
+            "\u{feff}private lemma Hidden: 1 = 1 proof thus 1 = 1; end;\r\n:: stray theorem Ray': 9 = 9\r\n  public theorem  Ray': 1\r\n  = 1 proof thus 1 = 1 by Hidden; end;",
+        ),
+        (
+            "blue/src/origin'.miz",
+            "\n    public theorem Ray': 2 = 2 proof thus 2 = 2; end;",
+        ),
+        (
+            "src/plain.miz",
+            "public lemma Near: 3 = 3 proof thus 3 = 3; end;\npublic theorem Gap: 4 = :: interrupted\n4 proof thus 4 = 4; end;",
+        ),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    assert_eq!(page.matches("<summary>Original declaration").count(), 3);
+    for (owner, location, heading) in [
+        (
+            "ray 1.0.0 · origin&#39;",
+            "red/src/origin&#39;.miz:3:10",
+            "theorem  Ray&#39;: 1\r\n  = 1",
+        ),
+        (
+            "ray 2.0.0 · origin&#39;",
+            "blue/src/origin&#39;.miz:2:12",
+            "theorem Ray&#39;: 2 = 2",
+        ),
+        (
+            "prism 0.2.0 · plain",
+            "src/plain.miz:1:8",
+            "lemma Near: 3 = 3",
+        ),
+    ] {
+        let marker = format!(
+            "<summary>Original declaration · {owner} · {location}</summary><pre><code>{heading}</code></pre>"
+        );
+        let (before, _) = page.split_once(&marker).expect(&page);
+        let (_, detail) = before.rsplit_once("<div id=\"source-").unwrap();
+        assert!(!detail.contains("</div>") && detail.contains(&format!(" · {owner}\"")));
+    }
+    assert!(page.contains("A.Ray&#39;</a> (re-export via glass)"));
+    assert!(page.contains("<code>theorem Gap : 4 = 4</code>"));
+    for hidden in [
+        "Hidden",
+        "stray",
+        "9 = 9",
+        "interrupted",
+        "proof",
+        "thus",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_rejects_retargeted_forwarder() {
     use mizar_driver::cli::{CliInvocation, run_source_doc};
 
