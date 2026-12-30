@@ -110,12 +110,16 @@ async function edit() {
       textDocument: { uri, version },
       edits: [{ range: { start: d.range.start, end: d.range.start }, newText: ';' }],
     }] });
-    const lines = text.split('\n');
-    assert(Number.isInteger(line) && line >= 0 && line < lines.length);
-    const row = lines[line].replace(/\r$/, '');
+    // Keep each raw line break in an odd slot so the preview replaces only the row.
+    const parts = text.split(/(\r\n|[\r\n])/);
+    const index = 2 * line;
+    assert(Number.isInteger(line) && line >= 0 && index < parts.length);
+    const row = parts[index];
     assert(Number.isInteger(character) && character >= 0 && character <= row.length);
+    const prefix = row.slice(0, character);
+    assert(prefix.isWellFormed(), 'Position splits a UTF-16 surrogate pair');
     const insertion = change.edits[0].newText;
-    const preview = row.slice(0, character) + insertion + row.slice(character);
+    const preview = prefix + insertion + row.slice(character);
     console.log(fix.title, { version, line, character });
     console.log('-', JSON.stringify(row));
     console.log('+', JSON.stringify(preview));
@@ -136,8 +140,8 @@ async function edit() {
       console.log(`Refused stale v${change.textDocument.version} fix for v${version}. Requesting a fresh fix.`);
       continue;
     }
-    lines[line] = preview + lines[line].slice(row.length);
-    text = lines.join('\n');
+    parts[index] = preview;
+    text = parts.join('');
     send('textDocument/didChange', {
       textDocument: { uri, version: ++version }, contentChanges: [{ text }],
     });

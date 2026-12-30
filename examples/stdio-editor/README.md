@@ -33,3 +33,20 @@ one missing export terminator before a declaration. It accepts only a
 single versioned semicolon insertion for the open URI. The outline and
 diagnostics describe the frontend buffer. Proof and package acceptance
 remain unverified.
+
+### Check mixed line endings
+
+The client counts CRLF as one break and lone CR and LF as one each.
+This case puts two declarations at UTF-16 column 23 in a temporary copy.
+
+```sh
+work=$(mktemp -d)
+cp -R examples/stdio-editor/compass "$work/"
+file="$work/compass/src/Bearings.miz"
+printf ':: Map\r:: Route\r\n:: Bearings\nexport core ::= 🧭 =:: theorem North: for n being object holds n = n;\r\n%23stheorem South: for s being object holds s = s;\n' '' > "$file"
+node examples/stdio-editor/client.mjs "$CARGO_TARGET_DIR/debug/mizar" "$file"
+```
+
+The preview must insert `;` before `theorem North` on line 3. Counting
+only LF would select `theorem South`. After `apply`, expect empty diagnostics,
+`North` at (3, 32) and `South` unchanged at (4, 31).
