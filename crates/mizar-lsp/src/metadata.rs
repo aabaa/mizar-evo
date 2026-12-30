@@ -1,4 +1,4 @@
-//! Hover and definition projection from retained publications and their source maps.
+//! Hover and navigation projection from retained publications and their source maps.
 
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -38,6 +38,74 @@ impl Server {
             .then_some(location)
     }
 
+    fn saved_uri(&self, path: &std::path::Path) -> Option<String> {
+        use std::fmt::Write;
+
+        if self.closed_sources.contains(path) {
+            return None;
+        }
+        let mut uri = String::from("file://");
+        for byte in path.to_str()?.bytes() {
+            if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+                uri.push(char::from(byte));
+            } else {
+                write!(uri, "%{byte:02X}").ok()?;
+            }
+        }
+        if mizar_session::source::file_path_from_document_uri(&uri).as_deref() != Some(path) {
+            return None;
+        }
+        Some(uri)
+    }
+
+    fn snapshot_references(
+        &self,
+        uri: &str,
+        position: LspPosition,
+        include: bool,
+    ) -> Option<Value> {
+        let publication = self.imported_definitions.as_ref()?;
+        let byte = super::completion::byte_offset(self.document(uri)?.1, position)?;
+        let indexes = std::cell::RefCell::new(std::collections::HashMap::new());
+        let locations = publication.references(
+            uri,
+            byte,
+            include,
+            |uri, version, text| {
+                self.document(uri)
+                    .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
+            },
+            |origin, raw, span| {
+                let uri = match origin {
+                    SourceOriginInput::OpenBuffer { uri, .. } => uri.clone(),
+                    SourceOriginInput::Disk { path } => self.saved_uri(path)?,
+                    _ => return None,
+                };
+                // Driver borrows the same immutable origin (including version) and
+                // raw string per SourceId throughout this one synchronous call.
+                let key = (std::ptr::from_ref(origin), std::ptr::from_ref(raw));
+                let range = match indexes.borrow_mut().entry(key) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(None);
+                        crate::range_mapper::raw_lsp_range(raw, span)
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        let starts = slot.get_mut().get_or_insert_with(|| {
+                            crate::range_mapper::raw_line_starts(raw, raw.len()).collect::<Vec<_>>()
+                        });
+                        crate::range_mapper::indexed_raw_range(raw, span, starts)
+                    }
+                }
+                .ok()?;
+                Some(json!({"uri":uri,"range":{
+                    "start":{"line":range.start.line,"character":range.start.character},
+                    "end":{"line":range.end.line,"character":range.end.character}
+                }}))
+            },
+        )?;
+        Some(Value::Array(locations))
+    }
+
     fn imported_symbol(&self, uri: &str, position: LspPosition, hover: bool) -> Option<Value> {
         let publication = self.imported_definitions.as_ref()?;
         if self.shutdown || self.exit_code.is_some() {
@@ -56,22 +124,7 @@ impl Server {
                 lsp_range_from_open_buffer(map, None, &origin, target).ok()?,
             ),
             SourceOriginInput::Disk { path } => {
-                use std::fmt::Write;
-
-                if self.closed_sources.contains(path) {
-                    return None;
-                }
-                let mut uri = String::from("file://");
-                for byte in path.to_str()?.bytes() {
-                    if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
-                        uri.push(char::from(byte));
-                    } else {
-                        write!(uri, "%{byte:02X}").ok()?;
-                    }
-                }
-                if mizar_session::source::file_path_from_document_uri(&uri).as_ref() != Some(path) {
-                    return None;
-                }
+                let uri = self.saved_uri(path)?;
                 map.validate_range(target).ok()?;
                 let range = crate::range_mapper::raw_lsp_range(
                     map.source(),
@@ -164,6 +217,7 @@ impl Server {
             Some(
                 "textDocument/hover"
                     | "textDocument/definition"
+                    | "textDocument/references"
                     | "textDocument/completion"
                     | "textDocument/codeAction"
                     | "codeAction/resolve"
@@ -176,19 +230,26 @@ impl Server {
         if response.get("result").is_none() && !(resolve && response["error"]["code"] == -32801) {
             return Some(response);
         }
-        if method == Some("textDocument/definition") {
+        if matches!(
+            method,
+            Some("textDocument/definition" | "textDocument/references")
+        ) {
             let params = &message["params"];
-            response["result"] = self
-                .snapshot_definition(
-                    driver,
-                    snapshots,
-                    params["textDocument"]["uri"].as_str()?,
-                    LspPosition {
-                        line: u32::try_from(params["position"]["line"].as_u64()?).ok()?,
-                        character: u32::try_from(params["position"]["character"].as_u64()?).ok()?,
-                    },
+            let uri = params["textDocument"]["uri"].as_str()?;
+            let position = LspPosition {
+                line: u32::try_from(params["position"]["line"].as_u64()?).ok()?,
+                character: u32::try_from(params["position"]["character"].as_u64()?).ok()?,
+            };
+            response["result"] = if method == Some("textDocument/references") {
+                self.snapshot_references(
+                    uri,
+                    position,
+                    params["context"]["includeDeclaration"].as_bool()?,
                 )
-                .unwrap_or(Value::Null);
+            } else {
+                self.snapshot_definition(driver, snapshots, uri, position)
+            }
+            .unwrap_or(Value::Null);
             return Some(response);
         }
         if method == Some("textDocument/completion") {

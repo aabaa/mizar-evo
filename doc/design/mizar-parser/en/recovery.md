@@ -71,6 +71,16 @@ Current behavior:
   with `MissingSemicolon`, and skips unexpected top-level tokens with
   `UnexpectedTopLevelToken`, an explicit recovered `SkippedToken` node, and a
   `SurfaceTrivia::skipped_token_ranges` entry using `SkippedTokenReason::Recovery`;
+- The shared malformed-tail scan for `import`, `export` and `reserve` stops
+  before the next module item even when the semicolon is missing. Only
+  consumed tokens belong to `SkippedToken`. The next item anchors
+  `MissingSemicolon` and keeps its own terminator. A malformed export
+  does not qualify for a semicolon insertion edit.
+- After an ordinary import's `as`, a lone item-start keyword immediately
+  followed by `;` cannot form a declaration. Report `MalformedImport` on
+  that keyword and keep it as a single `SkippedToken` in `ImportAliasDecl`.
+  The semicolon belongs to `ImportItem`. A following declaration keeps
+  its head and terminator, with `MissingSemicolon` at its head.
 - task-6 import parsing keeps late imports after the import prelude in the
   task-5 skipped-token recovery path, diagnoses missing import statement
   semicolons with `MissingSemicolon`, and diagnoses import-internal syntax that

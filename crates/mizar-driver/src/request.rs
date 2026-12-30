@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use mizar_frontend::{
@@ -18,11 +19,18 @@ use mizar_session::{
     DiskSourceLoader, Hash, IdError, LoadedSource, ModulePath, NormalizedPath, PackageId,
     SessionIdAllocator, SnapshotError, SnapshotInput, SnapshotLease, SnapshotRegistry, SourceId,
     SourceInput, SourceLoadError, SourceLoader, SourceOriginInput, SourceRange, SourceVersion,
-    ToolchainInfo, WorkspaceRoot,
+    TextRange, ToolchainInfo, WorkspaceRoot,
 };
+
+struct ReferenceIndex {
+    files: HashMap<SourceId, (PathBuf, SourceOriginInput, String)>,
+    // The declaration label precedes the citation sites in each group.
+    groups: BTreeMap<mizar_resolve::resolved_ast::SymbolId, Vec<(SourceId, TextRange)>>,
+}
 
 /// Immutable editor locations and public headers, independent of proof inputs.
 pub struct ImportedDefinitions {
+    references: Option<ReferenceIndex>,
     buffers: Vec<(LoadedSource, SourceInput)>,
     definitions: Vec<(
         SourceRange,
@@ -32,6 +40,7 @@ pub struct ImportedDefinitions {
         String,
         String,
     )>,
+    workspace: (PathBuf, Hash),
     manifests: Vec<(std::path::PathBuf, Hash)>,
     dependencies: HashMap<std::path::PathBuf, mizar_frontend::source::SourceUnit>,
 }
@@ -49,12 +58,15 @@ impl ImportedDefinitions {
             resolved_ast::ModuleId,
         };
         use mizar_session::{InMemorySessionIdAllocator, hash_text};
-        use std::{collections::BTreeMap, path::Path};
+        use std::path::Path;
 
-        let locked = LockedWorkspace::read(&workspace, None).ok()?;
         let root = Path::new(workspace.as_str());
+        // A virtual root can select inherited aliases even when every package
+        // has a nearer lockfile. It need not have a src directory of its own.
+        let workspace_hash = default_runtime_hash(root, None)?;
+        let locked = LockedWorkspace::read(&workspace, None).ok()?;
         let mut manifests = Vec::new();
-        let mut inventory = HashMap::new();
+        let mut inventory = BTreeMap::new();
         for package in locked.packages().values() {
             if !package.root.starts_with(root) {
                 return None;
@@ -87,9 +99,28 @@ impl ImportedDefinitions {
             };
             sources.push((loader, input));
         }
+        let open_count = sources.len();
+        // Omit unreadable siblings from the Session input. The Resolver checks
+        // inventory equality, so this disables references alone, never a subset.
+        let mut saved = BTreeMap::new();
+        for (path, (package, file)) in &inventory {
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            saved.insert(path.clone(), raw);
+            let loader = DiskSourceLoader::new(&package.root);
+            let input = SourceInput {
+                package_id: package.package_id.clone(),
+                module_path: ModulePath::new(crate::cli::module_path_from_source_relative(file)?),
+                normalized_path: loader.normalize_path(&package.root, path).ok()?,
+                edition: package.edition.clone(),
+                origin: SourceOriginInput::Disk { path: path.clone() },
+            };
+            sources.push((loader, input));
+        }
         let ids = InMemorySessionIdAllocator::new();
         let registry = SnapshotRegistry::new();
-        let (snapshot, _lease, buffers) = registry
+        let (snapshot, _lease, mut buffers) = registry
             .load_snapshot(
                 ids.next_request_id().ok()?,
                 (
@@ -97,11 +128,53 @@ impl ImportedDefinitions {
                     vec![],
                     hash_text(&std::fs::read_to_string(root.join("Cargo.lock")).ok()?),
                     ToolchainInfo::new(env!("CARGO_PKG_VERSION")),
-                    default_runtime_hash(root, None)?,
+                    workspace_hash,
                 ),
                 sources,
             )
             .ok()?;
+        let references = (|| {
+            let mut files = HashMap::new();
+            let mut maps = HashMap::new();
+            for (loaded, input) in &buffers {
+                let (path, raw) = match &input.origin {
+                    SourceOriginInput::Disk { path } => (path.clone(), saved.remove(path)?),
+                    SourceOriginInput::OpenBuffer { uri, text, .. } => {
+                        let path = mizar_session::source::file_path_from_document_uri(uri)?;
+                        if std::fs::read(&path).ok()? != text.as_bytes() {
+                            return None;
+                        }
+                        (path, text.to_string())
+                    }
+                    _ => return None,
+                };
+                let (normalized, segments) = mizar_session::normalize_source_text(&raw);
+                if normalized != loaded.text.as_ref()
+                    || segments.as_ref() != loaded.loading_map.as_ref().map(|m| &m.segments)
+                {
+                    return None;
+                }
+                files.insert(loaded.source_id, (path, input.origin.clone(), raw));
+                maps.insert(loaded.source_id, loaded.loading_map.as_ref());
+            }
+            let mut groups = BTreeMap::new();
+            for (symbol, (label, uses)) in locked.theorem_references(snapshot.id, &ids, &buffers)? {
+                let mut locations = Vec::new();
+                for site in std::iter::once(label).chain(uses) {
+                    let mut span = TextRange::try_new(site.start, site.end)?;
+                    if let Some(map) = maps[&site.source_id] {
+                        span = map
+                            .original_range_for_loaded(site.source_id, span)
+                            .ok()?
+                            .original;
+                    }
+                    locations.push((site.source_id, span));
+                }
+                groups.insert(symbol, locations);
+            }
+            Some(ReferenceIndex { files, groups })
+        })();
+        buffers.truncate(open_count);
         let mut definitions = Vec::new();
         let mut dependencies = HashMap::new();
         for (source, _) in &buffers {
@@ -201,14 +274,16 @@ impl ImportedDefinitions {
                 definitions.push((site, owner, target, access, signature, module));
             }
         }
-        if definitions.is_empty()
+        if (definitions.is_empty() && references.is_none())
             || LockedWorkspace::read(&workspace, None).ok()?.packages() != locked.packages()
         {
             return None;
         }
         let publication = Self {
+            references,
             buffers,
             definitions,
+            workspace: (root.to_owned(), workspace_hash),
             manifests,
             dependencies,
         };
@@ -218,6 +293,12 @@ impl ImportedDefinitions {
     /// Revalidate all disk inputs. Open document changes invalidate the whole
     /// publication in the host, including changes to an intermediate re-export.
     fn current(&self) -> bool {
+        let (root, digest) = &self.workspace;
+        if !root.join("Cargo.lock").is_file()
+            || mizar_build::planner::default_runtime_hash(root, None) != Some(*digest)
+        {
+            return false;
+        }
         self.manifests.iter().all(|(root, digest)| {
             mizar_build::planner::default_runtime_hash(root, None) == Some(*digest)
         }) && self.dependencies.iter().all(|(path, unit)| {
@@ -227,22 +308,11 @@ impl ImportedDefinitions {
         })
     }
 
-    /// Select one half-open citation. Return the target map, origin and range,
-    /// caller range and access path, public signature and versioned owner.
-    pub fn definition(
+    fn current_buffer(
         &self,
         uri: &str,
-        byte: usize,
         is_current: impl Fn(&str, i64, &str) -> bool,
-    ) -> Option<(
-        &mizar_session::LineMap,
-        SourceOriginInput,
-        SourceRange,
-        SourceRange,
-        &str,
-        &str,
-        &str,
-    )> {
+    ) -> Option<SourceId> {
         let mut source_id = None;
         for (loaded, input) in &self.buffers {
             let SourceOriginInput::OpenBuffer {
@@ -261,7 +331,104 @@ impl ImportedDefinitions {
                 source_id = Some(loaded.source_id);
             }
         }
-        let source_id = source_id?;
+        source_id
+    }
+
+    /// Select by raw cursor in one open document. Project every location (including
+    /// the owner) before checking freshness, so a failed conversion cannot truncate
+    /// a result. Only a known declaration with no uses may yield an empty set.
+    pub fn references<T>(
+        &self,
+        uri: &str,
+        byte: usize,
+        include_declaration: bool,
+        is_current: impl Fn(&str, i64, &str) -> bool,
+        project: impl Fn(&SourceOriginInput, &str, TextRange) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        let index = self.references.as_ref()?;
+        let cursor = self.current_buffer(uri, is_current)?;
+        let mut hits = index.groups.values().filter(|locations| {
+            locations
+                .iter()
+                .any(|(id, span)| *id == cursor && (span.start..span.end).contains(&byte))
+        });
+        let locations = hits.next()?;
+        if hits.next().is_some() {
+            return None;
+        }
+        let mut result = BTreeMap::new();
+        for (i, (id, span)) in locations.iter().enumerate() {
+            let (path, origin, raw) = index.files.get(id)?;
+            let location = project(origin, raw, *span)?;
+            if i != 0 || include_declaration {
+                result.insert((path, span.start, span.end), location);
+            }
+        }
+
+        // A new, even unopened, caller invalidates completeness. Check the saved
+        // selection without invoking Cargo or the Resolver on the request path.
+        let mut expected = index
+            .files
+            .values()
+            .map(|(path, _, raw)| (path, raw))
+            .collect::<BTreeMap<_, _>>();
+        let mut directories = self
+            .manifests
+            .iter()
+            .map(|(root, _)| root.join("src"))
+            .collect::<Vec<_>>();
+        // A Rust-only root can gain its first caller without Cargo edits.
+        // Build scans src recursively, so an indexed file beneath an omitted
+        // root proves it is virtual. An empty nested member does not.
+        let root_src = self.workspace.0.join("src");
+        if !directories.contains(&root_src)
+            && !expected.keys().any(|path| path.starts_with(&root_src))
+        {
+            match root_src.symlink_metadata() {
+                Ok(_) => directories.push(root_src),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+        }
+        while let Some(dir) = directories.pop() {
+            if !dir.symlink_metadata().ok()?.is_dir() || dir.canonicalize().ok()? != dir {
+                return None;
+            }
+            for entry in std::fs::read_dir(dir).ok()? {
+                let entry = entry.ok()?;
+                let kind = entry.file_type().ok()?;
+                let path = entry.path();
+                if kind.is_dir() {
+                    directories.push(path);
+                } else if !kind.is_file()
+                    || (path.extension().is_some_and(|ext| ext == "miz")
+                        && expected.remove(&path)?.as_bytes()
+                            != std::fs::read(&path).ok()?.as_slice())
+                {
+                    return None;
+                }
+            }
+        }
+        (expected.is_empty() && self.current()).then(|| result.into_values().collect())
+    }
+
+    /// Select one half-open citation. Return the target map, origin and range,
+    /// caller range and access path, public signature and versioned owner.
+    pub fn definition(
+        &self,
+        uri: &str,
+        byte: usize,
+        is_current: impl Fn(&str, i64, &str) -> bool,
+    ) -> Option<(
+        &mizar_session::LineMap,
+        SourceOriginInput,
+        SourceRange,
+        SourceRange,
+        &str,
+        &str,
+        &str,
+    )> {
+        let source_id = self.current_buffer(uri, is_current)?;
         let mut hits = self.definitions.iter().filter(|(site, ..)| {
             site.source_id == source_id && (site.start..site.end).contains(&byte)
         });

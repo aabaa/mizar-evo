@@ -6,6 +6,7 @@ use std::{
 };
 
 use mizar_ir::publisher::OutputAuthorization;
+use mizar_lexer::{SourcePreprocessMap, SourceSpan};
 use serde_json::{Value, json};
 
 #[path = "build_bridge.rs"]
@@ -367,9 +368,6 @@ impl Server {
         mizar_driver::driver::DriverSubmitError,
     > {
         let association = capture.snapshot.clone();
-        let eligible = self
-            .native_open_buffer_snapshot()
-            .is_some_and(|current| std::sync::Arc::ptr_eq(&current, &association));
         let session = capture
             .session
             .take()
@@ -381,11 +379,29 @@ impl Server {
             submission.status,
             mizar_driver::driver::DriverSubmissionStatus::SourceLoadFailed
         );
-        if !eligible
-            || (!source_load_failed
-                && self
-                    .completed_native_diagnostics(driver, snapshots, &submission)
-                    .is_none())
+        if !source_load_failed
+            && self
+                .completed_native_diagnostics(driver, snapshots, &submission)
+                .is_none()
+        {
+            return Ok((submission, false));
+        }
+        let selected = self
+            .select_diagnostic_publication(driver, snapshots, &submission, &association)
+            .is_some();
+        Ok((submission, selected))
+    }
+
+    // Both callers supply the original submission after completed diagnostics validation
+    // (or the explicit captured SourceLoad failure). Return the preflighted ranged frames.
+    fn select_diagnostic_publication<A: mizar_session::SessionIdAllocator>(
+        &mut self,
+        driver: &mizar_driver::driver::CompilerDriver,
+        snapshots: &mizar_session::SnapshotRegistry<A>,
+        submission: &mizar_driver::driver::BuildSubmission,
+        association: &std::sync::Arc<NativeOpenBufferSnapshot>,
+    ) -> Option<Vec<Value>> {
+        if !std::sync::Arc::ptr_eq(&self.native_open_buffer_snapshot()?, association)
             || self.initialized.is_none()
             || self.shutdown
             || self.exit_code.is_some()
@@ -393,16 +409,17 @@ impl Server {
                 .validate_current_native_diagnostics(submission.session.id(), snapshots)
                 .is_err()
         {
-            return Ok((submission, false));
+            return None;
         }
-        let Some(index) = submission.diagnostic_index.clone() else {
-            return Ok((submission, false));
-        };
-        let valid = if source_load_failed {
+        let index = submission.diagnostic_index.clone()?;
+        let frames = if matches!(
+            submission.status,
+            mizar_driver::driver::DriverSubmissionStatus::SourceLoadFailed
+        ) {
             use mizar_diagnostics::failure_record::{
                 DiagnosticFreshness, DiagnosticPrimaryLocation,
             };
-            index.snapshot() == association.captured.snapshot().id
+            let valid = index.snapshot() == association.captured.snapshot().id
                 && index.obsolete_drafts().is_empty()
                 && !index.records().is_empty()
                 && index.records().iter().all(|record| {
@@ -414,13 +431,11 @@ impl Server {
                             == &DiagnosticFreshness::Current {
                                 source_snapshot: index.snapshot(),
                             }
-                })
+                });
+            valid.then(Vec::new)?
         } else {
-            crate::diagnostics::convert_index(&index, &association.captured).is_ok()
+            crate::diagnostics::convert_index(&index, &association.captured).ok()?
         };
-        if !valid {
-            return Ok((submission, false));
-        }
         let sources = association
             .captured
             .native_sources()
@@ -438,16 +453,13 @@ impl Server {
         }
         static NEXT_DIAGNOSTIC_PUBLICATION: std::sync::atomic::AtomicU64 =
             std::sync::atomic::AtomicU64::new(0);
-        let Some(id) = NEXT_DIAGNOSTIC_PUBLICATION
+        let id = NEXT_DIAGNOSTIC_PUBLICATION
             .try_update(
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
                 |id| id.checked_add(1),
             )
-            .ok()
-        else {
-            return Ok((submission, false));
-        };
+            .ok()?;
         let candidate = std::sync::Arc::new(RangedDiagnosticPublication {
             session: submission.session.id(),
             index,
@@ -508,7 +520,7 @@ impl Server {
             .expect("non-range clear lock poisoned")
             .take();
         self.deferred_fixes = registrations;
-        Ok((submission, true))
+        Some(frames)
     }
 
     /// Reads the selected producer-owned retained context without a caller-supplied store.
@@ -1499,7 +1511,7 @@ impl Server {
                     return error(id.clone(), -32602, "Invalid params");
                 }
                 self.initialized = Some(params.clone());
-                let mut result = json!({"capabilities": {"positionEncoding": "utf-16", "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true},
+                let mut result = json!({"capabilities": {"positionEncoding": "utf-16", "hoverProvider": true, "definitionProvider": true, "referencesProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true},
                     "experimental": {"mizarNonRangeDiagnostics": {"version": 1}},
                     "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true},
                     "textDocumentSync": {"openClose": true, "change": 1}}});
@@ -1576,7 +1588,9 @@ impl Server {
                             text: text.into(),
                         };
                         mizar_driver::BufferOutline::parse(&origin)
-                            .and_then(|outline| document_symbols(&outline, outline.declarations()))
+                            .and_then(|outline| {
+                                document_symbols(&outline, outline.declarations(), &mut None)
+                            })
                             .unwrap_or(Value::Null)
                     }
                     "textDocument/semanticTokens/full" => {
@@ -1594,6 +1608,7 @@ impl Server {
                         // view also terminates them at raw CR; output uses raw text.
                         let source =
                             mizar_lexer::preprocess_source_for_lexing(&text.replace('\r', "\n"));
+                        let mut project = semantic_token_projection(&source.preprocess_map);
                         let mut spans = source
                             .comments
                             .iter()
@@ -1645,13 +1660,11 @@ impl Server {
                                     mizar_lexer::TokenKind::Numeral => 2,
                                     _ => continue,
                                 };
-                                let span = mizar_lexer::SourceSpan::new(
+                                let span = SourceSpan::new(
                                     raw.span.start + token.span.start,
                                     raw.span.start + token.span.end,
                                 );
-                                let Some(ranges) =
-                                    source.preprocess_map.source_ranges_for_lexical(span)
-                                else {
+                                let Some(ranges) = project(span) else {
                                     return error(id.clone(), -32603, "Invalid token source map");
                                 };
                                 spans.extend(ranges.into_iter().map(|span| (span, kind)));
@@ -1676,6 +1689,7 @@ impl Server {
                         }
                         let mut data = Vec::new();
                         let (mut previous_line, mut previous_column) = (0, 0);
+                        let mut previous_start = 0;
                         for (span, kind) in spans {
                             if text.get(span.start..span.end).is_none() {
                                 return error(id.clone(), -32603, "Invalid token source range");
@@ -1692,7 +1706,14 @@ impl Server {
                                 if start >= end {
                                     continue;
                                 }
-                                let column = text[line_start..start].encode_utf16().count();
+                                // Reuse the last emitted start only within this raw line.
+                                // Starts stay ordered even if token ranges overlap.
+                                let column = if (line_start..=start).contains(&previous_start) {
+                                    previous_column as usize
+                                        + text[previous_start..start].encode_utf16().count()
+                                } else {
+                                    text[line_start..start].encode_utf16().count()
+                                };
                                 let length = text[start..end].encode_utf16().count();
                                 let coordinates = [line, column, length].map(|value| {
                                     u32::try_from(value)
@@ -1710,6 +1731,7 @@ impl Server {
                                 };
                                 data.extend([delta_line, delta_column, length, kind, 0]);
                                 (previous_line, previous_column) = (line, column);
+                                previous_start = start;
                             }
                         }
                         json!({"data": data})
@@ -1820,12 +1842,16 @@ impl Server {
                             )
                         )
                     }
-                    "textDocument/hover" | "textDocument/definition" => {
+                    "textDocument/hover"
+                    | "textDocument/definition"
+                    | "textDocument/references" => {
                         let valid = params.is_some_and(|params| {
-                            params
-                                .pointer("/textDocument/uri")
-                                .and_then(Value::as_str)
-                                .is_some_and(|uri| !uri.is_empty())
+                            (method != "textDocument/references"
+                                || params["context"]["includeDeclaration"].is_boolean())
+                                && params
+                                    .pointer("/textDocument/uri")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|uri| !uri.is_empty())
                                 && ["line", "character"].iter().all(|field| {
                                     params
                                         .get("position")
@@ -2197,22 +2223,40 @@ impl Server {
                         .submitted
                         .iter()
                         .find(|(id, _, _)| *id == submission.session.id())
-                        .map(|(_, _, original)| original)
+                        .map(|(_, _, original)| original.clone())
                 });
                 if let Some(association) = association
-                    && self.native_association_current(association)
+                    && self.native_association_current(&association)
                 {
-                    let notifications = self.completed_native_frontend_diagnostics(
+                    let mut notifications = self.completed_native_frontend_diagnostics(
                         &driver,
                         &snapshots,
                         &submission,
                     );
+                    // Keep ordinary frontend frames lightweight. A clean replacement
+                    // also retires the previous publication's retained handles.
+                    let payload = submission.diagnostic_index.as_ref().is_some_and(|index| {
+                        index.records().iter().any(|record| {
+                            !record.fixes().is_empty() || record.explanation().is_some()
+                        })
+                    });
+                    if notifications.is_some() && (payload || self.ranged_diagnostics.is_some()) {
+                        let ranged = self.select_diagnostic_publication(
+                            &driver,
+                            &snapshots,
+                            &submission,
+                            &association,
+                        );
+                        if payload {
+                            notifications = ranged.or(notifications);
+                        }
+                    }
                     self.write_native_notifications(
                         &driver,
                         &snapshots,
                         &submission,
                         notifications,
-                        Some(association),
+                        Some(&association),
                         output,
                     )?;
                 }
@@ -2258,21 +2302,58 @@ impl Server {
     }
 }
 
-fn document_symbols(
-    outline: &mizar_driver::BufferOutline<'_>,
+// One forward cursor per request. Only a contiguous lexical partition lets
+// us discard segments without changing the lexer's removed-comment anchors.
+fn semantic_token_projection(
+    map: &SourcePreprocessMap,
+) -> impl FnMut(SourceSpan) -> Option<Vec<SourceSpan>> + '_ {
+    use mizar_lexer::SourcePreprocessMapSegment::*;
+
+    let mut end = 0;
+    let ordered = map.segments.iter().all(|segment| match segment {
+        Original { lexical, .. } | SyntheticWhitespace { lexical, .. }
+            if lexical.start == end && lexical.start < lexical.end =>
+        {
+            end = lexical.end;
+            true
+        }
+        RemovedComment { .. } => true,
+        _ => false,
+    });
+    let mut first = 0;
+    let mut previous_start = 0;
+    let mut window = SourcePreprocessMap { segments: vec![] };
+    move |span| {
+        if !ordered || span.start < previous_start || span.start >= span.end || span.end > end {
+            return map.source_ranges_for_lexical(span);
+        }
+        previous_start = span.start;
+        for (i, segment) in map.segments.iter().enumerate().skip(first) {
+            let (Original { lexical, .. } | SyntheticWhitespace { lexical, .. }) = segment else {
+                continue;
+            };
+            if lexical.contains(span.start) {
+                first = i;
+            }
+            if lexical.end >= span.end {
+                // Only removals strictly inside the span lie between these
+                // segments. Keep the lexer's separator and containment rules.
+                window.segments.clear();
+                window.segments.extend_from_slice(&map.segments[first..=i]);
+                return window.source_ranges_for_lexical(span);
+            }
+        }
+        map.source_ranges_for_lexical(span)
+    }
+}
+
+fn document_symbols<'a>(
+    outline: &'a mizar_driver::BufferOutline<'_>,
     declarations: &[mizar_driver::OutlineDeclaration],
+    ranges: &mut Option<crate::range_mapper::OpenBufferRanges<'a>>,
 ) -> Option<Value> {
     use mizar_driver::OutlineKind::*;
 
-    let (lines, loading, origin) = outline.source();
-    let project = |span| {
-        let range =
-            crate::range_mapper::lsp_range_from_open_buffer(lines, loading, origin, span).ok()?;
-        Some(json!({
-            "start": {"line":range.start.line, "character":range.start.character},
-            "end": {"line":range.end.line, "character":range.end.character}
-        }))
-    };
     let mut symbols = Vec::with_capacity(declarations.len());
     for item in declarations {
         // SymbolKind has no proof roles. Keep the parsed role in the standard detail.
@@ -2290,12 +2371,29 @@ fn document_symbols(
             Functor => (12, "func"),
             _ => continue,
         };
+        let mut project = |span| {
+            let range = match ranges {
+                Some(batch) => batch.project(span).ok()?,
+                None => {
+                    let (lines, loading, origin) = outline.source();
+                    let (batch, range) =
+                        crate::range_mapper::open_buffer_ranges(lines, loading, origin, span)
+                            .ok()?;
+                    *ranges = Some(batch);
+                    range
+                }
+            };
+            Some(json!({
+                "start": {"line":range.start.line, "character":range.start.character},
+                "end": {"line":range.end.line, "character":range.end.character}
+            }))
+        };
         let mut symbol = json!({
             "name":item.name, "kind":kind, "detail":detail,
             "range":project(item.range)?, "selectionRange":project(item.selection)?
         });
         if !item.children.is_empty() {
-            symbol["children"] = document_symbols(outline, &item.children)?;
+            symbol["children"] = document_symbols(outline, &item.children, ranges)?;
         }
         symbols.push(symbol);
     }
@@ -2415,7 +2513,7 @@ mod tests {
         assert_eq!(
             response,
             json!({"jsonrpc": "2.0", "id": 7, "result": {
-            "capabilities": {"positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}}}})
+            "capabilities": {"positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "referencesProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}}}})
         );
     }
 
@@ -2455,6 +2553,59 @@ mod tests {
         );
         assert!(server.lsp_snapshot.is_none());
         assert!(server.native_open_buffer_snapshot().is_none());
+    }
+
+    #[test]
+    fn outline_batch_matches_single_ranges_and_rejects_foreign_child_selection() {
+        let source = |version| {
+            mizar_session::SourceOriginInput::OpenBuffer {
+                uri: "untitled:VesperTide.miz".into(),
+                expected_version: version,
+                actual_version: version,
+                text: "\u{feff}definition\r\n  struct Lantern where\r\n    ::= 🪸 =:: field flare -> set;\r\n  end;\r\nend;\r\n".into(),
+            }
+        };
+        let current = source(42);
+        let prior = source(41);
+        let outline = mizar_driver::BufferOutline::parse(&current).unwrap();
+        let old = mizar_driver::BufferOutline::parse(&prior).unwrap();
+        let parent = &outline.declarations()[0];
+        let child = &parent.children[0];
+        let foreign = old.declarations()[0].children[0].selection;
+        let mut ranges = None;
+        let symbols = document_symbols(&outline, outline.declarations(), &mut ranges).unwrap();
+        assert_eq!(symbols[0]["children"][0]["name"], "flare");
+        let batch = ranges.unwrap();
+        let (lines, loading, origin) = outline.source();
+        let single = |span| crate::lsp_range_from_open_buffer(lines, loading, origin, span);
+        for (item, symbol) in [(parent, &symbols[0]), (child, &symbols[0]["children"][0])] {
+            for (key, span) in [("range", item.range), ("selectionRange", item.selection)] {
+                let range = single(span).unwrap();
+                assert_eq!(
+                    symbol[key],
+                    json!({
+                        "start": {"line":range.start.line, "character":range.start.character},
+                        "end": {"line":range.end.line, "character":range.end.character}
+                    })
+                );
+            }
+        }
+        assert_eq!(batch.project(foreign), single(foreign));
+
+        let mixed = mizar_driver::OutlineDeclaration {
+            name: parent.name.clone(),
+            kind: parent.kind,
+            range: parent.range,
+            selection: parent.selection,
+            children: vec![mizar_driver::OutlineDeclaration {
+                name: child.name.clone(),
+                kind: child.kind,
+                range: child.range,
+                selection: foreign,
+                children: vec![],
+            }],
+        };
+        assert!(document_symbols(&outline, &[mixed], &mut None).is_none());
     }
 
     fn assert_error(server: &mut Server, message: Value, code: i32) -> Value {
@@ -3146,7 +3297,7 @@ mod tests {
                 server.handle_message(request("initialize", original.clone())),
                 Some(json!({
                     "jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                        "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                        "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "referencesProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                     }}
                 }))
             );
@@ -3265,7 +3416,7 @@ mod tests {
             vec![
                 json!({"jsonrpc": "2.0", "id": 7, "error": {"code": -32602, "message": "Invalid params"}}),
                 json!({"jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "referencesProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                 }}}),
                 json!({"jsonrpc": "2.0", "id": 7, "error": {"code": -32600, "message": "Invalid Request"}}),
                 json!({"jsonrpc": "2.0", "id": 7, "result": null}),
@@ -3308,7 +3459,7 @@ mod tests {
             server.handle_message(request("initialize", params.clone())),
             Some(
                 json!({"jsonrpc": "2.0", "id": 7, "result": {"capabilities": {
-                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
+                    "positionEncoding": "utf-16", "experimental": {"mizarNonRangeDiagnostics": {"version": 1}}, "hoverProvider": true, "definitionProvider": true, "referencesProvider": true, "documentSymbolProvider": true, "completionProvider": {"triggerCharacters": ["."]}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "semanticTokensProvider": {"legend": {"tokenTypes": ["keyword", "operator", "number", "comment"], "tokenModifiers": []}, "full": true}, "textDocumentSync": {"openClose": true, "change": 1}
                 }}})
             )
         );

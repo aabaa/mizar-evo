@@ -4,7 +4,7 @@ use mizar_artifact::{
     module_summary::ModuleSummary,
     store::{CanonicalJson, canonical_json_string},
 };
-use mizar_lexer::{ExportedSymbolShape, UserSymbolKind};
+use mizar_lexer::{ExportedSymbolShape, SourcePreprocessDiagnosticCode, UserSymbolKind};
 use mizar_resolve::{imports::PublishedImportView, symbols::SourceNotationView};
 use serde_json::{Value, json};
 
@@ -54,36 +54,49 @@ fn completion_context(text: &str, position: LspPosition) -> Option<(Context, Str
         comment.span.start <= offset
             && offset <= comment.span.end
             && if comment.kind == mizar_lexer::CommentKind::MultiLine {
-                offset < comment.span.end || !comment.lexeme.ends_with("=::")
+                offset < comment.span.end
+                    || source.diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code
+                            == SourcePreprocessDiagnosticCode::UnterminatedMultiLineComment
+                            && diagnostic.span == comment.span
+                    })
             } else {
                 !raw[..offset].ends_with('\n')
             }
     }) {
         return None;
     }
-    let (mut quote, mut escaped, mut previous) = (None, false, None);
-    let current_prefix = mizar_lexer::preprocess_source_for_lexing(&raw[..offset]);
-    for ch in current_prefix.lexical_text.chars() {
-        if let Some(delimiter) = quote {
-            if ch == '\n' {
-                quote = None;
-                escaped = false;
-            } else if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == delimiter {
-                quote = None;
+    // A newline resets quote state. On a line with quotes, truncating the input
+    // can change which delimiters the lexer treats as string contents.
+    let quoted_line = raw[..offset]
+        .rsplit('\n')
+        .next()
+        .is_some_and(|line| line.contains(['\'', '"']));
+    if quoted_line {
+        let (mut quote, mut escaped, mut previous) = (None, false, None);
+        let current_prefix = mizar_lexer::preprocess_source_for_lexing(&raw[..offset]);
+        for ch in current_prefix.lexical_text.chars() {
+            if let Some(delimiter) = quote {
+                if ch == '\n' {
+                    quote = None;
+                    escaped = false;
+                } else if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == delimiter {
+                    quote = None;
+                }
+            } else if matches!(ch, '\'' | '"') && matches!(previous, Some('(' | ',')) {
+                quote = Some(ch);
             }
-        } else if matches!(ch, '\'' | '"') && matches!(previous, Some('(' | ',')) {
-            quote = Some(ch);
+            if !ch.is_whitespace() {
+                previous = Some(ch);
+            }
         }
-        if !ch.is_whitespace() {
-            previous = Some(ch);
+        if quote.is_some() {
+            return None;
         }
-    }
-    if quote.is_some() {
-        return None;
     }
     let mut start = text[..offset]
         .char_indices()
@@ -103,11 +116,27 @@ fn completion_context(text: &str, position: LspPosition) -> Option<(Context, Str
         start += arrow + 2;
     }
     let mut prefix = text[start..offset].to_owned();
-    // Lex only the prefix preceding the incomplete name, after comment preprocessing.
-    let prefix_source = mizar_lexer::preprocess_source_for_lexing(&raw[..start]);
-    let raw = mizar_lexer::RawTokenStream::new(
-        mizar_lexer::scan_raw_recoverable(&prefix_source.lexical_text).tokens,
-    );
+    // Inside an original run, cutting after a copied byte also keeps exactly
+    // the comment separators the producer would emit for the shorter input.
+    // At the run's start a synthetic space may depend on the next byte.
+    let segments = &source.preprocess_map.segments;
+    let prefix_source;
+    let lexical_prefix = if !quoted_line
+        && let Some(end) = segments.iter().rev().find_map(|segment| match segment {
+            mizar_lexer::SourcePreprocessMapSegment::Original { lexical, source }
+                if source.start < start && start <= source.end =>
+            {
+                Some(lexical.start + (start - source.start))
+            }
+            _ => None,
+        }) {
+        &source.lexical_text[..end]
+    } else {
+        prefix_source = mizar_lexer::preprocess_source_for_lexing(&raw[..start]);
+        &prefix_source.lexical_text
+    };
+    let raw =
+        mizar_lexer::RawTokenStream::new(mizar_lexer::scan_raw_recoverable(lexical_prefix).tokens);
     let environment =
         mizar_lexer::build_lexical_environment(&[], &[]).expect("empty lexical environment");
     let scopes = mizar_lexer::build_scope_skeleton(&raw);
@@ -284,7 +313,11 @@ fn append_semantic_items(
     }
     if context.0 == Context::Citations {
         for label in &summary.exported_labels {
-            if !matches!(label.target_kind.as_str(), "theorem" | "definition") {
+            if !matches!(
+                label.target_kind.as_str(),
+                "theorem" | "lemma" | "definition"
+            ) || label.visibility != "public"
+            {
                 continue;
             }
             let mut owners = summary
@@ -294,7 +327,10 @@ fn append_semantic_items(
             let Some(owner) = owners.next() else {
                 continue;
             };
-            if owners.next().is_some() || owner.source_range.end_byte > offsets.1 as u64 {
+            if owners.next().is_some()
+                || owner.visibility != "public"
+                || owner.source_range.end_byte > offsets.1 as u64
+            {
                 continue;
             }
             let detail = format!(
@@ -318,7 +354,10 @@ fn append_semantic_items(
     if context.0 == Context::Citations {
         if let Some(labels) = imports.visible_labels() {
             for (_, module, label, path) in labels {
-                if !matches!(label.target_kind.as_str(), "theorem" | "definition") {
+                if !matches!(
+                    label.target_kind.as_str(),
+                    "theorem" | "lemma" | "definition"
+                ) {
                     continue;
                 }
                 let Some(owner) = imports
@@ -456,13 +495,53 @@ impl Server {
         if self.initialized.is_none() || self.shutdown || self.exit_code.is_some() {
             return Vec::new();
         }
-        let Some(context) = self
-            .document(uri)
-            .and_then(|(_, text)| completion_context(text, position))
-        else {
+        let Some((version, text)) = self.document(uri) else {
+            return Vec::new();
+        };
+        let Some(context) = completion_context(text, position) else {
             return Vec::new();
         };
         let mut items = syntax_items(&context);
+        // Locked workspaces publish resolved citation sites, not a list of
+        // possible names. Only complete the access path witnessed at this site.
+        if let Some(publication) = &self.imported_definitions {
+            if context.0 == Context::Citations
+                && let Some(byte) = byte_offset(text, position)
+                && let Some((_, origin, target, _, access, signature, owner)) = publication
+                    .definition(uri, byte, |uri, version, text| {
+                        self.document(uri)
+                            .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
+                    })
+            {
+                // Key both disk and open targets by the original declaration,
+                // independent of the caller's alias or the forwarding modules.
+                let path = match origin {
+                    mizar_session::SourceOriginInput::Disk { path }
+                        if !self.closed_sources.contains(&path) =>
+                    {
+                        Some(path)
+                    }
+                    mizar_session::SourceOriginInput::OpenBuffer { uri, .. } => {
+                        mizar_session::source::file_path_from_document_uri(&uri)
+                    }
+                    _ => None,
+                };
+                if let Some(path) = path.as_deref().and_then(std::path::Path::to_str)
+                    && let Some(candidate) = item(
+                        &access.split('.').map(str::to_owned).collect::<Vec<_>>(),
+                        &context.1,
+                        1,
+                        &json!([owner, path, target.start, target.end]).to_string(),
+                        format!(
+                            "Source: {uri} (version {version})\n{signature}\nDeclared in {owner}\nAccessed as {access}"
+                        ),
+                    )
+                {
+                    items.push(candidate);
+                }
+            }
+            return sort_items(items, &context.1);
+        }
         let Some((snapshot, freshness)) = self.lsp_snapshot(driver, snapshots) else {
             return sort_items(items, &context.1);
         };

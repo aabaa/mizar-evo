@@ -1,6 +1,11 @@
 //! Isolated documentation fragments and local asset readiness.
 
-use std::{collections::BTreeMap, fmt::Write, ops::Range, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    ops::Range,
+    path::Path,
+};
 
 use mizar_artifact::{
     manifest::PackageIdentity, module_summary::ModuleSummaryIdentity, store::CanonicalJson,
@@ -57,6 +62,10 @@ pub fn source_documentation(
         "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
     );
     let mut body = String::new();
+    let mut declarations = BTreeMap::new();
+    let mut by_kind = BTreeMap::<_, String>::new();
+    let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    let mut filters = BTreeMap::new();
     for graph in modules {
         let summary = graph.summary();
         let owner = &summary.module;
@@ -70,7 +79,6 @@ pub fn source_documentation(
             || owner.module_path != source.module_path.as_str()
             || owner.language_edition != source.edition.as_str()
             || summary.source_hash != source.source_hash
-            || source.loading_map.is_some()
             || !summary.reexports.is_empty()
         {
             return Err("unsupported source documentation binding".into());
@@ -84,7 +92,6 @@ pub fn source_documentation(
             .ok_or("incomplete public source inventory")?;
         let mut rows = Vec::new();
         let mut links = std::collections::HashMap::new();
-        let imports;
         for item in exports {
             if item.visibility != "public" || item.proof_status.is_some() {
                 return Err("unsupported source export".into());
@@ -95,7 +102,7 @@ pub fn source_documentation(
                     && label.source_range == item.source_range
                     && label.visibility == item.visibility
             });
-            let heading = match (labels.next(), labels.next()) {
+            let (heading, name) = match (labels.next(), labels.next()) {
                 (Some(label), None) => {
                     let href =
                         encode_doc_href(&format!("../{}", source.normalized_path.as_str()), None);
@@ -103,9 +110,20 @@ pub fn source_documentation(
                         .entry((graph.entry().clone(), label.label.clone()))
                         .and_modify(|target| *target = None)
                         .or_insert(Some(href));
-                    format!("{} {}", item.declaration_kind, label.label)
+                    (
+                        format!("{} {}", item.declaration_kind, label.label),
+                        label.label.clone(),
+                    )
                 }
-                _ => item.declaration_kind.clone(),
+                _ => {
+                    // Display the local public spelling without exposing Cargo's disk identity.
+                    let prefix = format!("{}::{}::", owner.package_id, owner.module_path);
+                    let name = item
+                        .fully_qualified_name
+                        .strip_prefix(&prefix)
+                        .unwrap_or(&item.rendered_signature);
+                    (item.declaration_kind.clone(), name.to_owned())
+                }
             };
             rows.push((
                 graph.entry().clone(),
@@ -113,15 +131,34 @@ pub fn source_documentation(
                 item,
                 source.normalized_path.as_str(),
                 heading,
+                name,
                 None,
             ));
         }
-        if graph
-            .imports()
-            .summaries()
+        let summaries = graph.imports().summaries();
+        let external = summaries
             .iter()
-            .any(|s| s.module.package_id != owner.package_id && s.module.package_version.is_some())
-        {
+            .any(|s| s.module.package_id != owner.package_id && s.module.package_version.is_some());
+        let sibling = summaries
+            .iter()
+            .any(|s| s.module.package_id == owner.package_id);
+        let imports = if external || sibling {
+            graph.documentation_leaf_imports()
+        } else {
+            None
+        };
+        // Only external imports require a listing. Without a complete view,
+        // sibling-only modules keep their declarations but gain no access paths.
+        if external && imports.is_none() {
+            return Err("unsupported source imports".into());
+        }
+        if external || sibling {
+            filters.insert(
+                &owner.module_path,
+                imports.as_ref().map(|_| BTreeMap::new()),
+            );
+        }
+        if let Some(imports) = &imports {
             let root = source
                 .file_path
                 .ancestors()
@@ -135,16 +172,13 @@ pub fn source_documentation(
                 &WorkspaceRoot::new(root.to_str().ok_or("invalid source root")?),
                 None,
             )?;
-            imports = graph
-                .source_leaf_imports()
-                .ok_or("unsupported source imports")?;
             let mut visible = imports
                 .visible_symbols()
                 .ok_or("unavailable source imports")?;
             // Index the consumer's complete visible paths, including sibling modules.
             // Import order is not a lookup priority.
             visible.sort_by(|a, b| a.3.cmp(&b.3));
-            for (_, target, item, access) in visible {
+            for (binding, target, item, access) in visible {
                 let (key, leaf) = locked
                     .packages()
                     .iter()
@@ -163,7 +197,6 @@ pub fn source_documentation(
                     || target.package_version.as_deref() != Some(&key.version.to_string())
                     || target.language_edition != unit.edition.as_str()
                     || leaf.root.join(unit.normalized_path.as_str()) != unit.file_path
-                    || unit.loading_map.is_some()
                     || item.visibility != "public"
                     || item.proof_status.is_some()
                 {
@@ -178,28 +211,67 @@ pub fn source_documentation(
                 let link = encode_doc_href(&format!("../{path}"), None);
                 // Resolver pairs each source theorem with its actual declared label.
                 // The consumer alias is not in scope inside the original owner's comment.
-                let label = access.last().ok_or("missing source access path")?;
+                let label = access.last().ok_or("missing source access path")?.clone();
                 links.insert((id.clone(), label.clone()), Some(link.clone()));
                 let access = access.join(".");
                 links.insert((graph.entry().clone(), access.clone()), Some(link));
+                let via = if binding.target() == &id {
+                    String::new()
+                } else {
+                    let relay = escape(binding.target().path().as_str(), true);
+                    format!(" (re-export via {relay})")
+                };
+                paths
+                    .entry((target.clone(), item.source_range))
+                    .or_default()
+                    .insert((
+                        &owner.module_path,
+                        escape(&access, true),
+                        via,
+                        label.clone(),
+                    ));
+                if !external {
+                    continue;
+                }
                 let from = format!(
                     "{} {} · {}",
                     escape(&key.name, true),
                     key.version,
                     escape(&target.module_path, true)
                 );
-                rows.push((id, unit, item, path, access, Some(from)));
+                rows.push((id, unit, item, path, access, label, Some((target, from))));
             }
         }
-        for (id, source, item, path, heading, from) in rows {
-            let start = usize::try_from(item.source_range.start_byte)
-                .map_err(|_| "invalid source start")?;
-            let end =
-                usize::try_from(item.source_range.end_byte).map_err(|_| "invalid source end")?;
-            validate_coordinate_range(&source.source_text, TextRange { start, end })
+        let mut original_lines = std::collections::HashMap::new();
+        for (id, source, item, path, heading, name, from) in rows {
+            // Resolver shells and comment boundaries share the loaded frame.
+            // Only the displayed coordinates refer to the original file.
+            let loaded = TextRange {
+                start: usize::try_from(item.source_range.start_byte)
+                    .map_err(|_| "invalid source start")?,
+                end: usize::try_from(item.source_range.end_byte)
+                    .map_err(|_| "invalid source end")?,
+            };
+            validate_coordinate_range(&source.source_text, loaded)
                 .map_err(|_| "invalid declaration range")?;
-            let line = source
-                .line_map
+            let (original, lines) = if let Some(map) = &source.loading_map {
+                let witness = graph.source_comments(&id).ok_or("missing source witness")?;
+                let raw = witness.original_text();
+                let original = map
+                    .original_range_for_loaded(source.source_id, loaded)
+                    .map_err(|_| "invalid source projection")?
+                    .original;
+                validate_coordinate_range(raw, original)
+                    .map_err(|_| "invalid original declaration range")?;
+                let lines = original_lines
+                    .entry(source.source_id)
+                    .or_insert_with(|| mizar_session::LineMap::new(source.source_id, raw));
+                (original, &*lines)
+            } else {
+                (loaded, &source.line_map)
+            };
+            let TextRange { start, end } = original;
+            let line = lines
                 .line_column_for_source(source.source_id, start)
                 .map_err(|_| "invalid declaration line")?
                 .line;
@@ -207,14 +279,53 @@ pub fn source_documentation(
             let heading = escape(&heading, true);
             let signature = escape(&item.rendered_signature, true);
             let path = escape(path, true);
-            if let Some(from) = from {
+            // Local and replayed symbols have different opaque IDs. Within this
+            // snapshot the owning module and original shell identify the declaration.
+            let mut navigation = String::new();
+            if from.is_none() || id.package() != graph.entry().package() {
+                let (target, display) = match &from {
+                    Some((target, display)) => (*target, display.clone()),
+                    None => (owner, format!("{title} · {module}")),
+                };
+                let anchor = format!("source-{}", declarations.len());
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    declarations.entry((target.clone(), item.source_range))
+                {
+                    writeln!(body, "<div id=\"{anchor}\">").unwrap();
+                    let kind = escape(&item.declaration_kind, true);
+                    let label = escape(&name, true);
+                    write!(
+                        navigation,
+                        "<nav><a\n  aria-label=\"Declaration index for {label} · {display}\"\n  href=\"#index-{anchor}\">Declaration index</a>"
+                    )
+                    .unwrap();
+                    // Only the root package has module sections on this page.
+                    if from.is_none() {
+                        write!(
+                            navigation,
+                            " · <a\n  aria-label=\"Owning module {module}\"\n  href=\"{href}\">Module {module}</a>"
+                        )
+                        .unwrap();
+                    }
+                    navigation.push_str("</nav>");
+                    let description = format!("{kind} · {display} · {path}:{line}");
+                    let scope = if from.is_none() { "Local" } else { "External" };
+                    writeln!(
+                        by_kind.entry(kind).or_default(),
+                        "<li><a href=\"#index-{anchor}\">{label} · {scope} · {display}</a></li>"
+                    )
+                    .unwrap();
+                    entry.insert((name, anchor, description));
+                }
+            }
+            if let Some((_, from)) = from {
                 writeln!(body, "<p>Imported <a href=\"{link}\">{heading}</a> from {from}<br><code>{signature}</code> · Source: {path}:{line}</p>").unwrap();
+                body.push_str(&navigation);
             } else {
-                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre><a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
+                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
             if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
-                && let Some(lines) =
-                    crate::comments::source_lines(graph, &id, TextRange { start, end })
+                && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
             {
                 let block = MarkdownBlock::from_source_lines(lines);
                 let html = block
@@ -224,10 +335,92 @@ pub fn source_documentation(
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
             }
+            if !navigation.is_empty() {
+                body.push_str("</div>\n");
+            }
         }
         body.push_str("</section>\n");
     }
-    Ok(format!("{page}</ul></nav>\n{body}</html>\n"))
+    page.push_str("</ul></nav>\n");
+    if !by_kind.is_empty() {
+        page.push_str("<nav aria-label=\"Declarations by kind\">\n<h2>Declarations by kind</h2>\n");
+        for (kind, links) in by_kind {
+            writeln!(
+                page,
+                "<details><summary>{kind}</summary>\n<ul>\n{links}</ul>\n</details>"
+            )
+            .unwrap();
+        }
+        page.push_str("</nav>\n");
+    }
+    // A sibling's own row can follow its consumers. Join only after all rows exist.
+    for (origin, accesses) in &paths {
+        for (consumer, access, via, label) in accesses {
+            let filter = filters.entry(*consumer).or_default();
+            let Some((_, anchor, description)) = declarations.get(origin) else {
+                *filter = None;
+                continue;
+            };
+            if let Some(names) = filter {
+                let owners: &mut BTreeMap<_, _> = names.entry(label).or_default();
+                let (_, _, links) = owners
+                    .entry(origin)
+                    .or_insert_with(|| (anchor, description, Vec::new()));
+                links.push((access, via));
+            }
+        }
+    }
+    for (consumer, filter) in filters {
+        let consumer = escape(consumer, true);
+        writeln!(page, "<details><summary>Imports in {consumer}</summary>").unwrap();
+        match filter {
+            None => page.push_str("<p>Import paths unavailable.</p>\n"),
+            Some(names) if names.is_empty() => page.push_str("<p>No public imports.</p>\n"),
+            Some(names) => {
+                page.push_str("<dl>\n");
+                for (label, owners) in names {
+                    let ambiguity = if owners.len() > 1 {
+                        " (ambiguous name)"
+                    } else {
+                        ""
+                    };
+                    writeln!(page, "<dt>{}{ambiguity}</dt>", escape(label, true)).unwrap();
+                    for (anchor, description, links) in owners.into_values() {
+                        page.push_str("<dd>");
+                        for (access, via) in links {
+                            write!(page, "<a href=\"#{anchor}\">{access}</a>{via} · ").unwrap();
+                        }
+                        writeln!(page, "{description}</dd>").unwrap();
+                    }
+                }
+                page.push_str("</dl>\n");
+            }
+        }
+        page.push_str("</details>\n");
+    }
+    page.push_str("<h2>Declaration index</h2>\n<p>Use browser Find for a name or access path. Only available import paths are shown. Actual usage: unavailable.</p>\n<ul>\n");
+    let mut entries: Vec<_> = declarations.into_iter().collect();
+    entries.sort_by(|(_, a), (_, b)| a.0.cmp(&b.0));
+    for (origin, (name, anchor, description)) in entries {
+        let name = escape(&name, true);
+        write!(
+            page,
+            "<li><a id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · {description}"
+        )
+        .unwrap();
+        if let Some(accesses) = paths.remove(&origin) {
+            for (consumer, access, via, _) in accesses {
+                let consumer = escape(consumer, true);
+                write!(
+                    page,
+                    "<br>In {consumer}: <a href=\"#{anchor}\">{access}</a>{via}"
+                )
+                .unwrap();
+            }
+        }
+        page.push_str("</li>\n");
+    }
+    Ok(format!("{page}</ul>\n{body}</html>\n"))
 }
 
 /// Composes complete selected-publication search data with canonical version-1 bytes.

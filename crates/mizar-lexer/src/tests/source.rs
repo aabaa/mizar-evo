@@ -340,6 +340,58 @@ fn preprocess_map_records_removed_comments_and_synthetic_newlines() {
 }
 
 #[test]
+fn preprocess_map_preserves_removal_runs_in_segment_order_on_unordered_input() {
+    use SourcePreprocessMapSegment::{Original, RemovedComment, SyntheticWhitespace};
+
+    let span = SourceSpan::new;
+    let removed = |start| RemovedComment {
+        source: span(start, start + 2),
+        kind: CommentKind::MultiLine,
+    };
+    let map = crate::SourcePreprocessMap {
+        segments: vec![
+            Original {
+                lexical: span(4, 7),
+                source: span(30, 33),
+            },
+            removed(8),
+            removed(10),
+            SyntheticWhitespace {
+                lexical: span(2, 3),
+                anchor: span(12, 13),
+            },
+            removed(16),
+            removed(18),
+        ],
+    };
+    let project = |start, end| map.source_ranges_for_lexical(span(start, end));
+
+    // The next lexical start wins even when it precedes the previous end.
+    assert_eq!(
+        project(2, 2),
+        Some(vec![span(8, 10), span(10, 12), span(12, 13)])
+    );
+    assert_eq!(project(2, 3), Some(vec![span(12, 13)]));
+    // A trailing run instead shares the preceding end.
+    assert_eq!(
+        project(3, 3),
+        Some(vec![span(12, 13), span(16, 18), span(18, 20)])
+    );
+    assert_eq!(
+        project(1, 7),
+        Some(vec![
+            span(30, 33),
+            span(8, 10),
+            span(10, 12),
+            span(12, 13),
+            span(16, 18),
+            span(18, 20)
+        ])
+    );
+    assert_eq!(project(1, 8), None);
+}
+
+#[test]
 fn preprocess_map_maps_ranges_spanning_removed_comments() {
     let source = "alpha::= hidden =::beta";
     let preprocessed = preprocess_source_for_lexing(source);
@@ -661,6 +713,70 @@ fn preprocess_source_covers_comment_removal_edges() {
             );
         }
     }
+}
+
+#[test]
+fn block_delimiter_overlap_waits_for_a_separate_closer() {
+    let source = "oak::=::hidden λ=::elm";
+    let result = preprocess_source_for_lexing(source);
+    let span = SourceSpan::new(3, source.len() - 3);
+
+    assert!(result.diagnostics.is_empty());
+    assert_eq!(result.lexical_text, "oak elm");
+    assert_eq!(result.comments.len(), 1);
+    assert_eq!(result.comments[0].kind, CommentKind::MultiLine);
+    assert_eq!(result.comments[0].span, span);
+    assert_eq!(result.comments[0].lexeme, "::=::hidden λ=::");
+    assert_eq!(
+        result
+            .preprocess_map
+            .source_ranges_for_lexical(SourceSpan::new(3, 4)),
+        Some(vec![span])
+    );
+}
+
+#[test]
+fn block_delimiter_overlap_without_a_closer_is_unterminated() {
+    for source in ["ink::=::", "ink::=::import hidden;\nλ"] {
+        let result = preprocess_source_for_lexing(source);
+        let span = SourceSpan::new(3, source.len());
+        assert_eq!(result.comments.len(), 1);
+        assert_eq!(result.comments[0].span, span);
+        assert_eq!(result.diagnostics.len(), 1);
+        let diagnostic = &result.diagnostics[0];
+        assert_eq!(diagnostic.span, span);
+        assert_eq!(
+            diagnostic.code,
+            SourcePreprocessDiagnosticCode::UnterminatedMultiLineComment
+        );
+        assert_eq!(
+            diagnostic.payload,
+            SourcePreprocessDiagnosticPayload::UnterminatedMultiLineComment {
+                opener: SourceSpan::new(3, 6),
+                recovery: SourcePreprocessRecoveryHint::PreserveNewlinesAndDropCommentText,
+            }
+        );
+        if let Some(lf) = source.find('\n') {
+            assert_eq!(result.lexical_text, "ink\n");
+            assert_eq!(
+                result
+                    .preprocess_map
+                    .source_ranges_for_lexical(SourceSpan::new(3, 4)),
+                Some(vec![SourceSpan::new(lf, lf + 1)])
+            );
+        } else {
+            assert_eq!(result.lexical_text, "ink");
+        }
+    }
+}
+
+#[test]
+fn block_delimiter_overlap_in_string_precedes_an_empty_block() {
+    let result = preprocess_source_for_lexing(r#"@latex("::=::")::==::mark"#);
+    assert!(result.diagnostics.is_empty());
+    assert_eq!(result.lexical_text, r#"@latex("::=::") mark"#);
+    assert_eq!(result.comments.len(), 1);
+    assert_eq!(result.comments[0].lexeme, "::==::");
 }
 
 #[test]

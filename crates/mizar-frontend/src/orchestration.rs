@@ -1489,6 +1489,67 @@ mod tests {
     const A23_PREFIX: &[u8] = b"mizar-frontend-output-disk-v1";
 
     #[test]
+    fn malformed_export_tail_keeps_the_next_reserve_and_its_semicolon() {
+        let fixture = PackageFixture::new();
+        let text = "export Aspen 87\nreserve fern for set;";
+        fixture.write("src/fern.miz", text);
+        let output = frontend_for_fixture(&fixture, MizarParserSeam)
+            .run(
+                fixture.request("src/fern.miz"),
+                &InMemorySessionIdAllocator::new(),
+            )
+            .unwrap();
+        let ast = output.ast.as_ref().unwrap();
+        assert_eq!(ast.source_id, output.source.source_id);
+        let span = |start, end| SourceRange {
+            source_id: output.source.source_id,
+            start,
+            end,
+        };
+        assert_eq!(output.diagnostics.len(), 2, "{:?}", output.diagnostics);
+        for (diagnostic, (code, location)) in output.diagnostics.iter().zip([
+            ("malformed_export", span(13, 15)),
+            ("missing_semicolon", span(16, 23)),
+        ]) {
+            assert_eq!(diagnostic.code, DiagnosticCode::Syntax(code.into()));
+            assert_eq!(
+                diagnostic.location,
+                DiagnosticLocation::SourceRange(location)
+            );
+            assert_eq!(diagnostic.export_semicolon_insertion, None);
+        }
+        let items = ast
+            .nodes()
+            .iter()
+            .find(|n| n.kind == SurfaceNodeKind::ItemList)
+            .unwrap();
+        assert_eq!(items.children.len(), 2);
+        let export = ast.node(items.children[0]).unwrap();
+        let reserve = ast.node(items.children[1]).unwrap();
+        assert_eq!(export.kind, SurfaceNodeKind::ExportItem);
+        assert_eq!(export.range, span(0, 15));
+        assert_eq!(reserve.kind, SurfaceNodeKind::ReserveItem);
+        assert_eq!(reserve.range, span(16, text.len()));
+        let skipped = ast.trivia().skipped_token_ranges();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].range, span(13, 15));
+        let keys = &output.cache_keys;
+        assert_eq!(
+            keys.tokens.version.as_ref(),
+            "mizar-frontend/token-stream-cache-key/v11"
+        );
+        let key = keys.ast.as_ref().unwrap();
+        assert_eq!(key.token_stream_hash, keys.tokens.stable_hash());
+        assert_eq!(
+            key.parser_version.version.as_ref(),
+            "mizar-parser/surface-ast-v61"
+        );
+        let mut old = key.clone();
+        old.parser_version.version = "mizar-parser/surface-ast-v59".into();
+        assert_ne!(key.stable_hash(), old.stable_hash());
+    }
+
+    #[test]
     fn branch_import_rejects_alias_without_losing_the_next_declaration() {
         use mizar_syntax::SyntaxRecoveryKind::SkippedToken;
 
@@ -1569,7 +1630,7 @@ mod tests {
         assert_eq!(key.token_stream_hash, keys.tokens.stable_hash());
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v59"
+            "mizar-parser/surface-ast-v61"
         );
         for generation in 55..=58 {
             let mut previous = key.clone();
@@ -3135,7 +3196,7 @@ mod tests {
         );
         assert_eq!(
             ast.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v59"
+            "mizar-parser/surface-ast-v61"
         );
         assert_eq!(ast.token_stream_hash, keys.tokens.stable_hash());
         // Compare keys only. Never restore an output from another generation.
@@ -3197,7 +3258,7 @@ mod tests {
         let key = restored.cache_keys.ast.unwrap();
         assert_eq!(
             key.parser_version.version.as_ref(),
-            "mizar-parser/surface-ast-v59"
+            "mizar-parser/surface-ast-v61"
         );
         assert_eq!(
             key.token_stream_hash,
@@ -3703,7 +3764,7 @@ mod tests {
                 .version
                 .as_ref();
             assert_eq!(parser_version, MIZAR_PARSER_CACHE_KEY_VERSION);
-            assert_eq!(parser_version, "mizar-parser/surface-ast-v59");
+            assert_eq!(parser_version, "mizar-parser/surface-ast-v61");
             assert_ne!(
                 parser_version, "mizar-parser/surface-ast-v5",
                 "the corrected G6 AST must not reuse the historical v5 namespace"
@@ -3757,7 +3818,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v59",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v61",
             "legal omitted justifications must not reuse the historical v6 namespace"
         );
         assert_eq!(output.ast, replay.ast);
@@ -3839,7 +3900,7 @@ mod tests {
                     .parser_version
                     .version
                     .as_ref(),
-                "mizar-parser/surface-ast-v59"
+                "mizar-parser/surface-ast-v61"
             );
             assert_eq!(output.ast, replay.ast);
             assert_eq!(output.diagnostics, replay.diagnostics);
@@ -3887,7 +3948,7 @@ mod tests {
             MIZAR_PARSER_CACHE_KEY_VERSION
         );
         assert_eq!(
-            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v59",
+            MIZAR_PARSER_CACHE_KEY_VERSION, "mizar-parser/surface-ast-v61",
             "Step 5A.6 parser output semantics must not reuse the v5 AST cache namespace"
         );
     }
@@ -3963,7 +4024,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v59"
+            "mizar-parser/surface-ast-v61"
         );
         assert_eq!(target.ast, target_replay.ast);
         assert_eq!(target.diagnostics, target_replay.diagnostics);
@@ -4022,7 +4083,7 @@ mod tests {
                 .parser_version
                 .version
                 .as_ref(),
-            "mizar-parser/surface-ast-v59"
+            "mizar-parser/surface-ast-v61"
         );
         assert_eq!(control.ast, control_replay.ast);
         assert_eq!(control.diagnostics, control_replay.diagnostics);

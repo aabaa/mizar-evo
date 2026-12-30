@@ -2926,6 +2926,8 @@ impl Parser {
             if self.is_semicolon_at(cursor) {
                 children.push(self.token_node_ids[cursor]);
                 cursor += 1;
+            } else if self.is_item_start_at(cursor) {
+                self.diagnose_missing_semicolon(cursor);
             }
         } else {
             self.diagnose_missing_semicolon(cursor);
@@ -9327,6 +9329,8 @@ impl Parser {
             if self.is_semicolon_at(cursor) {
                 children.push(self.token_node_ids[cursor]);
                 cursor += 1;
+            } else if self.is_item_start_at(cursor) {
+                self.diagnose_missing_semicolon(cursor);
             }
         } else {
             self.diagnose_missing_semicolon(cursor);
@@ -9516,7 +9520,14 @@ impl Parser {
                     cursor,
                     "expected module alias after `as` in import statement",
                 );
-                if let Some(recovery) = self.recover_malformed_tail(cursor) {
+                // A lone item keyword before `;` cannot start a complete declaration.
+                let recovery =
+                    if self.is_semicolon_at(cursor + 1) && self.is_top_level_keyword_at(cursor) {
+                        self.emit_malformed_tail_recovery(cursor, cursor + 1)
+                    } else {
+                        self.recover_malformed_tail(cursor)
+                    };
+                if let Some(recovery) = recovery {
                     children.push(recovery.id);
                     recovery_nodes.extend(recovery.recovery_nodes);
                     cursor = recovery.next_position;
@@ -14332,7 +14343,10 @@ impl Parser {
 
     fn recover_malformed_tail(&mut self, position: usize) -> Option<ParsedItem> {
         let mut cursor = position;
-        while cursor < self.request.tokens.len() && !self.is_semicolon_at(cursor) {
+        while cursor < self.request.tokens.len()
+            && !self.is_semicolon_at(cursor)
+            && !self.is_item_start_at(cursor)
+        {
             cursor += 1;
         }
         self.emit_malformed_tail_recovery(position, cursor)

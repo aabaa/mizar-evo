@@ -176,6 +176,40 @@ theorem"#,
 }
 
 #[test]
+fn ordered_token_projection_matches_whole_map_for_every_interval() {
+    use mizar_lexer::{SourceSpan, preprocess_source_for_lexing};
+
+    for text in [
+        ":: only",
+        "::=a=::::=b=::for::=🌙=::17 ::=x=::::=y=:: end:: tail",
+        "1::=a\n\nb=::2 ::: doc\n3::=unfinished\n",
+    ] {
+        let source = preprocess_source_for_lexing(text);
+        let len = source.lexical_text.len();
+        let mut map = source.preprocess_map;
+        for reversed in [false, true] {
+            if reversed {
+                map.segments.reverse();
+            }
+            let mut project = super::semantic_token_projection(&map);
+            for start in 0..=len {
+                for end in start..=len + 1 {
+                    let span = SourceSpan::new(start, end);
+                    assert_eq!(
+                        project(span),
+                        map.source_ranges_for_lexical(span),
+                        "{text:?} {span:?} reversed={reversed}"
+                    );
+                }
+            }
+            // A backwards query must still see the prefix the cursor passed.
+            let whole = SourceSpan::new(0, len);
+            assert_eq!(project(whole), map.source_ranges_for_lexical(whole));
+        }
+    }
+}
+
+#[test]
 fn comments_unicode_bom_and_mixed_raw_newlines_use_utf16_coordinates() {
     let mut server = Server::default();
     initialize(&mut server);
@@ -202,6 +236,27 @@ fn comments_unicode_bom_and_mixed_raw_newlines_use_utf16_coordinates() {
             2,0,3,0,0
         ]})
     );
+}
+
+#[test]
+fn long_conjunction_keeps_raw_utf16_deltas_and_resets_after_line_breaks() {
+    let mut server = Server::default();
+    initialize(&mut server);
+    let uri = "file:///conjunction.miz";
+    let text = format!(
+        "1{} = ::=𝔸e\u{301}=:: 1 ;\r\n\r  22 = 22 ;",
+        " = 1 & 1".repeat(1024)
+    );
+    open(&mut server, uri, &text);
+
+    let mut data = vec![0, 0, 1, 2, 0];
+    for _ in 0..1024 {
+        data.extend([0, 2, 1, 1, 0, 0, 2, 1, 2, 0, 0, 2, 1, 1, 0, 0, 2, 1, 2, 0]);
+    }
+    // The comment takes ten UTF-16 units, then a space precedes the numeral.
+    data.extend([0, 2, 1, 1, 0, 0, 2, 10, 3, 0, 0, 11, 1, 2, 0, 0, 2, 1, 1, 0]);
+    data.extend([2, 2, 2, 2, 0, 0, 3, 1, 1, 0, 0, 2, 2, 2, 0, 0, 3, 1, 1, 0]);
+    assert_eq!(tokens(&mut server, 2, Some(uri)), json!({"data":data}));
 }
 
 #[test]

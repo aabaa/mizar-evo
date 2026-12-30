@@ -2484,6 +2484,48 @@ mod tests {
     }
 
     #[test]
+    fn block_delimiter_overlap_hides_inner_import_until_first_closer() {
+        let text = "::=::import decoy;\n::= still hidden\n=::import harbor;";
+        let (source, preprocessed, bridge) = preprocessed_source(text);
+        let id = source.source_id;
+        let keyword = exact_range(id, text, "import harbor");
+        let path = exact_range(id, text, "harbor");
+        let semicolon = range(id, text.len() - 1, text.len());
+
+        assert!(preprocessed.diagnostics.is_empty());
+        assert_eq!(preprocessed.lexical_text.as_str(), "\n\nimport harbor;");
+        assert_eq!(preprocessed.comments.len(), 1);
+        assert_eq!(
+            preprocessed.comments[0].source_range,
+            range(
+                id,
+                exact_range(id, text, "::=::import").start,
+                keyword.start
+            )
+        );
+        assert_eq!(preprocessed.import_stubs.len(), 1);
+        let stub = &preprocessed.import_stubs[0];
+        assert_eq!(stub.path.spelling.as_ref(), "harbor");
+        assert_eq!(stub.path.span, path);
+
+        let environment = empty_environment();
+        let stream = tokenize(
+            TokenizeRequest::new(&preprocessed, &environment, ParserLexContext::general()),
+            &bridge,
+        )
+        .unwrap();
+        assert!(stream.diagnostics.is_empty());
+        assert_eq!(
+            token_kinds_texts_and_spans(&stream),
+            [
+                (TokenKind::ReservedWord, "import", keyword),
+                (TokenKind::Identifier, "harbor", path),
+                (TokenKind::ReservedSymbol, ";", semicolon),
+            ]
+        );
+    }
+
+    #[test]
     fn raw_scan_token_spans_map_through_preprocess_bridge() {
         let text = "alpha::=hidden=::beta";
         let (source, preprocessed, bridge) = preprocessed_source(text);

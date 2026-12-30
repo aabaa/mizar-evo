@@ -29,13 +29,20 @@ segment or terminal name, inserting only the suffix after the last dot.
 Type candidates use mode/structure/attribute kinds, terms functor/constructor/
 selector kinds, formulas predicate/attribute kinds; aliases retain their
 published notation kind and relation rather than inheriting guessed semantics.
-Citation candidates are published theorem/definition labels, not ATP premises;
-unpublished private and proof-local labels remain unavailable.
+Citation candidates use published theorem, lemma and definition labels and
+their owners' signatures. Unpublished private and proof-local labels remain
+unavailable. Completion grants no proof authority.
 Local declarations become available at their authenticated completion boundary;
 imported public surfaces and alias paths come from the resolver view. Missing
 products stay unavailable. Standalone operator events update spelling metadata
 after activation and do not introduce symbols. Preserve distinct overloads and
 spelling pieces, exact arity and supplied signatures/statuses.
+
+For locked Cargo sources, the [definition publication](navigation.md#implementation-boundary)
+exposes individual resolved citations. Within a current imported citation,
+complete only its published access path. Use the versioned owner, original
+file and declaration span for identity across aliases. An unresolved prefix,
+closed disk target or stale publication supplies no candidate.
 
 ## Freshness and deterministic delivery
 

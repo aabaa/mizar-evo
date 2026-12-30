@@ -205,6 +205,10 @@ Parser `mizar-parser/surface-ast-v58` は[統合版 Parser](parsing.md) を識�
 
 Parser `mizar-parser/surface-ast-v59` は、同じ Parser 入力でも [branch import の別名の回復](../../mizar-parser/ja/recovery.md)を v58 と区別する。Token v11 とキー・保存形式は変えない。
 
+Parser `mizar-parser/surface-ast-v60` は[次のモジュール項目の直前での回復](../../mizar-parser/ja/recovery.md)を v59 と区別する。Driver の両依存ダイジェストに新しい Parser 世代を反映する。Token v11、ソースの同一性、保存形式は変えない。
+
+Parser `mizar-parser/surface-ast-v61` は [import の `as` 直後の単独予約語の回復](../../mizar-parser/ja/recovery.md)を v60 と区別する。Parser 世代の変更だけで Driver の両依存ダイジェストが変わる。Token v11 は変えない。
+
 ## アルゴリズム / ロジック
 
 `Frontend::run` は、各 phase が必要な入力を生成した後で cache key を計算し、束を `FrontendOutput` に保存する。この crate は cache record を永続化しない。source-spanned artifact を cache する driver は、frontend key が scheduler-local id を意図的に除外しているため、record を公開する前にこれらの内容 key を自前の source-version または snapshot task identity と合成する必要がある。lexical text を保つコメントのみの編集では、表示 source range がずれても token と AST の content key は安定し得る。そのため、正確な range reuse が必要な cache では source-version composition が必須である。

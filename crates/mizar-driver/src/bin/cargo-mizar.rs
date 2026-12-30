@@ -37,7 +37,8 @@ use std::{
 };
 
 const GENERATED: &str = "MIZAR_GENERATED_RS";
-const USAGE: &str = "usage: cargo mizar <check|verify|watch [--count N]|diagnostics|build|fmt --check|clean> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script";
+const USAGE: &str = "usage: cargo mizar <check|verify|watch [--count N]|diagnostics|build|fmt --check> [--workspace | --package NAME] [--locked] [--offline] [--message-format human|json] outside a build script
+       cargo mizar clean --package NAME [--locked] [--offline] [--message-format human|json] outside a build script";
 const TOOLS: &[(&str, &[&str])] = &[
     ("semver-check", &["--baseline", "--check", "--json"]),
     ("deps", &["--file", "--all", "--json"]),
@@ -279,7 +280,11 @@ fn main() -> ExitCode {
             .map_err(|_| "invalid version")?;
         let inputs =
             default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
-        let packages = read_cargo_workspace(&workspace, &toolchain)?;
+        let packages = match read_cargo_workspace(&workspace, &toolchain) {
+            Ok(packages) => packages,
+            // A changed manifest or lock can still produce the same workspace error.
+            Err(error) => return Ok((inputs, Err(error))),
+        };
         let mut pending = packages
             .iter()
             .filter(|(k, p)| p.workspace_member && package.is_none_or(|name| name == k.name))
@@ -294,18 +299,22 @@ fn main() -> ExitCode {
             }
             let p = &packages[key];
             pending.extend(p.dependencies.values());
-            manifests.push(default_runtime_hash(&p.root, None));
-            for file in &p.files {
-                let path = p.root.join(&file.normalized_path);
+            let runtime = default_runtime_hash(&p.root, None);
+            manifests.push(runtime);
+            // External path dependencies can lack a manifest/lock pair.
+            // Still observe their manifest bytes without granting runtime authority.
+            let files = p.files.iter().map(|file| file.normalized_path.as_str());
+            for path in files.chain(runtime.is_none().then_some("Cargo.toml")) {
                 sources.push(
-                    fs::read(path)
+                    fs::read(p.root.join(path))
                         .map(|bytes| blake3::hash(&bytes))
                         .map_err(|e| e.kind()),
                 );
             }
         }
-        Ok::<_, String>((inputs, packages, manifests, sources))
+        Ok::<_, String>((inputs, Ok((packages, manifests, sources))))
     };
+    let json = format == Some("json") || seen.contains("--json");
     let mut previous = None;
     let result = loop {
         let before = watch.then(observe);
@@ -315,13 +324,12 @@ fn main() -> ExitCode {
         }
         let result = match &before {
             _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
-            Some(Err(error)) => Err(error.clone().into()),
-            _ => dispatch(if watch { "check" } else { command }, package),
+            Some(Err(error) | Ok((_, Err(error)))) => Err(error.clone().into()),
+            _ => dispatch(if watch { "check" } else { command }, package, json),
         };
         if watch && before != Some(observe()) {
             continue;
         }
-        let json = format == Some("json") || seen.contains("--json");
         let mut sequents = Vec::new();
         let mut summaries = Vec::new();
         if let Ok(claims) = &result {
@@ -630,7 +638,9 @@ impl Analysis {
                 }
                 for row in &surface.exported_symbols {
                     let item = (&names[&origin], row.origin_id.as_str());
-                    if symbols.insert(item) && row.declaration_kind == "theorem" {
+                    if symbols.insert(item)
+                        && matches!(row.declaration_kind.as_str(), "theorem" | "lemma")
+                    {
                         theorems += 1;
                     }
                     if forwarding {
@@ -747,7 +757,10 @@ fn formula(
 }
 
 impl Analysis {
-    fn surface(&self, checkout: &Path) -> AnalysisResult<BTreeMap<String, mizar_session::Hash>> {
+    fn surface(
+        &self,
+        checkout: &Path,
+    ) -> AnalysisResult<BTreeMap<(String, &str), mizar_session::Hash>> {
         use mizar_checker::source_sequent::{check_definition_interfaces, check_public_statement};
         use mizar_resolve::env::SymbolKind;
         let package_origin = |id: &ModuleId| -> AnalysisResult<String> {
@@ -770,10 +783,13 @@ impl Analysis {
                 format!("{}@{}#{location}", key.name, key.version)
             })
         };
+        let core = ModuleId::language_core()?;
         let mut api = BTreeMap::new();
         for owner in &self.selected {
             let graph = &self.graphs[owner];
+            let owner_name = format!("{}.{}", self.owner.name, owner.path().as_str());
             let mut modules = BTreeSet::from([owner.clone()]);
+            let mut membership = None;
             for (binding, summary) in graph
                 .imports()
                 .visible_surfaces()
@@ -783,23 +799,45 @@ impl Analysis {
                     target.package_id == binding.target().package().as_str()
                         && target.module_path == binding.target().path().as_str()
                 }) {
-                    modules.insert(ModuleId::new(
+                    let origin = ModuleId::new(
                         mizar_session::PackageId::new(&summary.module.package_id),
                         ModulePath::new(&summary.module.module_path),
-                    ));
+                    );
+                    if origin == core {
+                        // Resolve binds the source-free prelude's source_hash to the TG digest.
+                        // Authenticate every forwarded route before collapsing aliases.
+                        let declaration = TgDeclarationIdentity::from_builtin(
+                            &summary.module.language_edition,
+                            summary.source_hash,
+                            &summary.module.module_path,
+                            "in",
+                        )
+                        .ok_or("invalid virtual core interface")?;
+                        membership = Some(declaration);
+                    } else {
+                        modules.insert(origin);
+                    }
                 }
+            }
+            if let Some(declaration) = membership {
+                let (edition, digest, module) = declaration.module_key();
+                let selector = declaration.selector();
+                let prefix = format!("{owner_name} export {module}");
+                let element = format!("{prefix} predicate {selector}");
+                let value = json!([edition, digest.to_lower_hex(), module, selector]);
+                api.insert((prefix, module), hash_text("module"));
+                api.insert((element, module), hash_text(&value.to_string()));
             }
             for id in modules {
                 let g = self.graphs.get(&id).ok_or("missing re-export source")?;
                 let (_, symbols) = g.source(&id).ok_or("missing API source")?;
-                let mut prefix = format!("{}.{}", self.owner.name, owner.path().as_str());
+                // A dotted package directory and a nested module can render identically.
+                // Retain the declaring module path separately for pairing.
+                let module = g.entry().path().as_str();
+                let mut prefix = owner_name.clone();
                 if &id != owner {
-                    prefix = format!(
-                        "{prefix} export {}.{}",
-                        package_origin(&id)?,
-                        id.path().as_str()
-                    );
-                    api.insert(prefix.clone(), hash_text("module"));
+                    prefix = format!("{prefix} export {}.{module}", package_origin(&id)?);
+                    api.insert((prefix.clone(), module), hash_text("module"));
                 }
                 let inventory = g.public_inventory().ok_or("incomplete public inventory")?;
                 let mut definitions = BTreeMap::new();
@@ -850,7 +888,7 @@ impl Analysis {
                         .rsplit("::")
                         .next()
                         .ok_or("missing name")?;
-                    let identity = format!("{prefix} {} {name}", row.declaration_kind);
+                    let element = format!("{prefix} {} {name}", row.declaration_kind);
                     let value = match row.declaration_kind.as_str() {
                         "type-alias" => hash_text(&json!(row.rendered_signature).to_string()),
                         "predicate" | "functor" | "attribute" | "mode" => definitions
@@ -865,7 +903,7 @@ impl Analysis {
                         }
                         _ => return Err("incomplete public interface".into()),
                     };
-                    if api.insert(identity, value).is_some() {
+                    if api.insert((element, module), value).is_some() {
                         return Err("ambiguous public identity".into());
                     }
                 }
@@ -970,14 +1008,15 @@ impl Analysis {
             old.current(&base_root)?;
             let mut changes = Vec::new();
             let mut major = false;
-            for (element, hash) in &before {
-                if now.get(element) != Some(hash) {
+            for (key, hash) in &before {
+                if now.get(key) != Some(hash) {
                     major = true;
-                    changes.push(json!({"code":"W0301","element":element,"change":if now.contains_key(element) {"changed"} else {"removed"},"bump":"MAJOR"}));
+                    changes.push(json!({"code":"W0301","element":key.0,"change":if now.contains_key(key) {"changed"} else {"removed"},"bump":"MAJOR"}));
                 }
             }
             for key in now.keys().filter(|k| !before.contains_key(*k)) {
-                changes.push(json!({"code":"W0302","element":key,"change":"added","bump":"MINOR"}));
+                changes
+                    .push(json!({"code":"W0302","element":key.0,"change":"added","bump":"MINOR"}));
             }
             if self.packages[&self.owner].edition.as_str()
                 > old.packages[&old.owner].edition.as_str()
@@ -1022,6 +1061,94 @@ impl Analysis {
         fs::remove_dir_all(scratch)?;
         result
     }
+}
+
+#[test]
+fn semver_pairs_virtual_membership_alongside_locked_core_modules() -> AnalysisResult<()> {
+    let root = env::temp_dir()
+        .canonicalize()?
+        .join(format!("mizar-semver-tides-{}", process::id()));
+    fs::create_dir(&root)?;
+    fs::create_dir(root.join("src"))?;
+    fs::write(root.join("src/lib.rs"), "")?;
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nexclude=['west','east']
+         [package]\nname='chart'\nversion='1.0.0'\nedition='2024'
+         [package.metadata.mizar]\nedition='2026'
+         [dependencies]
+         past={package='tide',path='west'}
+         future={package='tide',path='east'}",
+    )?;
+    let lock = "version=4
+        [[package]]\nname='chart'\nversion='1.0.0'
+        dependencies=['tide 1.0.0','tide 2.0.0']
+        [[package]]\nname='tide'\nversion='1.0.0'
+        [[package]]\nname='tide'\nversion='2.0.0'";
+    fs::write(root.join("Cargo.lock"), lock)?;
+    for (dir, version, source) in [
+        (
+            "west",
+            "1.0.0",
+            "import core as Sea; export Sea; type Gauge = set;",
+        ),
+        ("east", "2.0.0", "type Gauge = object;"),
+    ] {
+        let path = root.join(dir);
+        fs::create_dir_all(path.join("src"))?;
+        fs::write(path.join("src/lib.rs"), "")?;
+        fs::write(
+            path.join("Cargo.toml"),
+            format!(
+                "[package]\nname='tide'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'"
+            ),
+        )?;
+        fs::write(path.join("src/core.miz"), source)?;
+    }
+    fs::write(
+        root.join("src/bay.miz"),
+        "import past.core as West; import future.core as East; export West; export East;",
+    )?;
+    fs::write(
+        root.join("src/port.miz"),
+        "import .bay as Bay; import core as Ocean; export Bay; export Ocean;",
+    )?;
+    fs::write(
+        root.join("src/inland.miz"),
+        "import .bay as Coast; import core as Water;",
+    )?;
+
+    // Pin the preimage independently of the resolver and the projection under test.
+    let membership = hash_text(
+        r#"["2026","e19dce4eaaedd99d18b5efe76083fbf1f8eb4df2d8eec96281d5c2e0afa24335","core","in"]"#,
+    );
+    let marker = hash_text("module");
+    let mut expected =
+        BTreeMap::from([(("chart.port export chart.bay".to_owned(), "bay"), marker)]);
+    for owner in ["bay", "port"] {
+        for (item, value) in [
+            ("core", marker),
+            ("core predicate in", membership),
+            ("tide@1.0.0#west.core", marker),
+            (
+                "tide@1.0.0#west.core type-alias Gauge",
+                hash_text(r#""type [] = set""#),
+            ),
+            ("tide@2.0.0#east.core", marker),
+            (
+                "tide@2.0.0#east.core type-alias Gauge",
+                hash_text(r#""type [] = object""#),
+            ),
+        ] {
+            expected.insert((format!("chart.{owner} export {item}"), "core"), value);
+        }
+    }
+    let analysis = Analysis::load(&root, &root, None)?;
+    assert_eq!(analysis.surface(&root)?, expected);
+    analysis.current(&root)?;
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock"))?, lock);
+    fs::remove_dir_all(root)?;
+    Ok(())
 }
 
 // Only the method in Proof's sequent header describes the refutation.
@@ -1072,6 +1199,7 @@ fn sequent_method_requires_matching_decision_and_refutation() {
 fn dispatch(
     command: &str,
     package: Option<&str>,
+    json: bool,
 ) -> Result<Vec<(String, EvaluatedClaimClosure)>, Box<dyn std::error::Error>> {
     let root = env::current_dir()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
@@ -1095,15 +1223,22 @@ fn dispatch(
             let path = member.root.join(&file.normalized_path);
             let text = fs::read_to_string(&path)
                 .map_err(|e| format!("{} {}: {e}", key.name, file.normalized_path))?;
-            if command == "fmt"
-                && formatting.is_none()
-                && ((!text.is_empty() && !text.ends_with('\n'))
-                    || mizar_session::normalize_source_text(&text).1.is_some())
-            {
-                formatting = Some(format!(
-                    "{} {}: formatting required",
-                    key.name, file.normalized_path
-                ));
+            if command == "fmt" && formatting.is_none() {
+                let missing_newline = !text.is_empty() && !text.ends_with('\n');
+                let needs_normalization = mizar_session::normalize_source_text(&text).1.is_some();
+                let detail = match (needs_normalization, missing_newline) {
+                    (false, false) => None,
+                    _ if json => Some(""),
+                    (true, false) => Some(" (Session normalization)"),
+                    (false, true) => Some(" (missing final newline)"),
+                    (true, true) => Some(" (Session normalization and missing final newline)"),
+                };
+                formatting = detail.map(|reason| {
+                    format!(
+                        "{} {}: formatting required{reason}",
+                        key.name, file.normalized_path
+                    )
+                });
             }
             sources.push((path, text));
         }

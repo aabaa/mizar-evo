@@ -37,7 +37,7 @@ When implementing citation edits, preserve computed steps with validated executa
 ## Source documentation
 
 Run `mizar doc [--workspace PATH] [--locked] [--offline]` at a Cargo root with a Mizar 2026 package. Every other Mizar package must be a local 2026 package under that root, reachable through the locked Cargo dependency graph. Capture their files in the same snapshot and check imported source hashes before rendering the root package. Both lock and offline constraints always apply. With both binaries installed together, `cargo mizar doc --locked --offline` selects the current root.
-Driver captures a disk snapshot and dispatches the [source index](../../mizar-doc/en/render.md#source-declaration-index) through a request-local registry. After staging it rechecks Cargo membership, input hashes, [destination](../../mizar-build/en/planner.md#cargo-package-identity) and every resolved interface. A successful directory rename installs `index.html` and prints its path. Move existing output aside before regenerating. Invalid options exit 2 and generation errors exit 1. The build-only batch API has no Doc owner.
+Driver captures a disk snapshot and dispatches the [source index](../../mizar-doc/en/render.md#source-declaration-index) through a request-local registry. After staging it rechecks Cargo membership, the exact original bytes of every source, [destination](../../mizar-build/en/planner.md#cargo-package-identity) and every resolved interface. A successful directory rename installs `index.html` and prints its path. Move existing output aside before regenerating. Invalid options exit 2 and generation errors exit 1. The build-only batch API has no Doc owner.
 
 ## Cargo staging prototype
 
@@ -87,6 +87,11 @@ Normalize bound variables by position. In each definition fingerprint, replace
 applications with the original module and package, checked fingerprint and
 ordered arguments before sorting enumeration elements. Ordinary imports add no API rows. Retain private dependencies but pair only
 public rows. Refuse unsupported declarations or missing evidence.
+For an explicit re-export reaching the virtual `core`, pair the module and
+its `in` predicate once per exporting module. Resolve supplies the TG digest
+in the prelude summary's source hash. Authenticate the declaration against
+that digest and fingerprint its edition, digest, module and selector.
+Aliases only provide access paths. Real modules named `core` retain their locked origins.
 Report structural changes, edition increases and short bumps under §22.6.6.
 Only `--check` gates an insufficient increment. Exercise both output modes,
 edited versions, unresolved graphs and policy failures in CLI process tests.

@@ -197,16 +197,25 @@ pub(crate) fn source_lines<'a>(
     let witness = graph.source_comments(module)?;
     let loaded = witness.loaded_text();
     let boundaries = witness.boundaries();
-    let mut matches = boundaries.iter().filter(|b| b.range() == range);
-    let item = matches.next()?;
-    if matches.next().is_some() {
+    // Frontend orders landmarks by start, then decreasing end, with parents
+    // before children on ties. Equal ranges are contiguous and still ambiguous.
+    let key = |r: TextRange| (r.start, std::cmp::Reverse(r.end));
+    let index = boundaries.partition_point(|b| key(b.range()) < key(range));
+    let item = boundaries.get(index)?;
+    if item.range() != range
+        || boundaries
+            .get(index + 1)
+            .is_some_and(|b| b.range() == range)
+    {
         return None;
     }
     // An explicit visibility marker wraps the theorem's own source range.
     let mut start = range.start;
     if let Some(parent) = item.parent() {
         let wrapper = &boundaries[parent];
-        let marker = boundaries.iter().find(|b| b.parent() == Some(parent))?;
+        let marker = boundaries[parent + 1..=index]
+            .iter()
+            .find(|b| b.parent() == Some(parent))?;
         if wrapper.parent().is_some()
             || wrapper.range().end != range.end
             || marker.range().start != wrapper.range().start
@@ -230,8 +239,12 @@ pub(crate) fn source_lines<'a>(
         first -= 1;
     }
     // The entire trivia prefix is module-only, even across ordinary comments.
-    (first < end && boundaries.iter().any(|b| b.range().end <= start))
-        .then_some(&comments[first..end])
+    (first < end
+        && boundaries
+            .iter()
+            .take_while(|b| b.range().start <= start)
+            .any(|b| b.range().end <= start))
+    .then_some(&comments[first..end])
 }
 
 fn prefix_trivia(loaded: &str, comments: &[CanonicalJson], end: usize) -> bool {
