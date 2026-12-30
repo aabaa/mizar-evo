@@ -260,9 +260,10 @@ pub fn source_documentation(
             }
         }
         let mut original_lines = std::collections::HashMap::new();
+        let mut token_spans = std::collections::HashMap::new();
         for (id, source, item, path, heading, name, from) in rows {
             // Resolver shells and comment boundaries share the loaded frame.
-            // Only the displayed coordinates refer to the original file.
+            // The displayed position and heading refer to the original file.
             let loaded = TextRange {
                 start: usize::try_from(item.source_range.start_byte)
                     .map_err(|_| "invalid source start")?,
@@ -288,10 +289,10 @@ pub fn source_documentation(
                 (loaded, &source.line_map)
             };
             let TextRange { start, end } = original;
-            let line = lines
+            let position = lines
                 .line_column_for_source(source.source_id, start)
-                .map_err(|_| "invalid declaration line")?
-                .line;
+                .map_err(|_| "invalid declaration line")?;
+            let line = position.line;
             let link = encode_doc_href(&format!("../{path}"), None);
             let heading = escape(&heading, true);
             let signature = escape(&item.rendered_signature, true);
@@ -338,6 +339,52 @@ pub fn source_documentation(
                         external_anchor = Some(anchor.clone());
                     }
                     navigation.push_str("</nav>");
+                    // The shell can include a proof. Only reproduce the public signature's
+                    // exact token prefix, with whitespace alone between its original tokens.
+                    let mut original_heading = || {
+                        let text = &source.source_text;
+                        let (arena, _) = graph.source(&id)?;
+                        let spans = token_spans.entry(source.source_id).or_insert_with(|| {
+                            arena
+                                .arena()
+                                .iter()
+                                .filter_map(|(_, node)| {
+                                    let origin = node.origin();
+                                    let mizar_session::SourceAnchor::Range(r) = origin.anchor()
+                                    else {
+                                        return None;
+                                    };
+                                    (r.source_id == source.source_id
+                                        && !node.kind().is_structural()
+                                        && !origin.is_recovered())
+                                    .then_some((r.start, r.end))
+                                })
+                                .collect::<BTreeMap<_, _>>()
+                        });
+                        let mut tokens = spans.range(loaded.start..loaded.end);
+                        let mut stop = loaded.start;
+                        for expected in item.rendered_signature.split(' ') {
+                            let (&left, &right) = tokens.next()?;
+                            if right > loaded.end
+                                || text.get(left..right)? != expected
+                                || !text.get(stop..left)?.chars().all(char::is_whitespace)
+                            {
+                                return None;
+                            }
+                            stop = right;
+                        }
+                        if let Some(map) = &source.loading_map {
+                            stop = map
+                                .original_offset_for_loaded(source.source_id, stop)
+                                .ok()?;
+                        }
+                        lines.source().get(start..stop)
+                    };
+                    if let Some(raw) = original_heading() {
+                        let column = position.column;
+                        let raw = escape(raw, false);
+                        write!(navigation, "<details><summary>Original declaration · {display} · {path}:{line}:{column}</summary><pre><code>{raw}</code></pre></details>").unwrap();
+                    }
                     let description = format!("{kind} · {display} · {path}:{line}");
                     let scope = if from.is_none() { "Local" } else { "External" };
                     writeln!(
