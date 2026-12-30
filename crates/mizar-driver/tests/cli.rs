@@ -2410,6 +2410,168 @@ fn cargo_rejects_invalid_tool_options() {
 }
 
 #[test]
+fn cargo_build_guidance_tracks_the_failing_stage() {
+    use serde_json::{Value, json};
+
+    let f = SourcePathFixture::new();
+    let manifest = "[workspace]\n[package]\nname='trail'\nversion='0.1.0'\nedition='2024'\n\
+                    [package.metadata.mizar]\nedition='2026'\n";
+    f.write("Cargo.toml", manifest);
+    f.write("src/lib.rs", "");
+    f.write("build.rs", "compile_error!(\"unexpected native build\");");
+    f.write(
+        "src/basis.miz",
+        "definition func Origin: vacant -> set equals {}; end;",
+    );
+    let path = f.root().join("src/law.miz");
+    fs::write(&path, [0xff]).unwrap();
+
+    let run = |command: &str, args: &[&str], code| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .args(["mizar", command, "--locked", "--offline"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        output
+    };
+    let failure = |args: &[&str], expected: &str, note: &str| {
+        let machine = run("build", &[args, &["--message-format", "json"]].concat(), 1);
+        assert!(machine.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&machine.stdout).unwrap();
+        let error = report["error"].as_str().unwrap();
+        if error.starts_with("cargo metadata failed: ") {
+            assert!(error.contains(expected), "{error}");
+        } else {
+            assert_eq!(error, expected);
+        }
+        assert!(!error.contains(note), "{error}");
+        assert_eq!(
+            report,
+            json!({
+                "schema_version": 1, "kind": "command_finished", "command": "build",
+                "success": false, "error": error
+            })
+        );
+        let human = run("build", &[args, &["--message-format", "human"]].concat(), 1);
+        assert!(human.stdout.is_empty());
+        assert_eq!(
+            human.stderr,
+            format!("cargo mizar: {error}\nnote: {note}\n").as_bytes()
+        );
+    };
+    let usage = run("build", &["--workspace", "--package", "trail"], 2);
+    assert!(usage.stdout.is_empty());
+    assert!(usage.stderr.starts_with(b"usage: cargo mizar "));
+    assert!(!String::from_utf8_lossy(&usage.stderr).contains("note:"));
+    failure(
+        &[],
+        "expected Cargo.toml and Cargo.lock",
+        "Check that the workspace root contains readable, regular Cargo.toml and Cargo.lock files.",
+    );
+    assert!(!f.root().join("Cargo.lock").exists());
+    let lock = "version = 4\n\n[[package]]\nname = \"trail\"\nversion = \"0.1.0\"\n";
+    f.write("Cargo.lock", lock);
+    // Cargo quotes this misleading path in its metadata error.
+    f.write(
+        "Cargo.toml",
+        &format!("{manifest}[dependencies]\nhelper={{path='kernel.theorem.unproved'}}\n"),
+    );
+    failure(
+        &[],
+        "kernel.theorem.unproved",
+        "Workspace loading is locked and offline. Check the manifest, lockfile and local dependency availability.",
+    );
+    f.write("Cargo.toml", manifest);
+    failure(
+        &["--package", "absent"],
+        "expected a matching Mizar workspace member",
+        "Check the Mizar workspace members in Cargo.toml and the exact package name if specified.",
+    );
+    let error = fs::read_to_string(&path).unwrap_err();
+    failure(
+        &[],
+        &format!("trail src/law.miz: {error}"),
+        "Check that the named source file is readable as UTF-8.",
+    );
+    assert_eq!(fs::read(path).unwrap(), [0xff]);
+    let claim = "import .basis; theorem Clear: for y being set holds y in vacant by Origin;";
+    f.write("src/law.miz", &claim.replace(".basis", ".missing"));
+    failure(
+        &[],
+        "trail: src/law.miz: path.UnknownModule",
+        "Check the module source and its imports against the diagnostic above.",
+    );
+    f.write("src/law.miz", claim);
+    // A policy refusal precedes verification even with an unproved theorem.
+    f.write("Cargo.toml", &format!("{manifest}proof_evidence=true\n"));
+    let policy = run("build", &[], 1);
+    assert_eq!(
+        policy.stderr,
+        b"cargo mizar: trail: unsupported definition policy\n"
+    );
+    f.write("Cargo.toml", manifest);
+    let reason = "trail: law: kernel.theorem.unproved";
+    failure(
+        &[],
+        reason,
+        "Verification is incomplete. Check the reported reason against the claim and its justification.",
+    );
+    f.cargo(
+        &["mizar", "build", "--locked", "--offline"],
+        1,
+        "note: Verification is incomplete.",
+    );
+    for command in ["check", "verify", "diagnostics"] {
+        let output = run(command, &[], 1);
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, format!("cargo mizar: {reason}\n").as_bytes());
+    }
+    f.write("src/law.miz", &claim.replace("y in", "not y in"));
+    let success = run("build", &[], 0);
+    assert!(success.stdout.is_empty() && success.stderr.is_empty());
+    assert_eq!(
+        fs::read_to_string(f.root().join("Cargo.lock")).unwrap(),
+        lock
+    );
+}
+
+#[test]
+fn cargo_build_definition_failure_omits_claim_advice() {
+    let f = linked_library();
+    f.write(
+        "src/claim.miz",
+        "definition func Impossible: phantom -> set means it <> it; end;",
+    );
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let reason = "linked src/claim.miz: claim: kernel.definition.existence";
+    for format in ["human", "json"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .args(["mizar", "build", "--locked", "--offline"])
+            .args(["--message-format", format])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        if format == "human" {
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.stderr, format!("cargo mizar: {reason}\n").as_bytes());
+        } else {
+            assert!(output.stderr.is_empty());
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+                serde_json::json!({
+                    "schema_version": 1, "kind": "command_finished", "command": "build",
+                    "success": false, "error": reason
+                })
+            );
+        }
+    }
+    assert!(!f.root().join("built").exists());
+}
+
+#[test]
 fn cargo_checks_local_theorem_without_native_build() {
     let fixture = SourcePathFixture::new();
     let root = fixture.root();

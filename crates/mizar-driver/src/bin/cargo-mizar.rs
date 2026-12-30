@@ -1343,12 +1343,35 @@ fn dispatch(
     let root = env::current_dir()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
     let toolchain = env!("CARGO_PKG_VERSION").parse()?;
-    let inputs = default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
-    let selection = LockedWorkspace::read(&workspace, package)?;
+    // Select context at the failing operation. Keep it with the error so a
+    // later freshness refusal also discards the note.
+    let explain = |mut reason: String, context: &str| {
+        if command == "build" && !json {
+            reason.push_str("\nnote: ");
+            reason.push_str(context);
+        }
+        reason
+    };
+    let inputs = default_runtime_hash(&root, None).ok_or_else(|| {
+        explain(
+            "expected Cargo.toml and Cargo.lock".into(),
+            "Check that the workspace root contains readable, regular Cargo.toml and Cargo.lock files.",
+        )
+    })?;
+    let selection = LockedWorkspace::read(&workspace, package).map_err(|error| {
+        explain(
+            error,
+            "Workspace loading is locked and offline. Check the manifest, lockfile and local dependency availability.",
+        )
+    })?;
     let packages = selection.packages();
     let members = selection.members().collect::<Vec<_>>();
     if members.is_empty() || package.is_some() && members.len() != 1 {
-        return Err("expected a matching Mizar workspace member".into());
+        return Err(explain(
+            "expected a matching Mizar workspace member".into(),
+            "Check the Mizar workspace members in Cargo.toml and the exact package name if specified.",
+        )
+        .into());
     }
 
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -1360,8 +1383,12 @@ fn dispatch(
         }
         for file in &member.files {
             let path = member.root.join(&file.normalized_path);
-            let text = fs::read_to_string(&path)
-                .map_err(|e| format!("{} {}: {e}", key.name, file.normalized_path))?;
+            let text = fs::read_to_string(&path).map_err(|e| {
+                explain(
+                    format!("{} {}: {e}", key.name, file.normalized_path),
+                    "Check that the named source file is readable as UTF-8.",
+                )
+            })?;
             if command == "fmt" && formatting.is_none() {
                 let missing_newline = !text.is_empty() && !text.ends_with('\n');
                 let needs_normalization = mizar_session::normalize_source_text(&text).1.is_some();
@@ -1533,7 +1560,7 @@ fn dispatch(
                 );
             }
         }
-        let result = stage(&workspace, &selection, key, &mut graphs);
+        let result = stage(&workspace, &selection, key, &mut graphs, explain);
         fresh(&graphs)?;
         match result.map_err(|error| match member.files.as_slice() {
             [file] => format!("{} {}: {error}", key.name, file.normalized_path),
@@ -1578,7 +1605,20 @@ fn stage(
     selection: &LockedWorkspace,
     key: &CargoPackageKey,
     graphs: &mut Vec<(ModuleResolver, BuildSnapshotId)>,
+    explain: impl Fn(String, &str) -> String,
 ) -> Result<Staged, Box<dyn std::error::Error>> {
+    let source_error = |error: String| {
+        explain(
+            error,
+            "Check the module source and its imports against the diagnostic above.",
+        )
+    };
+    let verification_error = |error: String| {
+        explain(
+            error,
+            "Verification is incomplete. Check the reported reason against the claim and its justification.",
+        )
+    };
     let packages = selection.packages();
     let client = &packages[key];
     let version = env!("CARGO_PKG_VERSION");
@@ -1702,6 +1742,7 @@ fn stage(
                 &Default::default(),
             )
         }
+        .map_err(source_error)
         .map_err(|error| {
             if multiple {
                 format!(
@@ -1785,12 +1826,14 @@ fn stage(
         }
         let graph = root.ok_or("expected one Mizar source closure")?;
         let (source, symbols) = graph.source(graph.entry()).ok_or("missing entry")?;
-        let checked = mizar_checker::source_sequent::check_source_sequent(source, symbols)?;
+        let checked = mizar_checker::source_sequent::check_source_sequent(source, symbols)
+            .map_err(source_error)?;
         let target = mizar_proof::claim::source_claim_identity(checked.symbols().1);
         let policy = policy.with_effective_context(inputs, vec![target.clone()], false, None);
         current_inputs()?;
         let claim =
-            mizar_proof::claim::evaluate_source_sequent_claim(&checked, snapshot.id, &policy)?;
+            mizar_proof::claim::evaluate_source_sequent_claim(&checked, snapshot.id, &policy)
+                .map_err(verification_error)?;
         if !matches!(claim.record().decisions.as_slice(), [decision]
             if decision.target == target && decision.disposition == "development")
         {
@@ -1887,7 +1930,9 @@ fn stage(
                 continue;
             }
             let describe = |e: String| format!("{}: {e}", id.path().as_str());
-            mizar_checker::source_sequent::check_module_references(module).map_err(describe)?;
+            mizar_checker::source_sequent::check_module_references(module)
+                .map_err(source_error)
+                .map_err(describe)?;
         }
         current_inputs()?;
         for module in &order {
@@ -1934,6 +1979,14 @@ fn stage(
                     &policy,
                     &available,
                 )
+                .map_err(|error| {
+                    // This check also collects definitions and registrations.
+                    if error == "kernel.theorem.unproved" {
+                        verification_error(error)
+                    } else {
+                        error
+                    }
+                })
                 .map_err(describe)?;
                 // Project only after checking the entire current module. Raw
                 // Core with assertions stays inadmissible to transfer Codegen.
