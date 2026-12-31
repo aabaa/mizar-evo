@@ -1,0 +1,9 @@
+theorem NestedScope: thesis proof
+  Anchor: thesis;
+  Claim: thesis proof
+    Prior: thesis by Anchor;
+    Anchor: thesis by Prior;
+    thus thesis by Anchor;
+  end;
+  thus thesis by Anchor, Claim;
+end;
