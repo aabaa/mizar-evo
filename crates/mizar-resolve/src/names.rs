@@ -1478,9 +1478,11 @@ struct ExactIdentifierTermReference<'a> {
     identifier: SurfaceNodeView<'a>,
 }
 
-fn exact_fraenkel_generator_variable_candidate(
+fn exact_fraenkel_functor_and_comprehension(
     definition_block: SurfaceNodeView<'_>,
-) -> Option<ExactFraenkelGeneratorVariableCandidate<'_>> {
+    expected_comprehensions: usize,
+    expected_segments: usize,
+) -> Option<(SurfaceNodeView<'_>, SurfaceNodeView<'_>)> {
     if !matches!(
         definition_block.kind(),
         SurfaceNodeKind::DefinitionBlockItem
@@ -1488,25 +1490,21 @@ fn exact_fraenkel_generator_variable_candidate(
     {
         return None;
     }
-    let functors = definition_block
-        .child_views()
-        .filter(|child| matches!(child.kind(), SurfaceNodeKind::FunctorDefinition))
-        .collect::<Vec<_>>();
-    let [functor_definition] = functors.as_slice() else {
-        return None;
-    };
-    if surface_subtree_contains_recovery(*functor_definition)
-        || count_surface_kind(*functor_definition, |kind| {
+    let functor_definition = exact_single_direct_child_with_kind(definition_block, |kind| {
+        matches!(kind, SurfaceNodeKind::FunctorDefinition)
+    })?;
+    if surface_subtree_contains_recovery(functor_definition)
+        || count_surface_kind(functor_definition, |kind| {
             matches!(kind, SurfaceNodeKind::SetComprehension)
-        }) != 1
-        || count_surface_kind(*functor_definition, |kind| {
+        }) != expected_comprehensions
+        || count_surface_kind(functor_definition, |kind| {
             matches!(kind, SurfaceNodeKind::ComprehensionVariableSegment)
-        }) != 1
+        }) != expected_segments
     {
         return None;
     }
 
-    let definiens = exact_single_direct_child_with_kind(*functor_definition, |kind| {
+    let definiens = exact_single_direct_child_with_kind(functor_definition, |kind| {
         matches!(kind, SurfaceNodeKind::TermDefiniens)
     })?;
     let wrapped_comprehension = exact_single_child_with_kind(definiens, |kind| {
@@ -1515,6 +1513,14 @@ fn exact_fraenkel_generator_variable_candidate(
     let comprehension = exact_single_child_with_kind(wrapped_comprehension, |kind| {
         matches!(kind, SurfaceNodeKind::SetComprehension)
     })?;
+    Some((functor_definition, comprehension))
+}
+
+fn exact_fraenkel_generator_variable_candidate(
+    definition_block: SurfaceNodeView<'_>,
+) -> Option<ExactFraenkelGeneratorVariableCandidate<'_>> {
+    let (functor_definition, comprehension) =
+        exact_fraenkel_functor_and_comprehension(definition_block, 1, 1)?;
     let children = comprehension.child_views().collect::<Vec<_>>();
     let [
         open,
@@ -1600,7 +1606,7 @@ fn exact_fraenkel_generator_variable_candidate(
 
     Some(ExactFraenkelGeneratorVariableCandidate {
         definition_block,
-        functor_definition: *functor_definition,
+        functor_definition,
         comprehension,
         segment: *segment,
         binder: *binder,
@@ -1615,40 +1621,8 @@ fn exact_fraenkel_generator_variable_candidate(
 fn exact_nested_fraenkel_generator_variable_candidate(
     definition_block: SurfaceNodeView<'_>,
 ) -> Option<ExactNestedFraenkelGeneratorVariableCandidate<'_>> {
-    if !matches!(
-        definition_block.kind(),
-        SurfaceNodeKind::DefinitionBlockItem
-    ) || surface_subtree_contains_recovery(definition_block)
-    {
-        return None;
-    }
-    let functors = definition_block
-        .child_views()
-        .filter(|child| matches!(child.kind(), SurfaceNodeKind::FunctorDefinition))
-        .collect::<Vec<_>>();
-    let [functor_definition] = functors.as_slice() else {
-        return None;
-    };
-    if surface_subtree_contains_recovery(*functor_definition)
-        || count_surface_kind(*functor_definition, |kind| {
-            matches!(kind, SurfaceNodeKind::SetComprehension)
-        }) != 2
-        || count_surface_kind(*functor_definition, |kind| {
-            matches!(kind, SurfaceNodeKind::ComprehensionVariableSegment)
-        }) != 2
-    {
-        return None;
-    }
-
-    let definiens = exact_single_direct_child_with_kind(*functor_definition, |kind| {
-        matches!(kind, SurfaceNodeKind::TermDefiniens)
-    })?;
-    let wrapped_outer = exact_single_child_with_kind(definiens, |kind| {
-        matches!(kind, SurfaceNodeKind::TermExpression)
-    })?;
-    let outer = exact_single_child_with_kind(wrapped_outer, |kind| {
-        matches!(kind, SurfaceNodeKind::SetComprehension)
-    })?;
+    let (functor_definition, outer) =
+        exact_fraenkel_functor_and_comprehension(definition_block, 2, 2)?;
     let outer_children = outer.child_views().collect::<Vec<_>>();
     let [
         outer_open,
@@ -1716,21 +1690,21 @@ fn exact_nested_fraenkel_generator_variable_candidate(
     Some(ExactNestedFraenkelGeneratorVariableCandidate {
         inner_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             segment: *inner_segment,
             binder: inner_binder,
         },
         outer_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: outer,
             segment: *outer_segment,
             binder: outer_binder,
         },
         mapper_use: ExactFraenkelGeneratorVariableUseCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             role_owner: *inner_mapper_owner,
             reference: mapper_reference,
@@ -1743,40 +1717,8 @@ fn exact_nested_fraenkel_generator_variable_candidate(
 fn exact_nested_multi_fraenkel_generator_variable_candidate(
     definition_block: SurfaceNodeView<'_>,
 ) -> Option<ExactNestedMultiFraenkelGeneratorVariableCandidate<'_>> {
-    if !matches!(
-        definition_block.kind(),
-        SurfaceNodeKind::DefinitionBlockItem
-    ) || surface_subtree_contains_recovery(definition_block)
-    {
-        return None;
-    }
-    let functors = definition_block
-        .child_views()
-        .filter(|child| matches!(child.kind(), SurfaceNodeKind::FunctorDefinition))
-        .collect::<Vec<_>>();
-    let [functor_definition] = functors.as_slice() else {
-        return None;
-    };
-    if surface_subtree_contains_recovery(*functor_definition)
-        || count_surface_kind(*functor_definition, |kind| {
-            matches!(kind, SurfaceNodeKind::SetComprehension)
-        }) != 2
-        || count_surface_kind(*functor_definition, |kind| {
-            matches!(kind, SurfaceNodeKind::ComprehensionVariableSegment)
-        }) != 3
-    {
-        return None;
-    }
-
-    let definiens = exact_single_direct_child_with_kind(*functor_definition, |kind| {
-        matches!(kind, SurfaceNodeKind::TermDefiniens)
-    })?;
-    let wrapped_outer = exact_single_child_with_kind(definiens, |kind| {
-        matches!(kind, SurfaceNodeKind::TermExpression)
-    })?;
-    let outer = exact_single_child_with_kind(wrapped_outer, |kind| {
-        matches!(kind, SurfaceNodeKind::SetComprehension)
-    })?;
+    let (functor_definition, outer) =
+        exact_fraenkel_functor_and_comprehension(definition_block, 2, 3)?;
     if outer.range().start != 93 || outer.range().end != 186 {
         return None;
     }
@@ -1913,28 +1855,28 @@ fn exact_nested_multi_fraenkel_generator_variable_candidate(
     Some(ExactNestedMultiFraenkelGeneratorVariableCandidate {
         inner_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             segment: *inner_segment,
             binder: inner_binder,
         },
         outer_x_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: outer,
             segment: *outer_x_segment,
             binder: outer_x_binder,
         },
         outer_y_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: outer,
             segment: *outer_y_segment,
             binder: outer_y_binder,
         },
         mapper_x_use: ExactFraenkelGeneratorVariableUseCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             role_owner: *inner_mapper_owner,
             reference: mapper_x_reference,
@@ -1943,7 +1885,7 @@ fn exact_nested_multi_fraenkel_generator_variable_candidate(
         },
         mapper_y_use: ExactFraenkelGeneratorVariableUseCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             role_owner: *inner_mapper_owner,
             reference: mapper_y_reference,
