@@ -260,7 +260,7 @@ impl LineMap {
         source_id: SourceId,
         offset: usize,
     ) -> Result<LineColumn, SourceMapError> {
-        self.validate_source_id(source_id)?;
+        validate_source_id(self.source_id, source_id)?;
         self.line_column_with_max(offset, MAX_LINE_COLUMN)
     }
 
@@ -297,7 +297,7 @@ impl LineMap {
     }
 
     pub fn validate_range(&self, range: SourceRange) -> Result<(), SourceMapError> {
-        self.validate_source_id(range.source_id)?;
+        validate_source_id(self.source_id, range.source_id)?;
         if range.start > range.end {
             return Err(SourceMapError::ReversedRange);
         }
@@ -309,13 +309,6 @@ impl LineMap {
         }
         self.validate_offset(range.source_id, range.start)?;
         self.validate_offset(range.source_id, range.end)?;
-        Ok(())
-    }
-
-    fn validate_source_id(&self, source_id: SourceId) -> Result<(), SourceMapError> {
-        if source_id != self.source_id {
-            return Err(SourceMapError::UnknownSourceId { source_id });
-        }
         Ok(())
     }
 
@@ -449,7 +442,7 @@ impl LoadingMap {
         source_id: SourceId,
         offset: usize,
     ) -> Result<usize, SourceMapError> {
-        self.validate_source_id(source_id)?;
+        validate_source_id(self.source_id, source_id)?;
         let loaded_len = self.loaded_len();
         if offset > loaded_len {
             return Err(SourceMapError::RangeOutsideLoadedText {
@@ -475,7 +468,7 @@ impl LoadingMap {
         source_id: SourceId,
         loaded: TextRange,
     ) -> Result<LoadedToOriginalRange, SourceMapError> {
-        self.validate_source_id(source_id)?;
+        validate_source_id(self.source_id, source_id)?;
         if loaded.start > loaded.end {
             return Err(SourceMapError::ReversedRange);
         }
@@ -552,13 +545,6 @@ impl LoadingMap {
             },
             kind,
         })
-    }
-
-    fn validate_source_id(&self, source_id: SourceId) -> Result<(), SourceMapError> {
-        if source_id != self.source_id {
-            return Err(SourceMapError::UnknownSourceId { source_id });
-        }
-        Ok(())
     }
 
     fn segment_covering_loaded_offset(
@@ -728,7 +714,7 @@ impl PreprocessMap {
         source_id: SourceId,
         lexical: TextRange,
     ) -> Result<(Vec<SourceRange>, bool), SourceMapError> {
-        self.validate_source_id(source_id)?;
+        validate_source_id(self.source_id, source_id)?;
         if lexical.start > lexical.end {
             return Err(SourceMapError::ReversedRange);
         }
@@ -808,7 +794,7 @@ impl PreprocessMap {
         source_id: SourceId,
         offset: usize,
     ) -> Result<Vec<SourceAnchor>, SourceMapError> {
-        self.validate_source_id(source_id)?;
+        validate_source_id(self.source_id, source_id)?;
         let lexical_len = self.lexical_len();
         if offset > lexical_len {
             return Err(SourceMapError::RangeOutsideLexicalText {
@@ -871,7 +857,7 @@ impl PreprocessMap {
         source_id: SourceId,
         lexical: TextRange,
     ) -> Result<LexicalSourceMapping, SourceMapError> {
-        self.validate_source_id(source_id)?;
+        validate_source_id(self.source_id, source_id)?;
         if lexical.start > lexical.end {
             return Err(SourceMapError::ReversedRange);
         }
@@ -971,22 +957,17 @@ impl PreprocessMap {
         })
     }
 
-    fn validate_source_id(&self, source_id: SourceId) -> Result<(), SourceMapError> {
-        if source_id != self.source_id {
-            return Err(SourceMapError::UnknownSourceId { source_id });
-        }
-        Ok(())
-    }
-
     fn validate_source_range(&self, range: SourceRange) -> Result<(), SourceMapError> {
-        self.validate_source_id(range.source_id)
+        validate_source_id(self.source_id, range.source_id)
     }
 
     fn validate_anchor(&self, anchor: &SourceAnchor) -> Result<(), SourceMapError> {
         match anchor {
             SourceAnchor::Range(range) => self.validate_source_range(*range),
-            SourceAnchor::Point { source_id, .. } => self.validate_source_id(*source_id),
-            SourceAnchor::Generated(origin) => self.validate_source_id(origin.anchor().source_id()),
+            SourceAnchor::Point { source_id, .. } => validate_source_id(self.source_id, *source_id),
+            SourceAnchor::Generated(origin) => {
+                validate_source_id(self.source_id, origin.anchor().source_id())
+            }
         }
     }
 
@@ -1293,6 +1274,13 @@ impl SourceMapService for RetainedSourceMapService {
     fn validate_range(&self, range: SourceRange) -> Result<(), SourceMapError> {
         self.line_map(range.source_id)?.validate_range(range)
     }
+}
+
+fn validate_source_id(expected: SourceId, source_id: SourceId) -> Result<(), SourceMapError> {
+    if source_id != expected {
+        return Err(SourceMapError::UnknownSourceId { source_id });
+    }
+    Ok(())
 }
 
 fn map_loaded_subrange_to_original(
