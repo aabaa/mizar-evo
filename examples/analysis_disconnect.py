@@ -33,7 +33,7 @@ from collections import deque
 import json
 import sys
 
-from analysis_consumers import read_capture
+from analysis_consumers import ordered_modules, read_capture
 
 
 def paths(entries, outgoing, removed):
@@ -61,17 +61,14 @@ def compare(args):
     graph, selected, _, _ = read_capture(args.report, "entries")
     direct = graph["edges"]
 
-    def order(key):
-        return graph["nodes"][key]["path"], key
-
-    sources = sorted(direct, key=order)
+    sources = ordered_modules(graph["nodes"], direct)
     labels = {key: f"n{i}" for i, key in enumerate(sources, 1)}
     labels["core"] = "core"
     nodes = {label: key for key, label in labels.items()}
     entries = [labels[key] for key in sources if key in selected]
     edges, outgoing = {}, {}
     for source in sources:
-        for target in sorted(direct[source], key=order):
+        for target in ordered_modules(graph["nodes"], direct[source]):
             for index, kind in enumerate(direct[source][target]):
                 edge = f"e{len(edges) + 1}"
                 edges[edge] = {"source": labels[source], "target": labels[target],

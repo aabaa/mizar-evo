@@ -222,6 +222,10 @@ def read_graph(filename, target):
     return report, selected, *shortest_steps(report, order, target)
 
 
+def ordered_modules(nodes, keys):
+    return sorted(keys, key=lambda key: (nodes[key]["path"], key))
+
+
 def shortest_steps(report, order, target):
     nodes, edges = report["nodes"], report["edges"]
     distance = {target: 0}
@@ -234,9 +238,8 @@ def shortest_steps(report, order, target):
     # Insertion order puts shortest suffixes before the nodes that use them.
     steps = {}
     for n in distance:
-        steps[n] = sorted(
-            (dest for dest in edges.get(n, {}) if distance.get(dest) == distance[n] - 1),
-            key=lambda dest: (nodes[dest]["path"], dest),
+        steps[n] = ordered_modules(
+            nodes, (dest for dest in edges.get(n, {}) if distance.get(dest) == distance[n] - 1)
         )
     return distance, steps
 
@@ -268,8 +271,7 @@ def show_layers(filename, target):
             continue
         level = max(depth[d] for d in edges[n])
         depth[n] = level + 1
-        best[n] = sorted((d for d in edges[n] if depth[d] == level),
-                         key=lambda d: (nodes[d]["path"], d))
+        best[n] = ordered_modules(nodes, (d for d in edges[n] if depth[d] == level))
         count[n] = sum(count[d] for d in best[n])
 
     # A local tie matters only if a longest chain from the target reaches it.
@@ -301,7 +303,7 @@ def show_layers(filename, target):
             previous = depth[n]
             print("Layer 1 independent entries" if previous == 1 else f"Layer {previous}")
         print(labels[n], "selected" if n in selected else "dependency", json.dumps(n))
-        for d in sorted(edges[n], key=lambda d: (nodes[d]["path"], d)):
+        for d in ordered_modules(nodes, edges[n]):
             star = "*" if n in longest and d != "core" and depth[n] == depth[d] + 1 else " "
             kinds = "+".join(edges[n][d])
             if d == "core":
@@ -455,7 +457,7 @@ if __name__ == "__main__":
     print(f'graph_id={report["graph_id"]} scope={json.dumps(report["scope"])} complete=true')
     print(report["reverse_scope"], nodes[target]["reverse_count"])
     print("Module edges only. Actual use and consumers outside this closure are unknown.")
-    ordered = sorted(distance, key=lambda n: (nodes[n]["path"], n))
+    ordered = ordered_modules(nodes, distance)
     labels = {n: f"[{i}]" for i, n in enumerate(ordered, 1)}
     for n in ordered:
         print(labels[n], "selected" if n in selected else "dependency", json.dumps(n))
