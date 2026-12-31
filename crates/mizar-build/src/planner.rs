@@ -499,9 +499,9 @@ fn cargo_verification_settings(
         return Ok(CargoVerificationSettings::default());
     };
     let object = value.as_object().ok_or("Mizar metadata must be a table")?;
-    for key in object.keys() {
+    let reject_retired = |key: &str| {
         if matches!(
-            key.as_str(),
+            key,
             "replay"
                 | "computation_replay"
                 | "exact_profile"
@@ -511,6 +511,10 @@ fn cargo_verification_settings(
         ) {
             return Err(format!("retired Cargo policy setting: {key}"));
         }
+        Ok(())
+    };
+    for key in object.keys() {
+        reject_retired(key)?;
     }
     // Non-policy Mizar extensions retain their existing owners.
     let mut base = serde_json::Map::new();
@@ -534,17 +538,7 @@ fn cargo_verification_settings(
                      (named profiles use metadata.mizar.profile.<name>)"
                 ));
             }
-            if matches!(
-                key.as_str(),
-                "replay"
-                    | "computation_replay"
-                    | "exact_profile"
-                    | "exact-profile"
-                    | "public_replay"
-                    | "public-replay"
-            ) {
-                return Err(format!("retired Cargo policy setting: {key}"));
-            }
+            reject_retired(key)?;
         }
     }
     let parse = |value: serde_json::Value| -> Result<CargoPolicySettings, String> {

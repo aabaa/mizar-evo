@@ -642,14 +642,10 @@ mod tests {
     fn current_storage_comparison_validates_genuine_open_raw_uri_and_version() {
         let package = PackageFixture::new();
         package.write("src/groups/basic.miz", "disk");
-        let input = source_input(
-            package.root(),
-            SourceOriginInput::OpenBuffer {
-                uri: package.file_uri("src/groups/basic.miz"),
-                expected_version: 7,
-                actual_version: 7,
-                text: Arc::from("\u{feff}α\r\nβ"),
-            },
+        let input = package.open_buffer_input(
+            package.file_uri("src/groups/basic.miz"),
+            7,
+            "\u{feff}α\r\nβ",
         );
         let ids = InMemorySessionIdAllocator::new();
         let source = FrontendSourceLoader::new(DiskSourceLoader::new(package.root()))
@@ -766,15 +762,7 @@ mod tests {
         package.write("src/groups/basic.miz", "\u{feff}α\r\nβ");
         package.write("src/other.miz", "");
         let input = disk_source_input(package.root(), package.path("src/groups/basic.miz"));
-        let source = FrontendSourceLoader::new(DiskSourceLoader::new(package.root()))
-            .load_source_unit(
-                SourceUnitRequest {
-                    snapshot: snapshot_id(1),
-                    input: input.clone(),
-                },
-                &InMemorySessionIdAllocator::new(),
-            )
-            .unwrap();
+        let source = package.load_fresh_source(&input);
         let bytes = source.canonical_disk_bytes().unwrap();
         // Derive framing offsets, then corrupt version, lengths, UTF-8, hash,
         // map presence, tag and bounds independently.
@@ -876,15 +864,7 @@ mod tests {
             ] {
                 package.write("src/groups/basic.miz", "disk content is different");
                 let uri = package.file_uri("src/groups/basic.miz");
-                let input = source_input(
-                    package.root(),
-                    SourceOriginInput::OpenBuffer {
-                        uri: uri.clone(),
-                        expected_version: version,
-                        actual_version: version,
-                        text: Arc::from(raw),
-                    },
-                );
+                let input = package.open_buffer_input(uri.clone(), version, raw);
                 let source = FrontendSourceLoader::new(DiskSourceLoader::new(package.root()))
                     .load_source_unit(
                         SourceUnitRequest {
@@ -988,24 +968,12 @@ mod tests {
         let package = PackageFixture::new();
         package.write("src/groups/basic.miz", "disk");
         package.write("src/other.miz", "");
-        let input = source_input(
-            package.root(),
-            SourceOriginInput::OpenBuffer {
-                uri: package.file_uri("src/groups/basic.miz"),
-                expected_version: 7,
-                actual_version: 7,
-                text: Arc::from("\u{feff}α\r\nβ"),
-            },
+        let input = package.open_buffer_input(
+            package.file_uri("src/groups/basic.miz"),
+            7,
+            "\u{feff}α\r\nβ",
         );
-        let source = FrontendSourceLoader::new(DiskSourceLoader::new(package.root()))
-            .load_source_unit(
-                SourceUnitRequest {
-                    snapshot: snapshot_id(1),
-                    input: input.clone(),
-                },
-                &InMemorySessionIdAllocator::new(),
-            )
-            .unwrap();
+        let source = package.load_fresh_source(&input);
         let bytes = source.canonical_open_buffer_bytes(&input).unwrap();
         let mut cursor = b"mizar-frontend-source-open-buffer-v1".len();
         let mut fields = Vec::new();
@@ -1151,15 +1119,7 @@ mod tests {
             );
         }
         let disk_input = disk_source_input(package.root(), package.path("src/groups/basic.miz"));
-        let disk = FrontendSourceLoader::new(DiskSourceLoader::new(package.root()))
-            .load_source_unit(
-                SourceUnitRequest {
-                    snapshot: snapshot_id(1),
-                    input: disk_input.clone(),
-                },
-                &InMemorySessionIdAllocator::new(),
-            )
-            .unwrap();
+        let disk = package.load_fresh_source(&disk_input);
         let disk_bytes = disk.canonical_disk_bytes().unwrap();
         assert_eq!(
             SourceUnit::from_canonical_storage_bytes(&disk_bytes, disk.source_id, &disk_input),
@@ -1685,6 +1645,30 @@ mod tests {
 
         fn file_uri(&self, relative: &str) -> String {
             format!("file://{}", self.path(relative).display())
+        }
+
+        fn open_buffer_input(&self, uri: String, version: i64, raw: &str) -> SourceInput {
+            source_input(
+                self.root(),
+                SourceOriginInput::OpenBuffer {
+                    uri,
+                    expected_version: version,
+                    actual_version: version,
+                    text: Arc::from(raw),
+                },
+            )
+        }
+
+        fn load_fresh_source(&self, input: &SourceInput) -> SourceUnit {
+            FrontendSourceLoader::new(DiskSourceLoader::new(self.root()))
+                .load_source_unit(
+                    SourceUnitRequest {
+                        snapshot: snapshot_id(1),
+                        input: input.clone(),
+                    },
+                    &InMemorySessionIdAllocator::new(),
+                )
+                .unwrap()
         }
     }
 

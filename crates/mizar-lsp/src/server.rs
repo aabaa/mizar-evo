@@ -8917,6 +8917,24 @@ mod native_payload_producer_tests {
         }
     }
 
+    fn submit_frontend_only_publication(
+        fixture: &mut RegistryFixture,
+    ) -> Result<
+        (mizar_driver::driver::BuildSubmission, bool),
+        mizar_driver::driver::DriverSubmitError,
+    > {
+        fixture.driver = fixture.frontend_only_driver();
+        let capture = fixture.capture();
+        let input = fixture.driver_input();
+        fixture.server.submit_originating_diagnostic_publication(
+            &mut fixture.driver,
+            capture,
+            &fixture.ids,
+            &fixture.snapshots,
+            input,
+        )
+    }
+
     #[test]
     fn unicode_formula_error_keeps_the_related_opener() {
         use mizar_driver::request::{BuildSessionOutcome, BuildSessionState};
@@ -8927,19 +8945,7 @@ mod native_payload_producer_tests {
         let text = "theorem LanternLagoon:\n  ::=🪼潮🦦=:: (tide = tide\n  ::=🪐a\u{301}🌗=:: ;\n";
         fixture.did_change_text(&uri, 2, text.to_owned());
         fixture.did_change_text(&leaf, 2, ":: Aurelia drift log 🌒\n".to_owned());
-        fixture.driver = fixture.frontend_only_driver();
-        let capture = fixture.capture();
-        let input = fixture.driver_input();
-        let (submission, selected) = fixture
-            .server
-            .submit_originating_diagnostic_publication(
-                &mut fixture.driver,
-                capture,
-                &fixture.ids,
-                &fixture.snapshots,
-                input,
-            )
-            .unwrap();
+        let (submission, selected) = submit_frontend_only_publication(&mut fixture).unwrap();
         println!("state={:?}", submission.session.state());
         assert!(selected);
         let index = submission.diagnostic_index.as_ref().unwrap();
@@ -9033,19 +9039,7 @@ mod native_payload_producer_tests {
         let uri = fixture.sources[0].2.clone();
         let line = "::=🦉=:: import alpha.{twilight, aurora};";
         fixture.did_change_text(&uri, 7, format!("{line}\r\ndefinition\r\nend;\r\n"));
-        fixture.driver = fixture.frontend_only_driver();
-        let capture = fixture.capture();
-        let input = fixture.driver_input();
-        let (submission, selected) = fixture
-            .server
-            .submit_originating_diagnostic_publication(
-                &mut fixture.driver,
-                capture,
-                &fixture.ids,
-                &fixture.snapshots,
-                input,
-            )
-            .unwrap();
+        let (submission, selected) = submit_frontend_only_publication(&mut fixture).unwrap();
         assert_eq!(
             submission.session.state(),
             BuildSessionState::Finished(BuildSessionOutcome::Failed)
@@ -9172,19 +9166,8 @@ mod native_payload_producer_tests {
         enable_native_action_capabilities(fixture);
         let uri = fixture.sources[0].2.clone();
         fixture.did_change_text(&uri, 2, RAW_SOURCE.to_owned());
-        fixture.driver = fixture.frontend_only_driver();
-        let capture = fixture.capture();
-        let input = fixture.driver_input();
-        let (submission, selected) = fixture
-            .server
-            .submit_originating_diagnostic_publication(
-                &mut fixture.driver,
-                capture,
-                &fixture.ids,
-                &fixture.snapshots,
-                input,
-            )
-            .expect("native source-error publication");
+        let (submission, selected) =
+            submit_frontend_only_publication(fixture).expect("native source-error publication");
         assert!(
             selected,
             "genuine current terminal capture must be selected"

@@ -95,6 +95,7 @@ git worktree add ../mizar-evo-pre-rollback archive/pre-artifact-cache-rollback-2
 | Path | Contents |
 | --- | --- |
 | [crates/](crates/) | Rust workspace members |
+| [Lexing walkthrough](examples/lexing/README.md) | Trace a source range through final frontend tokens to the parser's operator grouping |
 | [tests/](tests/) | Integration fixtures and coverage records |
 | [doc/](doc/README.md) | Reading paths, tutorials and documentation policy |
 | [doc/spec/](doc/spec/README.md) | Language specification in English and Japanese |

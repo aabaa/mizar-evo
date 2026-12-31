@@ -1,0 +1,13 @@
+[package]
+name = "atlas"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.mizar]
+edition = "2026"
+
+[workspace]
+members = ["src/relay"]
+
+[dependencies]
+radio = { package = "signal", path = "src/relay" }

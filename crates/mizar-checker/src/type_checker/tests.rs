@@ -999,6 +999,134 @@ fn generic_source_nodes_install_with_original_statement_after_canonical_comparis
 }
 
 #[test]
+fn proof_occurrences_keep_conclusion_candidate_out_of_visible_facts() {
+    use crate::source_statement::{
+        SourceStatementCandidateFactKind, SourceStatementFormulaTarget, SourceStatementHandoff,
+        SourceStatementInputFactKind, SourceStatementKind,
+    };
+    use mizar_resolve::symbols::source_proof_scope_maps;
+
+    let text = include_str!("../../tests/testdata/native_universal_statement.miz");
+    let (ast, symbols, source) = source_functor_definition_cycles::parsed(text);
+    let scope = SourceVariableScopeResolver::resolve_proof_occurrences(
+        SourceVariableScopeInput::new(&ast, source.module(), &symbols),
+    )
+    .unwrap();
+    let (scopes, parents) = source_proof_scope_maps(&source, &symbols, &scope).unwrap();
+    let conclusion = ast
+        .node_views()
+        .find(|v| v.kind() == &K::ConclusionStatement)
+        .unwrap();
+    let proof = ast.node_view(parents[&conclusion.id()]).unwrap();
+    assert_eq!(proof.kind(), &K::ProofBlock);
+    let local = &scopes[&proof.id()];
+    assert_eq!(&scopes[&conclusion.id()], local);
+    let [header, binder] = scope.bindings() else {
+        panic!("expected quantified and local X")
+    };
+    assert_ne!(header.scope(), local);
+    assert_eq!(binder.kind(), SourceVariableBindingKind::Let);
+    assert_eq!(binder.scope(), local);
+
+    let (handoff, _, _, typed) =
+        SourceStatementHandoff::from_original(&source, &symbols, &scope).unwrap();
+    let statements = handoff.statements();
+    let mut candidates = handoff.candidate_facts().iter().filter(|(_, row)| {
+        statements.get(row.statement()).unwrap().kind() == SourceStatementKind::Conclusion
+    });
+    let (_, candidate) = candidates.next().unwrap();
+    assert!(candidates.next().is_none());
+    assert_eq!(
+        candidate.kind(),
+        SourceStatementCandidateFactKind::UnverifiedProposition
+    );
+    let statement = statements.get(candidate.statement()).unwrap();
+    assert_eq!(statement.source_range(), conclusion.range());
+    assert_eq!(statement.context(), candidate.context());
+    assert_eq!(statement.formula(), candidate.formula());
+    let SourceStatementFormulaTarget::Atomic(id) = candidate.formula() else {
+        panic!("expected equality")
+    };
+    let atomic = typed.source_atomic_formula().unwrap();
+    let equality = atomic.formulas().get(id).unwrap();
+    let formula = "X = X";
+    let start = text.rfind(formula).unwrap();
+    assert_eq!(
+        equality.source_range(),
+        range(source.source_id(), start, start + formula.len())
+    );
+    let context = handoff.contexts().get(candidate.context()).unwrap();
+    assert_eq!(context.statement(), candidate.statement());
+    assert_eq!(context.binding_context(), equality.context());
+    let env = handoff.binding_env();
+    let lexical = env.contexts().get(context.binding_context()).unwrap();
+    assert_eq!(lexical.lexical_scope.as_ref(), Some(local));
+
+    let original = |site: &TypedSiteRef, id| {
+        let node = typed.nodes().node(site.node()).unwrap();
+        assert_eq!(
+            node.resolved_node,
+            Some(source.resolved_node_for(id).unwrap())
+        );
+        assert_eq!(
+            node.anchor,
+            SourceAnchor::Range(ast.node_view(id).unwrap().range())
+        );
+        node
+    };
+    let node = original(statement.site(), conclusion.id());
+    let snapshot = typed.contexts().get(node.links.context.unwrap()).unwrap();
+    assert_eq!(snapshot.layer, TypeContextLayer::Proof);
+    original(&snapshot.owner, proof.id());
+    assert!(snapshot.introduced_assumptions.is_empty());
+    assert!(snapshot.visible_facts.is_empty());
+    assert!(typed.facts().is_empty());
+
+    assert_eq!(handoff.input_facts().len(), 1);
+    let (_, guard) = handoff.input_facts().iter().next().unwrap();
+    assert_eq!(guard.kind(), SourceStatementInputFactKind::LetTypeGuard);
+    assert_eq!(guard.statement(), candidate.statement());
+    assert_eq!(guard.context(), candidate.context());
+    assert_eq!(context.visible_bindings(), &[guard.binding()]);
+    let binding = env.bindings().get(guard.binding()).unwrap();
+    assert_eq!(binding.declaration_range, binder.range());
+    let primary = typed.source_term().unwrap();
+    let uses = scope
+        .references()
+        .iter()
+        .filter(|r| r.binding() == binder.id())
+        .collect::<Vec<_>>();
+    assert_eq!(uses.len(), 2);
+    assert_eq!(guard.uses().len(), uses.len());
+    for (occurrence, &id) in uses.into_iter().zip(guard.uses()) {
+        assert_eq!(&scopes[&occurrence.node()], local);
+        let reference = primary.references().get(id).unwrap();
+        assert_eq!(reference.lexical_scope(), Some(local));
+        assert_eq!(reference.binding(), guard.binding());
+        let term = primary.terms().get(reference.term()).unwrap();
+        assert_eq!(term.source_range(), occurrence.range());
+        let site = original(term.site(), occurrence.node());
+        assert_eq!(site.links.context, Some(snapshot.id));
+    }
+
+    // Shift the proof uses without changing either declaration.
+    let (moved, env, arena) =
+        source_functor_definition_cycles::parsed(&text.replace("thus X", "thus  X"));
+    let shifted = SourceVariableScopeResolver::resolve_proof_occurrences(
+        SourceVariableScopeInput::new(&moved, arena.module(), &env),
+    )
+    .unwrap();
+    assert_eq!(shifted.bindings(), scope.bindings());
+    assert_eq!(shifted.source_id(), scope.source_id());
+    let last_use = scope.references().last().unwrap();
+    assert_eq!(last_use.binding(), binder.id());
+    let moved_use = shifted.references().last().unwrap();
+    assert_eq!(moved_use.range().start, last_use.range().start + 1);
+    assert!(source_proof_scope_maps(&source, &symbols, &shifted).is_err());
+    assert!(SourceStatementHandoff::from_original(&source, &symbols, &shifted).is_err());
+}
+
+#[test]
 fn declarations_attach_types_and_context_snapshots_are_deterministic() {
     let source = source_id();
     let symbols = symbol_env(Vec::new());
@@ -7977,7 +8105,7 @@ mod source_functor_definition_cycles {
         }
     }
 
-    fn parsed(text: &str) -> (SurfaceAst, SymbolEnv, SurfaceResolvedArena) {
+    pub(super) fn parsed(text: &str) -> (SurfaceAst, SymbolEnv, SurfaceResolvedArena) {
         let root = std::env::temp_dir().join(format!(
             "mizar-checker-cycles-{}-{}",
             std::process::id(),

@@ -469,49 +469,31 @@ impl<'a> Disambiguator<'a> {
                 RawTokenKind::Layout => {}
                 RawTokenKind::NumeralLike => self.disambiguate_numeral_like(raw_token),
                 RawTokenKind::LexemeRun => self.disambiguate_lexeme_run(raw_token),
-                RawTokenKind::AnnotationMarker if raw_token.lexeme == "@[" => {
-                    if self.parser_context.admits_symbol("@[") {
-                        self.push_token(
-                            TokenKind::ReservedSymbol,
-                            &raw_token.lexeme,
-                            raw_token.span,
-                        );
-                    } else {
-                        let candidates = vec![RejectedTokenCandidate {
-                            kind: TokenKind::ReservedSymbol,
-                            lexeme: raw_token.lexeme.clone(),
-                            span: raw_token.span,
-                        }];
-                        self.push_error(
-                            LexDiagnosticCode::ParserContextRejectedCandidate,
-                            "parser context rejected annotation symbol",
-                            raw_token.span,
-                            &raw_token.lexeme,
-                            LexDiagnosticPayload::ParserContextRejectedCandidate {
-                                mode: self.parser_context.mode(),
-                                rejected_lexeme: raw_token.lexeme.clone(),
-                                candidates,
-                                recovery: LexRecoveryHint::EmitErrorRecoveryToken,
-                            },
-                        );
-                    }
-                }
                 RawTokenKind::AnnotationMarker => {
-                    if self.parser_context.admits_annotation_marker() {
-                        self.push_token(
+                    let (kind, admitted, message) = if raw_token.lexeme == "@[" {
+                        (
+                            TokenKind::ReservedSymbol,
+                            self.parser_context.admits_symbol("@["),
+                            "parser context rejected annotation symbol",
+                        )
+                    } else {
+                        (
                             TokenKind::AnnotationMarker,
-                            &raw_token.lexeme,
-                            raw_token.span,
-                        );
+                            self.parser_context.admits_annotation_marker(),
+                            "parser context rejected annotation marker",
+                        )
+                    };
+                    if admitted {
+                        self.push_token(kind, &raw_token.lexeme, raw_token.span);
                     } else {
                         let candidates = vec![RejectedTokenCandidate {
-                            kind: TokenKind::AnnotationMarker,
+                            kind,
                             lexeme: raw_token.lexeme.clone(),
                             span: raw_token.span,
                         }];
                         self.push_error(
                             LexDiagnosticCode::ParserContextRejectedCandidate,
-                            "parser context rejected annotation marker",
+                            message,
                             raw_token.span,
                             &raw_token.lexeme,
                             LexDiagnosticPayload::ParserContextRejectedCandidate {

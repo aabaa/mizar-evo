@@ -1,0 +1,346 @@
+//! Inspect declaration conflicts in an import-free source. From the workspace root run
+//! cargo run -p mizar-resolve --example declaration_conflicts -- studio crates/mizar-resolve/examples/conflicts src/optics/lenses.miz 81 229
+//! Supply the local package ID, package root, package-relative path and zero-based original
+//! byte offsets. Select inside a declaration, including at its first byte. Ranges are half-open.
+//! Only diagnostic candidates are competitors. Groups and shell IDs belong to this run.
+//! Quoted source preserves the original UTF-8 slice with Rust escaping.
+//! The package ID is an input to this standalone collection. No dependency or proof checks.
+
+use mizar_frontend::{
+    lexical_env::{
+        FrontendLexicalEnvironmentError, LexicalEnvironmentRequest, LexicalSummaryProvider,
+        ResolvedImports,
+    },
+    orchestration::Frontend,
+    parsing::MizarParserSeam,
+    source::{FrontendSourceLoader, source_unit_from_loaded},
+};
+use mizar_resolve::{
+    declarations::DeclarationShellCollector,
+    env::NamespacePath,
+    resolved_ast::ModuleId,
+    symbols::{SignatureProjectionExtractor, SymbolDiagnosticClass},
+};
+use mizar_session::{
+    DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath, PackageId,
+    SessionIdAllocator, SnapshotRegistry, SourceAnchor, SourceInput, SourceOriginInput, TextRange,
+    ToolchainInfo, WorkspaceRoot, hash_text, normalize_path,
+};
+use std::{collections::BTreeMap, error::Error, fmt::Write, path::Path};
+
+struct LocalOnly;
+
+impl LexicalSummaryProvider for LocalOnly {
+    fn resolve_imports(
+        &self,
+        request: &LexicalEnvironmentRequest<'_>,
+    ) -> Result<ResolvedImports, FrontendLexicalEnvironmentError> {
+        if !request.import_stubs.is_empty() {
+            return Err(FrontendLexicalEnvironmentError::ProviderUnavailable {
+                message: "only import-free sources are supported".into(),
+            });
+        }
+        Ok(ResolvedImports {
+            imports: vec![],
+            summaries: vec![],
+            diagnostics: vec![],
+        })
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let [package, root, file, offsets @ ..] = &args[..] else {
+        return Err("expected PACKAGE ROOT src/PATH.miz BYTE ...".into());
+    };
+    if offsets.is_empty() {
+        return Err("select at least one original byte offset".into());
+    }
+    let offsets = offsets
+        .iter()
+        .map(|s| s.parse())
+        .collect::<Result<Vec<_>, _>>()?;
+    print!(
+        "{}",
+        inspect(package, Path::new(root), Path::new(file), &offsets)?
+    );
+    Ok(())
+}
+
+fn inspect(
+    package: &str,
+    root: &Path,
+    file: &Path,
+    offsets: &[usize],
+) -> Result<String, Box<dyn Error>> {
+    let root = root.canonicalize()?;
+    let normalized_path = normalize_path(&root, file)?;
+    let path = root.join(normalized_path.as_str());
+    let input = SourceInput {
+        package_id: PackageId::new(package),
+        module_path: ModulePath::new(
+            normalized_path
+                .as_str()
+                .strip_prefix("src/")
+                .and_then(|s| s.strip_suffix(".miz"))
+                .ok_or("expected src/PATH.miz")?
+                .replace('/', "."),
+        ),
+        normalized_path,
+        edition: Edition::new("2026"),
+        origin: SourceOriginInput::Disk { path: path.clone() },
+    };
+    let loader = DiskSourceLoader::new(&root);
+    let registry = SnapshotRegistry::new();
+    let (_, _lease, mut sources) = registry.load_snapshot(
+        InMemorySessionIdAllocator::new().next_request_id()?,
+        (
+            WorkspaceRoot::new(root.to_str().ok_or("non-UTF8 root")?),
+            vec![],
+            hash_text(""),
+            ToolchainInfo::new("declaration_conflicts"),
+            hash_text(""),
+        ),
+        vec![(loader.clone(), input)],
+    )?;
+    let (loaded, _) = sources.pop().ok_or("missing source")?;
+    let raw = std::fs::read_to_string(&path)?;
+    let (out, witness) = Frontend::new(
+        FrontendSourceLoader::new(loader),
+        LocalOnly,
+        MizarParserSeam,
+    )
+    .run_loaded_with_comment_metadata(source_unit_from_loaded(loaded, path), &raw)?;
+    let original = witness
+        .as_ref()
+        .ok_or("original source unavailable or changed")?
+        .original_text();
+    if !out.diagnostics.is_empty() {
+        return Err(format!("frontend diagnostics: {:?}", out.diagnostics).into());
+    }
+    let ast = out.ast.as_ref().ok_or("missing AST")?;
+    let module = ModuleId::new(
+        out.source.package_id.clone(),
+        out.source.module_path.clone(),
+    );
+    let shells = DeclarationShellCollector::new(ast, &module).collect();
+    let extractor =
+        SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new(module.path().as_str()));
+    let collected = extractor.collect(&module);
+    let env = collected.env();
+    let mut projections = BTreeMap::new();
+    for p in extractor.extract() {
+        let range = shells
+            .declaration(p.shell())
+            .ok_or("missing shell")?
+            .range();
+        if projections.insert((range.start, range.end), p).is_some() {
+            return Err("ambiguous source projection".into());
+        }
+    }
+    // Only the collector assigns symbol IDs. Join policy through a unique source shell.
+    let mut rows = BTreeMap::new();
+    for entry in env.symbols().iter() {
+        let origin = entry.origin();
+        let SourceAnchor::Range(range) = origin.anchor() else {
+            return Err("missing declaration range".into());
+        };
+        if origin.module_id() != &module
+            || origin.source_id() != ast.source_id
+            || origin.is_recovered()
+        {
+            return Err("unavailable declaration origin".into());
+        }
+        let projection = projections
+            .remove(&(range.start, range.end))
+            .filter(|p| {
+                p.namespace() == entry.namespace()
+                    && p.symbol_kind() == entry.kind()
+                    && p.primary_spelling() == entry.primary_spelling()
+                    && p.notation_spelling() == entry.notation_spelling()
+            })
+            .ok_or("no matching source projection")?;
+        out.source
+            .line_map
+            .validate_range(*range)
+            .map_err(|e| format!("{e:?}"))?;
+        let loaded = TextRange::new(range.start, range.end);
+        let bytes = match &out.source.loading_map {
+            Some(map) => {
+                map.original_range_for_loaded(range.source_id, loaded)
+                    .map_err(|e| format!("{e:?}"))?
+                    .original
+            }
+            None => loaded,
+        };
+        let text = original
+            .get(bytes.start..bytes.end)
+            .ok_or("missing original bytes")?;
+        if rows
+            .insert(entry.symbol(), (projection, bytes, text))
+            .is_some()
+        {
+            return Err("ambiguous symbol identity".into());
+        }
+    }
+    let groups = env
+        .overloads()
+        .iter()
+        .flat_map(|g| g.candidates().iter().map(move |id| (id, g.id().index())))
+        .collect::<BTreeMap<_, _>>();
+    let mut report = format!(
+        "package={:?} source={:?}\n",
+        module.package().as_str(),
+        out.source.normalized_path.as_str()
+    );
+    for offset in offsets {
+        let mut hits = rows
+            .iter()
+            .filter(|(_, (_, bytes, _))| (bytes.start..bytes.end).contains(offset));
+        let (Some((&selected, (projection, _, _))), None) = (hits.next(), hits.next()) else {
+            writeln!(
+                report,
+                "byte={offset} unresolved (expected one declaration)"
+            )?;
+            continue;
+        };
+        writeln!(
+            report,
+            "byte={offset} selected shell={}",
+            projection.shell().index()
+        )?;
+        let mut related = std::collections::BTreeSet::new();
+        for diagnostic in collected.diagnostics().iter().filter(|d| {
+            d.candidates().contains(selected)
+                && matches!(
+                    d.class(),
+                    SymbolDiagnosticClass::DuplicateDeclaration
+                        | SymbolDiagnosticClass::IllegalOverloadGroup
+                        | SymbolDiagnosticClass::SameSignatureDefinitionConflict
+                        | SymbolDiagnosticClass::SameSignatureReturnConflict
+                )
+        }) {
+            if diagnostic.candidates().len() < 2 {
+                return Err("missing competing declaration".into());
+            }
+            let primary = diagnostic.shell().ok_or("missing diagnostic anchor")?;
+            if !shells
+                .declaration(primary)
+                .is_some_and(|shell| shell.range() == diagnostic.range())
+            {
+                return Err("missing primary source".into());
+            }
+            write!(
+                report,
+                "  diagnostic={} {:?} spelling={:?} primary={} candidates=",
+                diagnostic.id().index(),
+                diagnostic.class(),
+                diagnostic.spelling(),
+                primary.index()
+            )?;
+            for id in diagnostic.candidates() {
+                let (p, _, _) = rows.get(id).ok_or("unavailable conflict candidate")?;
+                write!(report, " {}", p.shell().index())?;
+                related.insert(id);
+            }
+            writeln!(report)?;
+        }
+        if related.is_empty() {
+            writeln!(report, "  no conflict diagnostic for selected symbol")?;
+        }
+        for (id, (p, bytes, text)) in &rows {
+            let role = if related.contains(id) {
+                "candidate"
+            } else if p.primary_spelling() == projection.primary_spelling() {
+                "same-spelling"
+            } else {
+                continue;
+            };
+            let entry = env.symbols().get(id).ok_or("missing symbol")?;
+            let conflict = env.definitions().by_symbol(id).and_then(|d| d.conflict());
+            writeln!(
+                report,
+                "  {role} shell={} namespace={:?} kind={:?} spelling={:?} arity={:?} policy={:?} group={:?} conflict={:?} origin={:?} bytes={}..{} source={:?}",
+                p.shell().index(),
+                entry.namespace().as_str(),
+                entry.kind(),
+                entry.primary_spelling(),
+                p.arity(),
+                p.overload_policy(),
+                groups.get(id),
+                conflict,
+                entry.origin().structural_path(),
+                bytes.start,
+                bytes.end,
+                text
+            )?;
+        }
+    }
+    Ok(report)
+}
+
+#[test]
+fn follows_only_diagnostic_candidates_from_either_end() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/conflicts");
+    let file = Path::new("src/optics/lenses.miz");
+    let source = std::fs::read_to_string(root.join(file)).unwrap();
+    let offsets = [
+        "Amber:",
+        "Violet:",
+        "Cobalt:",
+        "theorem Facet",
+        "lemma Facet",
+        "Pale:",
+        "SecondRay:",
+        "::",
+    ]
+    .map(|marker| source.find(marker).unwrap());
+    let report = inspect("studio", &root, file, &offsets).unwrap();
+    let parts = report.split("\nbyte=").skip(1).collect::<Vec<_>>();
+    let [first, last, other, theorem, lemma, attr, ray, outside] = &parts[..] else {
+        panic!("{report}");
+    };
+    assert_eq!(
+        first.split_once('\n').unwrap().1,
+        last.split_once('\n').unwrap().1
+    );
+    assert!(first.contains("SameSignatureDefinitionConflict"));
+    assert_eq!(first.matches("candidate shell=").count(), 2);
+    for name in ["Amber:", "Violet:"] {
+        let decl = source
+            .lines()
+            .find(|line| line.contains(name))
+            .unwrap()
+            .trim();
+        let start = source.find(decl).unwrap();
+        assert!(
+            first.lines().any(|line| line.contains("candidate shell=")
+                && line.contains("namespace=\"optics.lenses\" kind=Functor")
+                && line.contains("arity=Some(1) policy=Overloadable group=Some(")
+                && line.ends_with(&format!(
+                    "bytes={start}..{} source={decl:?}",
+                    start + decl.len()
+                ))),
+            "{first}"
+        );
+    }
+    assert!(
+        first
+            .lines()
+            .any(|l| l.contains("same-spelling") && l.contains("Cobalt:"))
+    );
+    assert!(other.contains("no conflict diagnostic"));
+    assert!(theorem.contains("DuplicateDeclaration"));
+    assert_eq!(theorem.matches("candidate shell=").count(), 3);
+    assert!(theorem.lines().any(|l| l.contains("same-spelling")
+        && l.contains("kind=Lemma")
+        && l.contains("policy=NonOverloadable")));
+    assert!(lemma.contains("no conflict diagnostic"));
+    assert!(
+        attr.contains("arity=Some(0)") && attr.contains("arity=Some(1)"),
+        "{attr}"
+    );
+    assert!(ray.contains("SameSignatureReturnConflict"));
+    assert_eq!(ray.matches("candidate shell=").count(), 2);
+    assert!(outside.contains("unresolved"));
+}

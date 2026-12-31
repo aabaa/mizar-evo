@@ -583,6 +583,8 @@ M-ACT wrapper は従来の三 parameter・単一 field profile を維持する�
 
 `source_algorithm_call_inventory` は arena/environment 全体の対応を再照合し、各 algorithm shell を実 `SymbolEntry` に結び付け、opaque signature を保持する。不変の inventory row は元の宣言、包含 definition block、直接の header 領域、body、入れ子 application/callee/順序付き引数ノードを参照し、range は source arena に残る。header application と body call を区別し、呼出しのない宣言も保持する。対応不正、recovery、構造 provenance 不正では全体を拒否し、生ソースの currentness は caller が担う。
 
+`source_algorithm_call_navigation` は edition に結び付いたディスク上のスナップショットを必要とする。各適用について inventory 順に呼出し元と直接の領域の種別（requires、ensures、body を区別）を保持する。適用全体・callee（角括弧の場合は開始記号）・明記された各引数の範囲には元ファイル上のバイト位置と loading map の精度を保持する。Unresolved は、ローカルに宣言済みの名前でもナビゲーションでは呼出し先を選択しないことを表す。
+
 `source_algorithm_call_candidates` はこの inventory を変えず、代入、justification、認証済み修飾/bracket/template head を含む header/body scope で source の実 `SymbolEntry` を借用する順序付き候補を返す。body の再帰 scope は同一 block の自己・後続 algorithm を候補とし、header と通常宣言には完了を要求する。未対応構文および存在しない import/builtin identity は未解決のままとする。候補は typed winner、dependency graph/group の完全性、consumer admission、type/cycle/termination/promotion acceptance を確立しない。
 
 `source_definiens_dependencies` は caller が選択した実ソース参照と再定義/synonym の元 target を受け取り、`DefiniensMention` 辺を持つ独立した `DeclarationDependencyIndex` を返す。arena/environment、元の use node/range、local endpoint の対応を検証する。選択の正しさと生ソースの currentness は caller が担い、singleton を含む scope 候補から依存先を自動選択しない。

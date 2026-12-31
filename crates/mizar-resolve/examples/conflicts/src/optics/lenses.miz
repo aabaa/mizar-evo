@@ -1,0 +1,36 @@
+:: A third lens has a different domain.
+definition
+  let z be set;
+  func Amber: focus(z) -> set equals z;
+end;
+
+definition
+  let z be object;
+  func Cobalt: focus(z) -> object equals z;
+end;
+
+definition
+  let z be set;
+  func Violet: focus(z) -> set equals z;
+end;
+
+theorem Facet: for w being object holds w = w;
+lemma Facet: thesis;
+theorem Facet: thesis;
+theorem Facet: for w being set holds w = w;
+
+definition
+  let p be set;
+  attr Pale: p is lucid means p = p;
+  attr Prism: p is 3-lucid means p = p;
+end;
+
+definition
+  let p be set;
+  func FirstRay: ray(p) -> set equals p;
+end;
+
+definition
+  let p be set;
+  func SecondRay: ray(p) -> object equals p;
+end;

@@ -577,6 +577,117 @@ fn publication_validates_public_closure_without_rehoming_lexical_payloads() {
 }
 
 #[test]
+fn exported_lexical_pair_keeps_only_the_public_owner_of_shared_local_notation() {
+    use crate::declarations::DeclarationShellCollector;
+    use crate::env::{ContributionKind, ExportStatus, NamespacePath, Visibility};
+    use crate::symbols::SignatureProjectionExtractor;
+    use mizar_frontend::{
+        orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
+    };
+    use mizar_session::{DiskSourceLoader, SourceInput, SourceOriginInput, normalize_path};
+
+    let original = ":: removed before lexing\r\ndefinition\r\n\
+        let x, y be set;\r\n\
+        private func Hidden: x combine y -> set equals x;\r\n\
+        let a, b be object;\r\n\
+        public func Visible: a combine b -> set equals a;\r\nend;\r\n";
+    let root = std::env::temp_dir().join(format!("resolve-lexical-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/main.miz");
+    std::fs::write(&path, original).unwrap();
+    let module = module_id("app", "main");
+    let output = Frontend::new(
+        FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+        NoImportedSummaries,
+        MizarParserSeam,
+    )
+    .run(
+        mizar_frontend::source::SourceUnitRequest {
+            snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                "mizar-session-build-snapshot-v1:{:064x}",
+                17
+            ))
+            .unwrap(),
+            input: SourceInput {
+                package_id: module.package().clone(),
+                module_path: module.path().clone(),
+                normalized_path: normalize_path(&root, &path).unwrap(),
+                edition: Edition::new("2026"),
+                origin: SourceOriginInput::Disk { path },
+            },
+        },
+        &InMemorySessionIdAllocator::new(),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.as_ref().unwrap();
+    let root = ast.root_view().unwrap();
+    assert_eq!(root.kind(), &SurfaceNodeKind::Root);
+    assert_eq!(root.range().source_id, output.source.source_id);
+    let shells = DeclarationShellCollector::new(ast, &module).collect();
+    let [block, hidden, visible] = shells.declarations() else {
+        panic!("expected a definition block with two functors")
+    };
+    assert_eq!(block.parent(), None);
+    let collection = SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new("main"))
+        .collect(&module);
+    assert!(collection.diagnostics().is_empty());
+    let env = collection.env();
+    let source_id = output.source.source_id;
+    let contributions = env.contributions().by_source(source_id);
+    let [local] = contributions.as_slice() else {
+        panic!("expected one local source contribution")
+    };
+    assert_eq!(local.kind(), &ContributionKind::LocalSource { source_id });
+    assert_eq!(local.module(), &module);
+    assert_eq!(local.anchor(), &SourceAnchor::Range(block.range()));
+    assert_eq!(local.effects().symbols().len(), 2);
+
+    let view = collection.source_notation_view(&output).unwrap();
+    let [private, public] = view.declarations() else {
+        panic!("both notation declarations must remain local")
+    };
+    assert_ne!(private.owner().symbol(), public.owner().symbol());
+    assert_eq!(private.owner().visibility(), Visibility::Private);
+    assert_eq!(private.owner().export_status(), ExportStatus::LocalOnly);
+    assert_eq!(public.owner().visibility(), Visibility::Public);
+    assert_eq!(public.owner().export_status(), ExportStatus::Exported);
+    for (piece, shell, offset) in [
+        (private, hidden, original.find("combine").unwrap()),
+        (public, visible, original.rfind("combine").unwrap()),
+    ] {
+        let owner = piece.owner();
+        assert_eq!(shell.parent(), Some(block.id()));
+        let node = ast.node_view(shell.node_id()).unwrap();
+        assert_eq!(node.kind(), &SurfaceNodeKind::FunctorDefinition);
+        assert_eq!(owner.origin().module_id(), &module);
+        assert_eq!(owner.origin().source_id(), source_id);
+        assert_eq!(owner.origin().anchor(), &SourceAnchor::Range(node.range()));
+        assert_eq!(owner.contribution(), local.id());
+        assert!(local.effects().symbols().contains(owner.symbol()));
+        let span = piece.declared_at();
+        assert!(node.range().start <= span.primary.start && span.primary.end <= node.range().end);
+        let input = span.original_input.unwrap();
+        assert_eq!(input.start, offset);
+        assert_eq!(&original[input.start..input.end], "combine");
+    }
+
+    let locals = &output.tokens.local_declarations().user_symbols;
+    assert_eq!(locals.len(), 2);
+    assert!(locals.iter().all(|local| local.spelling == "combine"));
+    let pairs = collection
+        .pair_frontend_lexical_declarations(&output)
+        .unwrap();
+    let [(owner, declaration)] = pairs.as_slice() else {
+        panic!("only the public notation may be exported")
+    };
+    assert_eq!(*owner, public.owner());
+    assert!(std::ptr::eq(*declaration, &locals[1]));
+}
+
+#[test]
 fn source_notation_candidate_passes_typed_reader_for_synonym_and_antonym_rows() {
     use crate::declarations::DeclarationShellCollector;
     use crate::module_summary_reuse::{ModuleSummaryReuse, ModuleSummaryReuseRequest};
@@ -807,6 +918,167 @@ fn parsed_import_output_with_provider(
 }
 
 #[test]
+fn local_type_alias_visibility_uses_the_reference_position() {
+    let original = "definition type Pool = set; type First = Pool; end;
+                    definition type Pool = object; type Second = Pool; end;";
+    let output = parsed_import_output(original, "pools");
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.as_ref().unwrap();
+    assert!(ast.node_views().all(|node| !node.is_recovered()));
+    let source =
+        crate::resolved_ast::SurfaceResolvedArena::lower(ast, &module_id("app", "pools")).unwrap();
+    let aliases = crate::symbols::source_type_aliases(&source).unwrap();
+    let [first, second] = aliases["Pool"].as_slice() else {
+        panic!("expected one Pool per definition block");
+    };
+    let text = |range: SourceRange| {
+        assert_eq!(range.source_id, output.source.source_id);
+        &original[range.start..range.end]
+    };
+    assert_eq!(text(first.range), "type Pool = set;");
+    assert_eq!(text(second.range), "type Pool = object;");
+
+    for (name, local, other, radix) in [
+        ("First", first, second, "set"),
+        ("Second", second, first, "object"),
+    ] {
+        let usage = &aliases[name][0];
+        assert_eq!(text(usage.range), format!("type {name} = Pool;"));
+        let site = source
+            .arena()
+            .iter()
+            .find_map(|(_, node)| match (node.kind(), node.origin().anchor()) {
+                (SurfaceNodeKind::TypeHead, SourceAnchor::Range(site))
+                    if usage.range.start <= site.start && site.end <= usage.range.end =>
+                {
+                    Some(*site)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(text(site), "Pool");
+        assert!(!local.public);
+        assert!(local.visible_at(site));
+        assert!(!other.visible_at(site));
+        assert_eq!(usage.expansion, local.expansion);
+        let token = source.arena().node(usage.expansion).unwrap();
+        let SourceAnchor::Range(origin) = token.origin().anchor() else {
+            panic!("expected the original builtin");
+        };
+        assert!(local.range.start <= origin.start && origin.end <= local.range.end);
+        assert_eq!(text(*origin), radix);
+    }
+}
+
+#[test]
+fn template_parameter_navigation_tracks_original_generator_identifiers_by_scope() {
+    use crate::names::TemplateTypeParameterSourceCollector;
+    use crate::resolved_ast::SurfaceResolvedArena;
+    use mizar_frontend::{
+        orchestration::Frontend,
+        parsing::MizarParserSeam,
+        source::{FrontendSourceLoader, SourceUnitLoader, SourceUnitRequest},
+    };
+    use mizar_session::{DiskSourceLoader, SourceInput, SourceOriginInput, normalize_path};
+
+    let text = concat!(
+        "\u{feff}definition\r\n  let Ty be type;\r\n",
+        "  func First: first[Ty] -> set equals { x where x is Ty : not x in x };\r\n",
+        "  func Second: second[Ty] -> set equals { y where y is Ty : not y in y };\r\nend;\r\n",
+        "definition\r\n  let Ty be type;\r\n",
+        "  func Last: last[Ty] -> set equals { z where z is Ty : not z in z };\r\nend;\r\n",
+    );
+    let root = std::env::temp_dir().join(format!("mizar-template-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/templates.miz");
+    std::fs::write(&path, text).unwrap();
+    let loader = FrontendSourceLoader::new(DiskSourceLoader::new(&root));
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "07".repeat(Hash::BYTE_LEN)
+    ))
+    .unwrap();
+    let source = loader
+        .load_source_unit(
+            SourceUnitRequest {
+                snapshot,
+                input: SourceInput {
+                    package_id: PackageId::new("app"),
+                    module_path: ModulePath::new("templates"),
+                    normalized_path: normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk { path: path.clone() },
+                },
+            },
+            &ids,
+        )
+        .unwrap();
+    let (output, witness) = Frontend::new(loader, NoImportedSummaries, MizarParserSeam)
+        .run_loaded_with_comment_metadata(source.clone(), text)
+        .unwrap();
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let resolved = SurfaceResolvedArena::lower_edition_bound_frontend(
+        &output,
+        Some(&source),
+        witness.as_ref(),
+    )
+    .unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(root.join("src")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+
+    let collector = TemplateTypeParameterSourceCollector::new(
+        output.ast.as_ref().unwrap(),
+        resolved.module(),
+        &resolved,
+    )
+    .unwrap();
+    let rows = collector.collect().unwrap();
+    let owners = rows.bindings().iter().collect::<Vec<_>>();
+    assert_eq!(owners.len(), 2);
+    assert_ne!(
+        owners[0].1.definition_block(),
+        owners[1].1.definition_block()
+    );
+    let [first, arg1, x, arg2, y, second, arg3, z]: [SourceRange; 8] = text
+        .match_indices("Ty")
+        .map(|(start, name)| SourceRange {
+            source_id: source.source_id,
+            start,
+            end: start + name.len(),
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let at = |byte| collector.navigation_at(source.source_id, byte);
+    for (owner, declaration, uses) in [
+        (owners[0].0, first, vec![x, y]),
+        (owners[1].0, second, vec![z]),
+    ] {
+        for site in std::iter::once(&declaration).chain(&uses) {
+            for byte in site.start..site.end {
+                assert_eq!(at(byte), Some((owner, declaration, uses.clone())));
+            }
+            assert_eq!(at(site.end), None);
+        }
+    }
+    for byte in [
+        text.find("let").unwrap(),
+        arg1.start,
+        arg2.start,
+        arg3.start,
+    ] {
+        assert_eq!(at(byte), None);
+    }
+    assert_eq!(
+        collector.navigation_at(ids.next_source_id(snapshot).unwrap(), first.start),
+        None
+    );
+}
+
+#[test]
 fn parsed_import_candidates_preserve_real_prelude_order_and_provenance() {
     let ast = parsed_import_ast(
         "import dep.logic as L, .sibling, ..common;\nimport app.{alpha, beta};\ndefinition\nend;",
@@ -881,6 +1153,233 @@ fn source_bound_frontend_resolves_real_paths_and_preserves_import_provenance() {
             candidate.branch_member_range()
         );
     }
+}
+
+#[test]
+fn parent_branch_miss_keeps_local_provenance_and_later_targets() {
+    let output = parsed_import_output(
+        "import ..dep.{absent, logic}, dep.logic as External, .sibling;",
+        "dir.main",
+    );
+    let provider = fixture_provider();
+    let result = ImportPathResolver::new(ModuleIndexInput::new(&provider))
+        .resolve_frontend(&output, &output.source)
+        .unwrap();
+    let text = |range: SourceRange| {
+        assert_eq!(range.source_id, output.source.source_id);
+        &output.source.source_text[range.start..range.end]
+    };
+
+    assert_eq!(
+        unresolved_classes(&result),
+        [ImportPathFailureClass::UnknownModule]
+    );
+    let miss = &result.unresolved()[0];
+    assert_eq!(miss.ordinal(), 0);
+    assert_eq!(miss.spelling(), "..dep.absent");
+    assert_eq!(text(miss.branch_base_range().unwrap()), "..dep");
+    assert_eq!(text(miss.branch_member_range().unwrap()), "absent");
+    assert!(miss.candidate_target().is_none());
+    let partial = miss.partial().unwrap();
+    assert_eq!(partial.package(), Some(&output.source.package_id));
+    assert_eq!(partial.namespace_root(), None);
+    assert!(partial.matched_prefix().is_empty());
+    assert_eq!(partial.remaining_components(), ["dep", "absent"]);
+
+    assert_eq!(
+        resolved_targets(&result),
+        ["app:dep.logic", "dep:logic", "app:dir.sibling"]
+    );
+    let resolved = result.resolved();
+    assert_eq!(resolved[0].ordinal(), 1);
+    assert_eq!(resolved[0].range(), miss.range());
+    assert_eq!(text(resolved[0].branch_member_range().unwrap()), "logic");
+    assert_eq!(resolved[1].alias(), "External");
+}
+
+#[test]
+fn locked_import_candidates_recover_original_branch_and_alias_ranges() {
+    use mizar_frontend::lexical_env::LexicalEnvironmentRequest;
+    use mizar_session::{
+        LoadedToOriginalRangeKind, TextRange, WorkspaceRoot, hash_text, normalize_source_text,
+    };
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("import-ranges-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='grove'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    ).unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='grove'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    for name in ["oak", "elm", "twig"] {
+        fs::write(root.join(format!("src/{name}.miz")), "definition\nend;").unwrap();
+    }
+    // The comment repeats every spelling before its actual import occurrence.
+    let raw = "\u{feff}::=🦉 grove oak elm Leaf=::\r\nimport grove.{oak,\r\n  elm},\r\n  .twig as Leaf;\r\n";
+    fs::write(root.join("src/main.miz"), raw).unwrap();
+    let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+    let locked = LockedWorkspace::read(&workspace, None).unwrap();
+    let package = locked.members().next().unwrap().1.package_id.clone();
+    let entry = ModuleId::new(package, ModulePath::new("main"));
+    let mut observed = None;
+    let graph = ModuleResolver::load_with_frontends(
+        &workspace,
+        &entry,
+        hash_text(&normalize_source_text(raw).0),
+        BuildSnapshotId::from_published_schema_str(&format!(
+            "mizar-session-build-snapshot-v1:{:064x}",
+            17
+        ))
+        .unwrap(),
+        &InMemorySessionIdAllocator::new(),
+        &BTreeMap::new(),
+        |id, output, witness| {
+            if id == &entry {
+                assert!(witness.matches_output(output));
+                let source = &output.source;
+                let parsed =
+                    ImportPathCandidate::from_surface_ast(output.ast.as_ref().unwrap()).unwrap();
+                let prescan =
+                    ImportPathCandidate::from_frontend_imports(&LexicalEnvironmentRequest {
+                        source_id: source.source_id,
+                        import_stubs: &output.preprocessed.import_stubs,
+                        edition: source.edition.clone(),
+                    })
+                    .unwrap();
+                observed = Some((parsed, prescan, source.clone()));
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    fs::remove_dir_all(root).unwrap();
+
+    let (parsed, prescan, source) = observed.unwrap();
+    assert_eq!(graph.imports().source_id(), source.source_id);
+    let disk = graph.source_comments(&entry).unwrap().original_text();
+    assert_eq!(disk, raw);
+    let map = source.loading_map.as_ref().unwrap();
+    let original = |range: SourceRange| {
+        source.line_map.validate_range(range).unwrap();
+        let loaded = TextRange {
+            start: range.start,
+            end: range.end,
+        };
+        let mapped = map
+            .original_range_for_loaded(range.source_id, loaded)
+            .unwrap();
+        assert_eq!(mapped.kind, LoadedToOriginalRangeKind::Exact);
+        let span = mapped.original;
+        let text = &disk[span.start..span.end];
+        assert_eq!(&source.source_text[range.start..range.end], text);
+        (span.start, text)
+    };
+    for candidates in [parsed, prescan] {
+        let [oak, elm, twig] = candidates.as_slice() else {
+            panic!("expected two branch members and one aliased import");
+        };
+        for (candidate, member) in [(oak, (48, "oak")), (elm, (56, "elm"))] {
+            assert_eq!(
+                candidate.branch_base_range().map(original),
+                Some((41, "grove"))
+            );
+            assert_eq!(candidate.branch_member_range().map(original), Some(member));
+            assert_eq!(candidate.alias_range(), None);
+        }
+        assert_eq!(twig.branch_base_range(), None);
+        assert_eq!(twig.branch_member_range(), None);
+        assert_eq!(twig.alias_range().map(original), Some((74, "Leaf")));
+    }
+}
+
+#[test]
+fn partial_namespace_keeps_import_prefix_and_alias_declaration_distinct() {
+    use crate::names::{
+        NamespaceFailureClass, NamespacePartialOrigin, NamespacePathCandidate,
+        NamespacePathSegment, NamespaceResolutionOrigin, NamespaceResolver,
+    };
+
+    let text = "import dep.logic as Lib;\nthesis by Lib.Fact, Lib.extra.Fact;";
+    let output = parsed_import_output(text, "main");
+    let provider = fixture_provider();
+    let index = ModuleIndexInput::new(&provider);
+    let imports = ImportPathResolver::new(index)
+        .resolve_frontend(&output, &output.source)
+        .unwrap();
+    assert!(imports.unresolved().is_empty());
+    let [import] = imports.resolved() else {
+        panic!("expected one resolved import");
+    };
+    let binding = import.binding().unwrap();
+    assert_eq!(binding.matched_prefix(), ["dep"]);
+    assert_eq!(binding.remaining_components(), ["logic"]);
+    let first_span = |spelling: &str| {
+        let start = text.find(spelling).unwrap();
+        SourceRange {
+            source_id: output.source.source_id,
+            start,
+            end: start + spelling.len(),
+        }
+    };
+    assert_eq!(import.alias_range(), Some(first_span("Lib")));
+
+    let ast = output.ast.as_ref().unwrap();
+    let paths = ast
+        .node_views()
+        .filter_map(|node| node.as_namespace_path())
+        .enumerate()
+        .map(|(ordinal, path)| {
+            let segments = path
+                .child_views()
+                .filter_map(|node| node.as_path_segment())
+                .map(|segment| {
+                    let spelling = import_segment(ast, ast.node(segment.id()).unwrap()).unwrap();
+                    NamespacePathSegment::new(spelling, segment.range())
+                })
+                .collect();
+            NamespacePathCandidate::new(segments, path.range(), ordinal)
+        })
+        .collect::<Vec<_>>();
+    let namespaces = NamespaceResolver::new(index).resolve(
+        &module_id("app", "main"),
+        imports.resolved(),
+        imports.unresolved(),
+        &paths,
+    );
+    let ([resolved], [failed]) = (namespaces.resolved(), namespaces.unresolved()) else {
+        panic!("expected Lib to resolve and Lib.extra to fail");
+    };
+    assert_eq!(resolved.target(), &module_id("dep", "logic"));
+    assert_eq!(
+        resolved.origin(),
+        &NamespaceResolutionOrigin::ImportAlias {
+            alias: "Lib".into(),
+            alias_range: import.alias_range(),
+        }
+    );
+    assert_eq!(
+        failed.class(),
+        NamespaceFailureClass::UnknownNamespaceSegment
+    );
+    assert_eq!(failed.spelling(), "Lib.extra");
+    assert_eq!(failed.range(), first_span("Lib.extra"));
+    let partial = failed.partial().unwrap();
+    assert_eq!(partial.origin(), NamespacePartialOrigin::ImportAlias);
+    assert_eq!(partial.matched_prefix(), ["Lib"]);
+    assert_eq!(partial.remaining_segments(), ["extra"]);
+    assert_eq!(partial.package(), Some(import.target().package()));
+    let segment = failed.failed_segment().unwrap();
+    assert_eq!(segment.spelling(), "extra");
+    assert_eq!(segment.range(), first_span("extra"));
+    assert!(failed.candidate_targets().is_empty());
+    assert!(failed.import_dependencies().is_empty());
 }
 
 #[test]
@@ -1098,6 +1597,64 @@ fn parsed_import_candidates_reject_real_incomplete_framing_and_late_recovery() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn late_import_keeps_its_resolved_origin_without_an_import_projection() {
+    use crate::resolved_ast::{NodeResolutionState, RecoveryState, SurfaceResolvedArena};
+    use mizar_frontend::orchestration::DiagnosticCode;
+    use mizar_syntax::{SurfaceNodeKind::TheoremItem, SyntaxRecoveryKind};
+
+    let output = parsed_import_output(
+        include_str!("../../../../tests/miz/fail/parser/fail_parser_import_late_001.miz"),
+        "main",
+    );
+    assert_eq!(output.diagnostics.len(), 1);
+    assert_eq!(
+        output.diagnostics[0].code,
+        DiagnosticCode::Syntax("unexpected_top_level_token".into())
+    );
+    let source = &output.source;
+    let module = ModuleId::new(source.package_id.clone(), source.module_path.clone());
+    let ast = output.ast.as_ref().unwrap();
+    let lowered = SurfaceResolvedArena::lower(ast, &module).unwrap();
+    let items = ast
+        .node_views()
+        .find_map(|node| node.as_item_list())
+        .unwrap();
+    let skipped = SurfaceNodeKind::ErrorRecovery(SyntaxRecoveryKind::SkippedToken);
+    let expected = [
+        (TheoremItem, "theorem T: thesis;", RecoveryState::Normal),
+        (skipped, "import Late.Module;", RecoveryState::Recovered),
+        (TheoremItem, "theorem U: thesis;", RecoveryState::Normal),
+    ];
+    assert_eq!(items.children().len(), expected.len());
+    for (&item, (kind, text, recovery)) in items.children().iter().zip(expected) {
+        let surface = ast.node_view(item).unwrap();
+        let range = surface.range();
+        assert_eq!(&source.source_text[range.start..range.end], text);
+        assert_eq!(surface.kind(), &kind);
+        assert_eq!(surface.is_recovered(), recovery == RecoveryState::Recovered);
+
+        let id = lowered.resolved_node_for(surface.id()).unwrap();
+        let resolved = lowered.arena().node(id).unwrap();
+        assert_eq!(id.index(), surface.id().index());
+        assert_eq!(resolved.kind(), surface.kind());
+        assert_eq!(resolved.recovery(), recovery);
+        let origin = resolved.origin();
+        assert_eq!(origin.source_id(), source.source_id);
+        assert_eq!(origin.module_id(), &module);
+        assert_eq!(origin.anchor(), &SourceAnchor::Range(range));
+        assert_eq!(
+            origin.structural_path(),
+            &[u32::try_from(surface.id().index()).unwrap()]
+        );
+        assert_eq!(origin.is_recovered(), surface.is_recovered());
+        assert_eq!(origin.import_edge(), None);
+        assert_eq!(resolved.resolution(), NodeResolutionState::NotApplicable);
+        assert_eq!(resolved.reference_key(), None);
+    }
+    assert_eq!(ImportPathCandidate::from_surface_ast(ast), None);
 }
 
 fn rebuild_import_ast(
@@ -2115,6 +2672,130 @@ fn range(start: usize, end: usize) -> SourceRange {
         start,
         end,
     }
+}
+
+#[test]
+fn explicit_export_and_symbol_visibility_share_the_locked_source() {
+    use crate::declarations::DeclarationShellCollector;
+    use crate::env::{
+        ExportStatus::{Exported, LocalOnly},
+        NamespacePath,
+        Visibility::{Private, Public},
+    };
+    use crate::resolved_ast::NameResolution;
+    use mizar_session::{WorkspaceRoot, hash_text};
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("export-shell-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='ridge'\nversion='0.1.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='ridge'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    // Identical declarations in both imports make spelling alone insufficient.
+    let leaf = "private theorem Hidden: 0 = 0; public theorem Mark: 0 = 0;";
+    fs::write(root.join("src/east.miz"), leaf).unwrap();
+    fs::write(root.join("src/west.miz"), leaf).unwrap();
+    let text = "import .east as Other, .west as Pick; export Pick;
+private theorem Hidden: 0 = 0; public theorem Mark: 0 = 0 by Pick.Mark;";
+    fs::write(root.join("src/trail.miz"), text).unwrap();
+    let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+    let locked = LockedWorkspace::read(&workspace, None).unwrap();
+    let package = locked.members().next().unwrap().1.package_id.clone();
+    let entry = ModuleId::new(package.clone(), ModulePath::new("trail"));
+    let west = ModuleId::new(package, ModulePath::new("west"));
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{:064x}",
+        19
+    ))
+    .unwrap();
+    let mut shells = BTreeMap::new();
+    let graph = ModuleResolver::load_with_frontends(
+        &workspace,
+        &entry,
+        hash_text(text),
+        snapshot,
+        &InMemorySessionIdAllocator::new(),
+        &BTreeMap::new(),
+        |id, output, _| {
+            let ast = output.ast.as_ref().unwrap();
+            let collected = DeclarationShellCollector::new(ast, id).collect();
+            shells.insert(id.clone(), collected);
+            Ok(())
+        },
+    )
+    .unwrap();
+    fs::remove_dir_all(root).unwrap();
+
+    let [export] = shells[&entry].exports() else {
+        panic!("one explicit export")
+    };
+    let [path] = export.paths() else {
+        panic!("one module path")
+    };
+    assert!(!export.recovered());
+    assert_eq!(export.module(), &entry);
+    let item = export.range();
+    assert_eq!(item.source_id, graph.imports().source_id());
+    assert_eq!(&text[item.start..item.end], "export Pick;");
+    assert_eq!(path.spelling(), "Pick");
+    let [(range, target)] = graph.imports().exports() else {
+        panic!("only Pick is exported")
+    };
+    assert_eq!(*range, path.range());
+    assert_eq!(&text[range.start..range.end], "Pick");
+    assert_eq!(summary_module(target), west);
+
+    for module in [&entry, &west] {
+        let (source, env) = graph.source(module).unwrap();
+        let symbols = env.symbols();
+        let namespace = NamespacePath::new(module.path().as_str());
+        let [hidden, mark] = shells[module].declarations() else {
+            panic!("two declarations")
+        };
+        for (shell, name, visibility, status) in [
+            (hidden, "Hidden", Private, LocalOnly),
+            (mark, "Mark", Public, Exported),
+        ] {
+            let [symbol] = symbols.visible_candidates(&namespace, name)[..] else {
+                panic!("unique {name}")
+            };
+            assert_eq!(symbol.visibility(), visibility);
+            assert_eq!(symbol.export_status(), status);
+            assert_eq!(symbol.symbol().module(), module);
+            let origin = symbol.origin();
+            assert_eq!(origin.anchor(), &SourceAnchor::Range(shell.range()));
+            assert_eq!(origin.source_id(), source.source_id());
+            if visibility == Public {
+                assert_eq!(symbols.exported_by_module(module), [symbol]);
+            }
+        }
+    }
+
+    // The export names a module. The qualified citation identifies a declaration.
+    let references = graph.references().unwrap();
+    assert_eq!(references.len(), 1);
+    let (_, reference) = references.iter().next().unwrap();
+    let site = reference.site().range();
+    assert_eq!(site.source_id, graph.imports().source_id());
+    assert_eq!(&text[site.start..site.end], "Pick.Mark");
+    let NameResolution::Resolved(cited) = reference.resolution() else {
+        panic!("Pick.Mark")
+    };
+    let (_, owner) = graph.source(&west).unwrap();
+    assert_eq!(
+        cited.symbol(),
+        owner.symbols().exported_by_module(&west)[0].symbol()
+    );
 }
 
 #[test]

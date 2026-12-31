@@ -14,6 +14,11 @@ use mizar_diagnostics::{
 };
 use mizar_session::{LoadedSource, SourceRange, TextRange};
 
+mod source;
+
+pub(crate) use source::source_lines;
+use source::{adjacent, annotation_gap};
+
 use crate::doc_build::{DocBuildPlan, DocModuleInput};
 
 /// Borrowed inputs and source-ordered attachment results for one complete module.
@@ -187,66 +192,6 @@ pub fn attach_comments<'a>(
     Some(result)
 }
 
-/// Select source trivia only at a public theorem or lemma supplied by Resolver.
-/// This never constructs an Artifact attachment or a verified target.
-pub(crate) fn source_lines<'a>(
-    graph: &'a mizar_resolve::imports::ModuleResolver,
-    module: &mizar_resolve::resolved_ast::ModuleId,
-    range: TextRange,
-) -> Option<&'a [mizar_lexer::CommentTrivia]> {
-    let witness = graph.source_comments(module)?;
-    let loaded = witness.loaded_text();
-    let boundaries = witness.boundaries();
-    // Frontend orders landmarks by start, then decreasing end, with parents
-    // before children on ties. Equal ranges are contiguous and still ambiguous.
-    let key = |r: TextRange| (r.start, std::cmp::Reverse(r.end));
-    let index = boundaries.partition_point(|b| key(b.range()) < key(range));
-    let item = boundaries.get(index)?;
-    if item.range() != range
-        || boundaries
-            .get(index + 1)
-            .is_some_and(|b| b.range() == range)
-    {
-        return None;
-    }
-    // An explicit visibility marker wraps the theorem's own source range.
-    let mut start = range.start;
-    if let Some(parent) = item.parent() {
-        let wrapper = &boundaries[parent];
-        let marker = boundaries[parent + 1..=index]
-            .iter()
-            .find(|b| b.parent() == Some(parent))?;
-        if wrapper.parent().is_some()
-            || wrapper.range().end != range.end
-            || marker.range().start != wrapper.range().start
-            || !annotation_gap(loaded, marker.range().end, start)
-        {
-            return None;
-        }
-        start = wrapper.range().start;
-    }
-    let comments = witness.comments();
-    let end = comments.partition_point(|line| line.span.end <= start);
-    let mut first = end;
-    while first > 0 {
-        let line = &comments[first - 1];
-        if line.kind != mizar_lexer::CommentKind::Documentation
-            || !adjacent(loaded, line.span.end, start)
-        {
-            break;
-        }
-        start = line.span.start;
-        first -= 1;
-    }
-    // The entire trivia prefix is module-only, even across ordinary comments.
-    (first < end
-        && boundaries
-            .iter()
-            .take_while(|b| b.range().start <= start)
-            .any(|b| b.range().end <= start))
-    .then_some(&comments[first..end])
-}
-
 fn prefix_trivia(loaded: &str, comments: &[CanonicalJson], end: usize) -> bool {
     let mut cursor = 0;
     for comment in comments.iter().filter(|row| range_of(row).end <= end) {
@@ -257,14 +202,6 @@ fn prefix_trivia(loaded: &str, comments: &[CanonicalJson], end: usize) -> bool {
         cursor = span.end;
     }
     loaded[cursor..end].chars().all(char::is_whitespace)
-}
-
-fn adjacent(loaded: &str, start: usize, end: usize) -> bool {
-    let gap = &loaded[start..end];
-    gap.chars().all(|ch| matches!(ch, ' ' | '\t' | '\n'))
-        && gap.bytes().filter(|&byte| byte == b'\n').count()
-            + usize::from(loaded[..start].ends_with('\n'))
-            == 1
 }
 
 fn item_target<'a>(
@@ -534,15 +471,6 @@ fn supported_kind(kind: &str) -> bool {
             | "FunctorialRegistration"
             | "ReductionRegistration"
     )
-}
-
-fn annotation_gap(loaded: &str, start: usize, end: usize) -> bool {
-    loaded.get(start..end).is_some_and(|gap| {
-        gap.chars().all(|ch| matches!(ch, ' ' | '\t' | '\n'))
-            && gap.bytes().filter(|&byte| byte == b'\n').count()
-                + usize::from(loaded[..start].ends_with('\n'))
-                <= 1
-    })
 }
 
 // Export/label offsets are lexical; boundaries and raw comment lines are loaded.

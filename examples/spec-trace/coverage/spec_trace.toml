@@ -1,0 +1,19 @@
+[[requirement]]
+id = "demo.encoding"
+source = "doc/spec/en/02.lexical_structure.md"
+section = "2.1 Character Set and Encoding"
+stage = "lexical"
+status = "planned"
+required = false
+coverage = "pass"
+tests = []
+
+[[requirement]]
+id = "demo.identifier"
+source = "doc/spec/en/02.lexical_structure.md"
+section = "2.6 Identifiers"
+stage = "lexical"
+status = "covered"
+required = true
+coverage = "pass_and_fail"
+tests = ["examples/spec-trace/lexical/pass_identifier_001.expect.toml"]

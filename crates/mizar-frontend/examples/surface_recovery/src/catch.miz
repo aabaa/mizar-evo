@@ -1,0 +1,11 @@
+:: Survey of the bay — syntax only
+definition
+  let Sea be set;
+  mode SampleDef: Sample of Sea is set;
+end;
+
+theorem Survey:
+  for Sea be set holds
+    ex Net being Sample of Sea st
+      Net = { fish where fish is Sample of Sea, shoal is set :
+                fish in shoal & shoal in Sea };

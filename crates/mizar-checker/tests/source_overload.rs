@@ -442,6 +442,70 @@ fn checked_algorithm_calls_preserve_exact_self_mutual_and_repeated_sites() {
 }
 
 #[test]
+fn checked_mutual_group_excludes_one_way_neighbors_and_preserves_original_call_sites() {
+    use mizar_resolve::symbols::source_algorithm_call_inventory;
+    use mizar_session::{LoadedToOriginalRangeKind, TextRange};
+
+    let original = concat!(
+        "\u{feff}definition let n be object;\r\n",
+        "algorithm inbound(n) -> object do return zebra(n); end;\r\n",
+        "algorithm zebra(n) -> object do return amber(n); end;\r\n",
+        "algorithm amber(n) -> object do\r\n",
+        "  if n = 0 do return sink(n); end;\r\n",
+        "  return zebra(n); end;\r\n",
+        "algorithm sink(n) -> object do return n; end;\r\n",
+        "end;",
+    );
+    let (fixture, source) = SourceFixture::parse_with_source(original, "mutual_neighbors");
+    let symbol =
+        |name: &str| checked_symbol(&fixture, &source.source_text, &format!("algorithm {name}("));
+    let (references, selected, originals) =
+        check_source_algorithm_call_targets(&fixture.native, &fixture.symbols, &fixture.typed)
+            .unwrap();
+    assert!(references.is_empty() && originals.is_empty());
+    let inventory = source_algorithm_call_inventory(&fixture.native, &fixture.symbols).unwrap();
+    let mut calls = inventory.iter().flat_map(|algorithm| {
+        algorithm
+            .calls()
+            .iter()
+            .map(move |call| (algorithm.owner(), call.application()))
+    });
+    let edges = [
+        ("inbound", "zebra"),
+        ("zebra", "amber"),
+        ("amber", "sink"),
+        ("amber", "zebra"),
+    ];
+    assert_eq!(selected.len(), edges.len());
+    let map = source.loading_map.as_ref().unwrap();
+    let mut returns = original.match_indices("return ");
+    for (caller, callee) in edges {
+        let (owner, site) = calls.next().unwrap();
+        assert_eq!(owner, symbol(caller));
+        let target = &selected[&site];
+        assert_eq!(target.symbol(), symbol(callee).symbol());
+        let range = target.range();
+        let loaded = TextRange::try_new(range.start, range.end).unwrap();
+        let mapped = map
+            .original_range_for_loaded(range.source_id, loaded)
+            .unwrap();
+        assert_eq!(mapped.kind, LoadedToOriginalRangeKind::Exact);
+        let start = returns.next().unwrap().0 + "return ".len();
+        assert_eq!(mapped.original.start, start);
+        assert_eq!(
+            &original[start..mapped.original.end],
+            format!("{callee}(n)")
+        );
+    }
+    assert!(calls.next().is_none());
+    assert_eq!(
+        source_algorithm_recursive_groups(&fixture.native, &fixture.symbols, &selected, &originals)
+            .unwrap(),
+        Some(vec![vec![symbol("zebra"), symbol("amber")]])
+    );
+}
+
+#[test]
 fn checked_algorithm_synonyms_keep_alias_occurrences_and_original_declarations() {
     for body in ["return chain(n);", "return n;"] {
         let text = format!(
@@ -587,6 +651,60 @@ fn checked_definiens_references_feed_dependencies_without_body_application_leaks
         source_definiens_dependencies(&fixture.native, &fixture.symbols, &selected.1, &selected.2)
             .is_err()
     );
+}
+
+#[test]
+fn selected_definiens_links_preserve_original_declarations_and_occurrences() {
+    use mizar_checker::type_checker::source_definiens_navigation;
+    use mizar_session::TextRange;
+
+    let text = concat!(
+        "\u{feff}:: λ middle(n)\r\n",
+        "definition let n be object;\r\n",
+        "func Base: base(n) -> object equals n;\r\n",
+        "func Quiet: quiet(n) -> object equals n;\r\n",
+        "func Middle: middle(n) -> object equals base(n) if n = n otherwise base(n);\r\n",
+        "func First: first(n) -> object equals middle(n);\r\n",
+        "func Tail: tail(n) -> object equals first(n);\r\n",
+        "func Second: second(n) -> object equals middle(n);\r\n",
+        "func Unselected: unselected(n) -> object equals middle(0);\r\n",
+        "algorithm run(n) -> object do return middle(n); end;\r\n",
+        "end;\r\n",
+    );
+    let fixture = SourceFixture::parse_with_context(text, "local_links", true);
+    let mut declarations: Vec<_> = fixture.symbols.symbols().iter().collect();
+    declarations.sort_by_key(|entry| match entry.origin().anchor() {
+        SourceAnchor::Range(range) => range.start,
+        _ => panic!("expected original declaration"),
+    });
+    let [base, quiet, middle, first, _, second, _, _] = declarations[..] else {
+        panic!("expected seven functors and one algorithm");
+    };
+    let links = |owner| {
+        source_definiens_navigation(&fixture.native, &fixture.symbols, &fixture.typed, owner)
+    };
+    let span = TextRange::new;
+    let uses = vec![span(171, 175), span(198, 202)];
+    let [direct, dependents] = links(middle).unwrap();
+    assert_eq!(
+        direct,
+        BTreeMap::from([(base.symbol(), (span(49, 87), uses.clone()))])
+    );
+    assert_eq!(
+        dependents,
+        BTreeMap::from([
+            (first.symbol(), (span(208, 256), vec![span(246, 252)])),
+            (second.symbol(), (span(305, 355), vec![span(345, 351)])),
+        ])
+    );
+    assert_eq!(
+        links(base).unwrap(),
+        [
+            BTreeMap::new(),
+            BTreeMap::from([(middle.symbol(), (span(131, 206), uses))]),
+        ]
+    );
+    assert_eq!(links(quiet).unwrap(), [BTreeMap::new(), BTreeMap::new()]);
 }
 
 #[test]

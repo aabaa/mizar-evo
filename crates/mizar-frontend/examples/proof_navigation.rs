@@ -1,0 +1,445 @@
+//! cargo run --frozen -p mizar-frontend --example proof_navigation -- src/file.miz [START..END] > proof.html
+//!
+//! Navigation covers only theorems and lemmas with a `ProofBlock` or a direct
+//! `by` justification that includes a computation. A direct `by` with citations
+//! alone is excluded.
+//!
+//! One dependency-free source. Select original UTF-8 bytes (N..N for a
+//! cursor). The innermost case/suppose containing the whole selection wins.
+//! Select an introduction to list the written introductions through it on
+//! the enclosing path in the same proof. No premise availability is inferred.
+//! Select inside a chain, then, set or compact statement to jump to its
+//! containing syntax and ordered parts. No previous statement is inferred.
+//! Select a citation to see its position in the written `by` list or group.
+//! Citations are neither resolved nor expanded.
+//! Explicit computations link to their owner, calls, inputs and options.
+//! Nothing is run.
+//! In proof blocks a parent proposition is the written
+//! statement introducing the proof, never an inferred goal.
+mod surface;
+
+use mizar_frontend::source::SourceUnit;
+use mizar_syntax::{SurfaceNodeKind as Kind, SurfaceNodeView as Node};
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::ops::Range;
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+struct View<'a> {
+    source: &'a SourceUnit,
+    original: &'a str,
+    selection: Option<Range<usize>>,
+    current: Option<usize>,
+    path: String,
+    introductions: Vec<(Range<usize>, Option<Range<usize>>)>,
+    jumps: BTreeSet<(usize, bool, Reverse<usize>)>,
+    tree: String,
+}
+
+impl View<'_> {
+    fn span(&self, node: Node<'_>) -> Result<Range<usize>, String> {
+        surface::bytes(self.source, node.range())
+    }
+
+    fn link(&mut self, label: &str, node: Node<'_>) -> Result<Range<usize>, String> {
+        let span = self.span(node)?;
+        // Close before opening. For shared boundaries open the outer span
+        // first (compact statement and proposition) and close it last.
+        self.jumps.insert((span.start, true, Reverse(span.end)));
+        self.jumps.insert((span.end, false, Reverse(span.start)));
+        self.tree
+            .push_str(&format!(" <a href='#s{span:?}'>{label} {span:?}</a>"));
+        Ok(span)
+    }
+
+    fn group(
+        &mut self,
+        node: Node<'_>,
+        ordinal: Option<usize>,
+        owner: Node<'_>,
+    ) -> Result<(), String> {
+        let span = self.span(node)?;
+        let kind = format!("{:?}", node.syntax_kind());
+        // A singleton ReferenceList and its citation share a source span.
+        let (id, kind) = match ordinal {
+            Some(n) => ('c', format!("{kind} #{n}")),
+            None => ('g', kind),
+        };
+        self.tree.push_str(&format!("<div id='{id}{span:?}'>"));
+        self.link(&kind, node)?;
+        let selected = self
+            .selection
+            .as_ref()
+            .is_some_and(|s| span.contains(&s.start) && s.end <= span.end);
+        if selected {
+            self.path
+                .push_str(&format!(" <a href='#{id}{span:?}'>{kind} {span:?}</a>"));
+        }
+        if node.as_computation_justification().is_some() {
+            let label = format!("owner {:?}", owner.syntax_kind());
+            let range = self.link(&label, owner)?;
+            if selected {
+                self.path
+                    .push_str(&format!(" <a href='#s{range:?}'>{label} {range:?}</a>"));
+            }
+        }
+        // Follow only written group edges. A nested proof still belongs to
+        // chapter(), and an equality step never borrows the preceding term.
+        if ordinal.is_some()
+            || matches!(
+                node.kind(),
+                Kind::Equating
+                    | Kind::Proposition
+                    | Kind::TermExpression
+                    | Kind::FormulaExpression
+                    | Kind::TermReference
+                    | Kind::ApplicationTerm
+                    | Kind::ComputationOption
+                    | Kind::JustificationClause
+            )
+        {
+            let text = escape(&self.original[span]);
+            self.tree.push_str(&format!("<code>{text}</code>"));
+        }
+        let numbered = matches!(node.kind(), Kind::ReferenceList | Kind::GroupedReference);
+        if numbered
+            || matches!(
+                node.kind(),
+                Kind::ThenStatement
+                    | Kind::SetStatement
+                    | Kind::CompactStatement
+                    | Kind::IterativeEqualityStatement
+                    | Kind::IterativeEqualityStep
+                    | Kind::ApplicationTerm
+            )
+            || node.as_computation_justification().is_some()
+                && node.child_views().any(|part| part.as_token().is_none())
+        {
+            self.tree.push_str(if numbered {
+                "<ol style='list-style:none'>"
+            } else {
+                "<ol>"
+            });
+            let parts = node.child_views().filter(|part| match node.kind() {
+                Kind::ReferenceList => matches!(
+                    part.kind(),
+                    Kind::Reference
+                        | Kind::QualifiedReference
+                        | Kind::GroupedReference
+                        | Kind::BulkReference
+                        | Kind::ComputationJustification
+                ),
+                Kind::GroupedReference => part.as_grouped_reference_item().is_some(),
+                Kind::ComputationJustification => {
+                    matches!(part.kind(), Kind::ApplicationTerm | Kind::ComputationOption)
+                }
+                // Stop at each written input, including a nested call.
+                Kind::ApplicationTerm => matches!(
+                    part.kind(),
+                    Kind::TermReference | Kind::TermExpression | Kind::FormulaExpression
+                ),
+                _ => part.as_token().is_none(),
+            });
+            for (i, part) in parts.enumerate() {
+                self.tree.push_str("<li>");
+                let owner = if part.as_justification_clause().is_some() {
+                    node
+                } else {
+                    owner
+                };
+                self.group(part, numbered.then_some(i + 1), owner)?;
+                self.tree.push_str("</li>");
+            }
+            self.tree.push_str("</ol>");
+        } else if node.as_justification_clause().is_some() {
+            // Standalone computation is a direct child, with no list node.
+            for part in node.child_views() {
+                match part.kind() {
+                    Kind::ReferenceList => self.group(part, None, owner)?,
+                    Kind::ComputationJustification => self.group(part, Some(1), owner)?,
+                    _ => {}
+                }
+            }
+        }
+        self.tree.push_str("</div>");
+        Ok(())
+    }
+
+    fn chapter<'a>(
+        &mut self,
+        node: Node<'a>,
+        claim: Option<Node<'a>>,
+        previous: Option<Node<'a>>,
+        next: Option<Node<'a>>,
+    ) -> Result<(), String> {
+        let span = self.span(node)?;
+        let start = span.start;
+        let branch = matches!(node.kind(), Kind::CaseItem | Kind::SupposeItem);
+        let selection = self
+            .selection
+            .clone()
+            .filter(|s| span.contains(&s.start) && s.end <= span.end);
+        if branch && selection.is_some() {
+            self.current = Some(start);
+        }
+        if matches!(node.kind(), Kind::ProofBlock) && selection.is_some() {
+            self.introductions.clear();
+        }
+
+        // Stop the heading at its own condition, formula or opening keyword.
+        let head = node.child_views().find(|n| {
+            matches!(
+                n.kind(),
+                Kind::FormulaExpression | Kind::Proposition | Kind::ConditionList
+            )
+        });
+        let last = head
+            .or_else(|| {
+                node.child_views().find(|n| {
+                    matches!(
+                        n.as_token().map(|t| t.text.as_ref()),
+                        Some("now" | "proof" | "hereby" | "cases")
+                    )
+                })
+            })
+            .ok_or("missing proof heading")?;
+        let heading = escape(&self.original[start..self.span(last)?.end]);
+        self.tree.push_str(&format!(
+            "<details open id='b{start}'><summary>{heading}</summary><nav>"
+        ));
+        self.link("source", node)?;
+        if let Some(parent) = claim {
+            self.link("parent proposition", parent)?;
+        }
+        if branch {
+            for (label, neighbor) in [("previous", previous), ("next", next)] {
+                if let Some(other) = neighbor {
+                    let offset = self.span(other)?.start;
+                    self.tree
+                        .push_str(&format!(" <a href='#b{offset}'>{label}</a>"));
+                }
+            }
+        }
+
+        // Only transparent wrappers are traversed here. Each nested scope
+        // collects its own conclusions, including proofs attached to thus/hence.
+        let mut children = Vec::new();
+        for statement in node.child_views() {
+            let mut child = statement;
+            while matches!(child.kind(), Kind::AnnotatedStatement) {
+                child = child.child_views().last().ok_or("missing statement")?;
+            }
+            if matches!(
+                child.kind(),
+                Kind::ThenStatement
+                    | Kind::SetStatement
+                    | Kind::CompactStatement
+                    | Kind::IterativeEqualityStatement
+            ) {
+                self.group(child, None, child)?;
+            }
+            if matches!(child.kind(), Kind::ThenStatement) {
+                child = child.child_views().last().ok_or("missing statement")?;
+            }
+            let introduction = match child.kind() {
+                Kind::LetStatement => Some("let"),
+                Kind::AssumptionStatement => Some("assume"),
+                Kind::GivenStatement => Some("given"),
+                Kind::ConsiderStatement => Some("consider"),
+                Kind::ReconsiderStatement => Some("reconsider"),
+                Kind::SetStatement => Some("set"),
+                _ => None,
+            };
+            if let Some(keyword) = introduction {
+                let range = if child.as_set_statement().is_some() && child.id() == statement.id() {
+                    self.span(statement)?
+                } else {
+                    self.link(keyword, statement)?
+                };
+                // Only ancestors of the selection contribute. Their earlier
+                // direct statements precede every record in the selected child.
+                if selection.as_ref().is_some_and(|s| range.start <= s.start) {
+                    let proof = child
+                        .child_views()
+                        .find_map(Node::as_proof_block)
+                        .map(|p| self.span(p))
+                        .transpose()?;
+                    self.introductions.push((range, proof));
+                }
+            }
+            let nested = match child.kind() {
+                Kind::ConclusionStatement | Kind::CompactStatement | Kind::ReconsiderStatement => {
+                    let proposition = child.child_views().find_map(Node::as_proposition);
+                    if child.as_conclusion_statement().is_some() {
+                        let end = self.span(proposition.ok_or("missing proposition")?)?.end;
+                        let label = escape(&self.original[self.span(child)?.start..end]);
+                        self.link(&label, child)?;
+                    }
+                    child
+                        .child_views()
+                        .find_map(Node::as_proof_block)
+                        .map(|proof| (proof, proposition))
+                }
+                Kind::ProofBlock => {
+                    children.push((child, head));
+                    continue;
+                }
+                Kind::NowStatement | Kind::HerebyStatement | Kind::CaseReasoningStatement => {
+                    Some((child, claim))
+                }
+                Kind::CaseItem | Kind::SupposeItem => {
+                    children.push((child, claim));
+                    continue;
+                }
+                Kind::JustificationClause => {
+                    self.group(child, None, node)?;
+                    continue;
+                }
+                _ => None,
+            };
+            // Visit nested statements before later citations. The theorem's
+            // proof and the sibling branches of per cases are already last.
+            if let Some((scope, subject)) = nested {
+                self.tree.push_str("</nav>\n");
+                self.chapter(scope, subject, None, None)?;
+                self.tree.push_str("<nav>");
+            } else if matches!(
+                child.kind(),
+                Kind::LetStatement
+                    | Kind::ConsiderStatement
+                    | Kind::ReconsiderStatement
+                    | Kind::ConclusionStatement
+            ) && let Some(clause) =
+                child.child_views().find_map(Node::as_justification_clause)
+            {
+                self.group(clause, None, child)?;
+            }
+        }
+        self.tree.push_str("</nav>\n");
+        for (i, &(child, subject)) in children.iter().enumerate() {
+            let previous = i.checked_sub(1).map(|j| children[j].0);
+            let next = children.get(i + 1).map(|c| c.0);
+            self.chapter(child, subject, previous, next)?;
+        }
+        self.tree.push_str("</details>\n");
+        Ok(())
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (file, range) = match args.as_slice() {
+        [file] => (file, None),
+        [file, range] => (file, Some(range)),
+        _ => return Err("usage: proof_navigation FILE [START..END]".into()),
+    };
+    let (output, original) = surface::read(file)?;
+    let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
+    if ast.source_id != output.source.source_id
+        || !output.diagnostics.is_empty()
+        || ast.node_views().any(|n| n.is_recovered())
+        || !ast.trivia().skipped_token_ranges().is_empty()
+    {
+        return Err(
+            "expected an unrecovered AST for this source without frontend diagnostics".into(),
+        );
+    }
+    let mut selection = None;
+    if let Some(range) = range {
+        let (start, end) = range.split_once("..").ok_or("expected START..END")?;
+        let span = start.parse::<usize>()?..end.parse::<usize>()?;
+        original
+            .get(span.clone())
+            .ok_or("invalid original UTF-8 byte range")?;
+        selection = Some(span);
+    }
+    let mut view = View {
+        source: &output.source,
+        original: &original,
+        selection,
+        current: None,
+        path: String::new(),
+        introductions: Vec::new(),
+        jumps: BTreeSet::new(),
+        tree: String::new(),
+    };
+    for item in ast
+        .node_views()
+        .filter(|n| matches!(n.kind(), Kind::TheoremItem | Kind::LemmaItem))
+    {
+        if item.child_views().any(|n| match n.kind() {
+            Kind::ProofBlock => true,
+            Kind::JustificationClause => n.child_views().any(|part| match part.kind() {
+                Kind::ComputationJustification => true,
+                Kind::ReferenceList => part
+                    .child_views()
+                    .any(|r| r.as_computation_justification().is_some()),
+                _ => false,
+            }),
+            _ => false,
+        }) {
+            view.chapter(item, None, None, None)?;
+        }
+    }
+    println!(
+        r#"<!doctype html><meta charset="utf-8"><title>Proof navigation</title>
+<style>
+body{{font:16px/1.6 system-ui;margin:1rem;color:#17324d}}
+main{{display:grid;grid-template-columns:1fr 1fr;gap:1rem}}
+section,pre{{overflow:auto;max-height:75vh;scroll-padding:1rem}}
+details{{margin:.5rem 0 .5rem .6rem;padding-left:.7rem;border-left:2px solid #bdd}}
+summary{{cursor:pointer;font-weight:bold}} a{{color:#066;margin-right:1em}}
+li code{{white-space:pre-wrap}} body>ol>li:last-child{{background:#ffe699}}
+nav ol{{margin:0 0 .5em}} nav :target>a,:target>summary,pre :target{{background:#ffe699}} pre{{padding:1em;background:#f3f6f8;white-space:pre-wrap}}
+@media(max-width:52rem){{main{{display:block}}}}
+</style><h1>Proof navigation</h1>
+<p>{} · Surface syntax only · Original UTF-8 byte ranges</p>"#,
+        escape(file)
+    );
+    if let Some(s) = view.selection {
+        match view.current {
+            Some(start) => println!("<a href='#b{start}'>Current branch for {s:?}</a>"),
+            None => println!("No branch contains {s:?}"),
+        }
+        if !view.path.is_empty() {
+            println!("<p>Containing syntax for {s:?} {}</p>", view.path);
+        }
+        if view
+            .introductions
+            .last()
+            .is_some_and(|(r, _)| r.contains(&s.start) && s.end <= r.end)
+        {
+            println!("<h2>Written introductions through the selection</h2><ol>");
+            for (range, proof) in view.introductions {
+                let start = range.start;
+                let end = proof.as_ref().map_or(range.end, |p| p.start);
+                let text = escape(&original[start..end]);
+                print!("<li><a href='#s{range:?}'>{range:?}</a><code>{text}</code>");
+                if let Some(p) = proof {
+                    print!("<a href='#s{p:?}'>proof {p:?}</a>");
+                }
+                println!("</li>");
+            }
+            println!("</ol>");
+        }
+    }
+    print!("<main><section>{}</section><pre><code>", view.tree);
+    let mut cursor = 0;
+    for (offset, opens, Reverse(other)) in view.jumps {
+        print!("{}", escape(&original[cursor..offset]));
+        if opens {
+            print!("<span id='s{offset}..{other}'>");
+        } else {
+            print!("</span>");
+        }
+        cursor = offset;
+    }
+    println!("{}</code></pre></main>", escape(&original[cursor..]));
+    Ok(())
+}

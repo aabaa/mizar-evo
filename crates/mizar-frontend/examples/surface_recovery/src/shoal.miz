@@ -1,0 +1,26 @@
+definition
+  let X be set;
+  func DriftDef: drift X -> set equals X;
+  coherence proof thus thesis; end;
+  attr ShelteredDef: X is sheltered means X = X;
+end;
+
+registration
+  let Bay be set;
+  let Inlet be set such that Same: Inlet = Bay by Chart;
+
+  cluster Haven: sheltered set;
+  existence by Chart;
+
+  cluster Still: sheltered -> sheltered for set;
+  coherence;
+
+  cluster Harbor: drift Inlet -> sheltered for set;
+  coherence
+  proof
+    thus thesis by Same;
+  end;
+
+  reduce ReturnToBay: drift Inlet to Bay;
+  reducibility by Same;
+end;
