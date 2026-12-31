@@ -438,14 +438,8 @@ where
         request: SourceUnitRequest,
         ids: &dyn SessionIdAllocator,
     ) -> Result<FrontendOutput<PS::Ast>, FrontendError> {
-        let mut report = |phase, elapsed: Duration| {
-            eprintln!(
-                "mizar_frontend_phase phase={phase} calls=1 elapsed_ns={}",
-                elapsed.as_nanos()
-            );
-        };
         let observe = std::env::var_os("MIZAR_FRONTEND_PHASE_TIMINGS").is_some();
-        self.run_observed(request, ids, observe.then_some(&mut report))
+        self.run_observed(request, ids, observe.then_some(&mut report_phase))
     }
 
     fn run_observed(
@@ -475,14 +469,8 @@ where
     /// Recoverable diagnostics remain in the output even when no AST is produced.
     /// Source-loading failures are exclusive to [`Self::run`].
     pub fn run_loaded(&self, source: SourceUnit) -> Result<FrontendOutput<PS::Ast>, FrontendError> {
-        let mut report = |phase, elapsed: Duration| {
-            eprintln!(
-                "mizar_frontend_phase phase={phase} calls=1 elapsed_ns={}",
-                elapsed.as_nanos()
-            );
-        };
         let observe = std::env::var_os("MIZAR_FRONTEND_PHASE_TIMINGS").is_some();
-        self.run_loaded_observed(source, observe.then_some(&mut report))
+        self.run_loaded_observed(source, observe.then_some(&mut report_phase))
     }
 
     fn run_loaded_observed(
@@ -580,6 +568,13 @@ where
             cache_keys,
         })
     }
+}
+
+fn report_phase(phase: &'static str, elapsed: Duration) {
+    eprintln!(
+        "mizar_frontend_phase phase={phase} calls=1 elapsed_ns={}",
+        elapsed.as_nanos()
+    );
 }
 
 fn measure_phase<T>(
