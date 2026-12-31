@@ -25,5 +25,6 @@ then error("expected one saved --by-element result") else .[0] end
   else {
     source: $source,
     selected: $selected[0],
+    all_change_rows: .,
     other_max_rows: map(select(.index != $index and .row.bump == $source.required_bump))
   } end
