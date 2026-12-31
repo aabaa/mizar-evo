@@ -1648,6 +1648,86 @@ fn cargo_semver_forwarded_lemma_source_and_module_boundary() {
     assert_eq!(report["changes"], json!(expected));
 }
 
+fn semver_git(f: &SourcePathFixture, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(f.root())
+        .env("GIT_DIR", f.root().join(".git"))
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+}
+
+#[test]
+fn cargo_semver_identifies_git_baselines() {
+    let f = SourcePathFixture::new();
+    fs::create_dir(f.root().join("scratch")).unwrap();
+    f.write("src/lib.rs", "");
+    f.write("src/api.miz", "type Tone = set;");
+    let package = |name: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "[workspace]\n[package]\nname='{name}'\nversion='4.2.0'\nedition='2024'\n\
+                 [package.metadata.mizar]\nedition='2026'\n"
+            ),
+        );
+        f.write(
+            "Cargo.lock",
+            &format!("version = 4\n[[package]]\nname='{name}'\nversion='4.2.0'\n"),
+        );
+    };
+    let git = |args: &[&str]| semver_git(&f, args);
+    git(&["init", "-b", "main"]);
+    package("other");
+    git(&["add", "-f", "Cargo.toml", "Cargo.lock", "src"]);
+    git(&["commit", "-m", "other package"]);
+    git(&["tag", "other"]);
+    package("tones");
+    git(&["commit", "-am", "release"]);
+    git(&["tag", "-a", "v4.2.0", "-m", "release"]);
+    let release = git(&["rev-parse", "HEAD"]);
+    f.write("src/api.miz", "type Tone = set; type Pitch = object;");
+    git(&["commit", "-am", "second candidate"]);
+    git(&["tag", "4.2.0"]);
+    let compare = |name, code, message| {
+        f.cargo(
+            &["mizar", "semver-check", "--baseline", name],
+            code,
+            message,
+        )
+    };
+    let conflict = "conflicting baseline tags\nrefs/tags/4.2.0 and refs/tags/v4.2.0 point to different commits.";
+    assert!(compare("4.2.0", 1, conflict).is_empty());
+    let mismatch = "different baseline package\nCheck the package name at \"other\"";
+    assert!(compare("other", 1, mismatch).is_empty());
+    let first = String::from_utf8(compare("refs/tags/v4.2.0", 0, "W0302")).unwrap();
+    assert!(first.starts_with(&format!(
+        "--baseline \"refs/tags/v4.2.0\" resolved to commit {release}\n4.2.0 -> 4.2.0: required MINOR,"
+    )));
+    assert!(first.contains("W0304 insufficient Cargo.toml (requires MINOR)"));
+    let second = git(&["rev-parse", "HEAD"]);
+    assert_eq!(
+        compare("refs/tags/4.2.0", 0, ""),
+        format!(
+            "--baseline \"refs/tags/4.2.0\" resolved to commit {second}\n\
+             4.2.0 -> 4.2.0: no MAJOR/MINOR bump required\n"
+        )
+        .as_bytes()
+    );
+}
+
 #[test]
 fn cargo_semver_mixed_public_changes_report_each_required_bump() {
     let f = SourcePathFixture::new();
@@ -1673,36 +1753,23 @@ fn cargo_semver_mixed_public_changes_report_each_required_bump() {
         &["add", "-f", "Cargo.toml", "Cargo.lock", "src"],
         &["commit", "-m", "released API"],
     ] {
-        let out = std::process::Command::new("git")
-            .current_dir(f.root())
-            .args([
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=test@example.org",
-                "-c",
-                "commit.gpgSign=false",
-                "-c",
-                "core.hooksPath=/dev/null",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
+        semver_git(&f, args);
     }
 
+    let commit = semver_git(&f, &["rev-parse", "HEAD"]);
+    let header = format!("--baseline \"HEAD\" resolved to commit {commit}\n");
     let normal = ["mizar", "semver-check", "--baseline", "HEAD"];
     let check = ["mizar", "semver-check", "--baseline", "HEAD", "--check"];
     assert_eq!(
         f.cargo(&check, 0, ""),
-        b"1.2.0 -> 1.2.0: no MAJOR/MINOR bump required\n"
+        format!("{header}1.2.0 -> 1.2.0: no MAJOR/MINOR bump required\n").as_bytes()
     );
     f.write("src/api.miz", "type Fresh = object;");
     manifest("1.3.0");
     let changes = "W0301 removed sample.api type-alias Legacy (requires MAJOR)\n\
                    W0302 added sample.api type-alias Fresh (requires MINOR)\n";
     let insufficient = format!(
-        "1.2.0 -> 1.3.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
+        "{header}1.2.0 -> 1.3.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
          {changes}W0304 insufficient Cargo.toml (requires MAJOR)\n"
     );
     assert_eq!(f.cargo(&normal, 0, ""), insufficient.as_bytes());
@@ -1721,9 +1788,57 @@ fn cargo_semver_mixed_public_changes_report_each_required_bump() {
 
     manifest("2.0.0");
     let sufficient = format!(
-        "1.2.0 -> 2.0.0: required MAJOR, minimum 2.0.0 (declared bump sufficient)\n{changes}"
+        "{header}1.2.0 -> 2.0.0: required MAJOR, minimum 2.0.0 (declared bump sufficient)\n{changes}"
     );
     assert_eq!(f.cargo(&check, 0, ""), sufficient.as_bytes());
+}
+
+#[test]
+fn cargo_semver_human_bump_reasons() {
+    let f = locked_lemma_versions();
+    let commit = semver_git(&f, &["rev-parse", "HEAD"]);
+    let compare = |flags: &[&str], code, reasons: &str| {
+        let out = std::process::Command::new("timeout")
+            .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+            .args(["mizar", "semver-check", "--baseline", "HEAD"])
+            .args(flags)
+            .current_dir(f.root())
+            .env("CARGO_TARGET_DIR", f.root().join("target"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), reasons);
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    f.write("src/units.miz", "private type Scale = set;");
+    assert_eq!(
+        compare(&["--check"], 0, ""),
+        format!(
+            "--baseline \"HEAD\" resolved to commit {commit}\n1.0.0 -> 1.0.0: no MAJOR/MINOR bump required\n"
+        )
+    );
+    f.write("src/units.miz", "type Scale = set;");
+    compare(
+        &["--check"],
+        1,
+        "Changes requiring the MINOR bump:\n  W0302: client.units type-alias Scale was added\n",
+    );
+
+    write_lemma(&f, "v1", "object", LOCKED_LEMMA);
+    write_lemma(&f, "v2", "object", "");
+    let reasons = "Changes requiring the MAJOR bump:
+  W0301: client.api export algebra@1.0.0#v1.laws lemma Same was changed
+  W0301: client.api export algebra@2.0.0#v2.laws lemma Same was removed\n";
+    let report = compare(&[], 0, reasons);
+    assert_eq!(compare(&["--check"], 1, reasons), report);
+    assert!(report.contains("W0302 added client.units type-alias Scale (requires MINOR)"));
+    assert!(report.contains("W0304 insufficient Cargo.toml (requires MAJOR)"));
+    let json: serde_json::Value =
+        serde_json::from_str(&compare(&["--check", "--json"], 1, "")).unwrap();
+    assert_eq!(json["required_bump"], "MAJOR");
+    assert_eq!(json["success"], false);
+    assert_eq!(json["changes"].as_array().unwrap().len(), 4);
 }
 
 #[test]

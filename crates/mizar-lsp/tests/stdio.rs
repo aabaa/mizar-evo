@@ -1615,6 +1615,73 @@ fn offline_doc_links_sibling_only_declaration_notes() {
 }
 
 #[test]
+fn offline_doc_distinguishes_an_occupied_path_from_a_source_error() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-lantern-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='lantern'\nversion='1.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\ndoc_dir='guide-book/'\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='lantern'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    let source = root.join("src/light.miz");
+    let valid = "public theorem Beacon: for x being set holds x = x;";
+    fs::write(&source, valid).unwrap();
+    let destination = root.join("guide-book");
+    fs::write(&destination, "personal notes").unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mizar"))
+            .current_dir(&root)
+            .args(["doc", "--locked", "--offline"])
+            .output()
+            .unwrap()
+    };
+    let refused = run();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(refused.stderr).unwrap(),
+        format!(
+            "mizar: documentation destination already exists: {}\nInspect it and move it aside before retrying.\n",
+            destination.display()
+        )
+    );
+    assert_eq!(fs::read(&destination).unwrap(), b"personal notes");
+
+    // The same occupied path must not mask a genuine source failure.
+    fs::write(&source, "public theorem Beacon: ;").unwrap();
+    let failed = run();
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(failed.stdout.is_empty());
+    let error = String::from_utf8(failed.stderr).unwrap();
+    assert!(error.starts_with("mizar: frontend."), "{error}");
+    assert!(!error.contains("guide-book") && !error.contains("move it aside"));
+    assert_eq!(fs::read(&destination).unwrap(), b"personal notes");
+
+    fs::write(&source, valid).unwrap();
+    fs::rename(&destination, root.join("notes")).unwrap();
+    let generated = run();
+    assert!(generated.status.success(), "{generated:?}");
+    let index = destination.join("index.html");
+    assert!(fs::read_to_string(&index).unwrap().contains("Beacon"));
+    assert_eq!(
+        String::from_utf8(generated.stdout).unwrap(),
+        format!(
+            "Source documentation (verification unknown): {}\n",
+            index.display()
+        )
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_renders_public_source_without_proof_or_execution() {
     let root = std::env::temp_dir().join(format!("mizar-doc-azimuth-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
