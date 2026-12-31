@@ -1,0 +1,18 @@
+:: λ inspect operators
+reserve a, b, c for set;
+definition
+  let x, y be set;
+  func Join: x ++ y -> set equals x;
+  func Flip: ~ x -> set equals x;
+  func Bang: x ! -> set equals x;
+end;
+set first = a++b;
+infix_operator("++", left, 80);
+prefix_operator("~", 85);
+postfix_operator("!", 95);
+set second = a++~b!++c;
+definition
+  let x, y be set;
+  func Merge: x ++~ y -> set equals y;
+end;
+set third = a++~b!++c;

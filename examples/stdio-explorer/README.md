@@ -1,8 +1,37 @@
 # Explore a saved Mizar file in a locked Cargo workspace
 
-Use Node 22 on Linux with procfs and a trusted local `mizar`. Run these
-examples from the repository root with the isolated target directory set
-and the server already built.
+Run from the repository root on Linux with procfs, an absolute isolated
+`CARGO_TARGET_DIR` and a trusted local `mizar`. The interactive examples
+below the Rust client also need Node 22.
+
+## Group returned references by file with Rust
+
+The [Rust client](../../crates/mizar-lsp/examples/references.rs) opens one
+saved file at version 1. Select a declaration label or citation by zero-based
+line and UTF-16 column. Use a trusted, unchanged local workspace as described
+under [Use your own workspace](#use-your-own-workspace).
+
+```sh
+cargo build --locked --offline -p mizar-lsp --bin mizar --example references
+"$CARGO_TARGET_DIR/debug/examples/references" "$CARGO_TARGET_DIR/debug/mizar" examples/stdio-explorer/recital brass/src/tone.miz 1 24
+```
+
+Expect the brass declaration at `[1:24, 1:29)` and uses in `src/duet.miz`
+and `src/encore.miz`. Selecting `src/duet.miz 1 35` gives the same group.
+Try `src/duet.miz 2 28` for the wood declaration and its one returned use.
+
+The client compares exact file URIs and half-open ranges from both
+`includeDeclaration` settings. The single extra location is the label.
+An available definition must contain it in the same file. A direct label
+selection can have a null definition. Missing or inconsistent role evidence
+gives `unknown`. A null inclusive list means unavailable or no match.
+Only returned locations are shown. Names, workspace coverage and proof
+status play no part in the result.
+
+The client repeats the requests and rechecks the opened bytes before
+display. It never opens returned URIs. Equal replies cannot establish a
+shared snapshot, origin identity or freshness. Retry if publication is
+unavailable or a change is detected.
 
 ## Find a declaration in the current file
 

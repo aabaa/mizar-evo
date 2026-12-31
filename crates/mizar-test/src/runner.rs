@@ -1357,6 +1357,13 @@ pub enum ProofVerificationCaseStatus {
     Failed,
 }
 
+fn count_by_severity(diagnostics: &[ValidationDiagnostic], severity: ValidationSeverity) -> usize {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == severity)
+        .count()
+}
+
 impl ParseOnlyRunReport {
     pub fn passed_count(&self) -> usize {
         self.results
@@ -1373,17 +1380,11 @@ impl ParseOnlyRunReport {
     }
 
     pub fn error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Error)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Error)
     }
 
     pub fn warning_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Warning)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Warning)
     }
 }
 
@@ -1410,17 +1411,11 @@ impl SyntaxSmokeRunReport {
     }
 
     pub fn error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Error)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Error)
     }
 
     pub fn warning_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Warning)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Warning)
     }
 }
 
@@ -1440,17 +1435,11 @@ impl DeclarationSymbolRunReport {
     }
 
     pub fn error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Error)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Error)
     }
 
     pub fn warning_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Warning)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Warning)
     }
 }
 
@@ -1470,17 +1459,11 @@ impl TypeElaborationRunReport {
     }
 
     pub fn error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Error)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Error)
     }
 
     pub fn warning_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Warning)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Warning)
     }
 }
 
@@ -1500,17 +1483,11 @@ impl FormulaStatementRunReport {
     }
 
     pub fn error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Error)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Error)
     }
 
     pub fn warning_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Warning)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Warning)
     }
 }
 
@@ -1530,17 +1507,11 @@ impl ProofVerificationRunReport {
     }
 
     pub fn error_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Error)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Error)
     }
 
     pub fn warning_count(&self) -> usize {
-        self.diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == ValidationSeverity::Warning)
-            .count()
+        count_by_severity(&self.diagnostics, ValidationSeverity::Warning)
     }
 }
 

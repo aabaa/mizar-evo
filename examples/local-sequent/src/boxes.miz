@@ -1,0 +1,10 @@
+definition
+  let Inner, Outer be set;
+  pred FitsInside: Inner c= Outer means
+    for item being object st item in Inner holds item in Outer;
+end;
+
+theorem NestedBoxes:
+  for Inner, Middle, Outer being set
+  st Middle c= Outer & Inner c= Middle
+  holds Inner c= Outer by FitsInside;

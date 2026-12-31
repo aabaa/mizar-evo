@@ -63,6 +63,7 @@ pub fn source_documentation(
     );
     let mut body = String::new();
     let mut pending_links = Vec::new();
+    let mut inbound = BTreeMap::<_, BTreeMap<_, usize>>::new();
     let mut declarations = BTreeMap::new();
     let mut by_kind = BTreeMap::<_, String>::new();
     let mut external_modules = BTreeMap::new();
@@ -300,6 +301,7 @@ pub fn source_documentation(
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
+            let mut detail = None;
             let mut external_anchor = None;
             if from.is_none() || id.package() != graph.entry().package() {
                 let (target, display) = match &from {
@@ -310,6 +312,7 @@ pub fn source_documentation(
                 if let std::collections::btree_map::Entry::Vacant(entry) =
                     declarations.entry((target.clone(), item.source_range))
                 {
+                    detail = Some(entry.key().clone());
                     writeln!(body, "<div id=\"{anchor}\">").unwrap();
                     let kind = escape(&item.declaration_kind, true);
                     let label = escape(&name, true);
@@ -401,27 +404,35 @@ pub fn source_documentation(
             } else {
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
+            let mut targets = Vec::new();
             if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
                 && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
             {
                 let block = MarkdownBlock::from_source_lines(lines);
-                let mut targets = Vec::new();
                 let html = block
                     .source_preview(|name| {
                         let (href, origin) = links.get(&(id.clone(), name.to_owned()))?.as_ref()?;
+                        // Only the original detail owns the description, even on repeated imports.
+                        if let Some(source) = &detail {
+                            *inbound
+                                .entry(origin.clone())
+                                .or_default()
+                                .entry(source.clone())
+                                .or_default() += 1;
+                        }
                         targets.push((escape(name, true), origin.clone()));
                         Some(href.clone())
                     })
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
-                if !targets.is_empty() {
-                    pending_links.push((body.len(), targets, None));
-                }
+            }
+            if detail.is_some() || !targets.is_empty() {
+                pending_links.push((body.len(), targets, detail, None));
             }
             if !navigation.is_empty() {
                 body.push_str("</div>\n");
                 if external_anchor.is_some() {
-                    pending_links.push((body.len(), Vec::new(), external_anchor));
+                    pending_links.push((body.len(), Vec::new(), None, external_anchor));
                 }
             }
         }
@@ -551,7 +562,7 @@ pub fn source_documentation(
     page.push_str("</ul>\n");
     // Later modules can supply both comment destinations and additional import paths.
     let mut start = 0;
-    for (end, targets, external) in pending_links {
+    for (end, targets, detail, external) in pending_links {
         page.push_str(&body[start..end]);
         start = end;
         if let Some(anchor) = external {
@@ -576,6 +587,26 @@ pub fn source_documentation(
         }
         if !items.is_empty() {
             writeln!(page, "<nav aria-label=\"Comment references\"><p>Referenced declarations</p><ul>\n{items}</ul></nav>").unwrap();
+        }
+        if let Some(sources) = detail.and_then(|origin| inbound.remove(&origin)) {
+            page.push_str("<nav aria-label=\"Incoming description links\"><p>Linked from public descriptions. These links do not establish proof dependencies or actual use.</p>\n");
+            let occurrences = sources.values().sum::<usize>();
+            writeln!(
+                page,
+                "<p>Distinct sources: {} · Link occurrences: {occurrences}</p>",
+                sources.len()
+            )
+            .unwrap();
+            for (source, count) in sources {
+                let (name, anchor, description) = &declarations[&source];
+                let name = escape(name, true);
+                writeln!(
+                    page,
+                    "<p><a\n  href=\"#{anchor}\">{name} · {description}</a> · Occurrences: {count}</p>"
+                )
+                .unwrap();
+            }
+            page.push_str("</nav>\n");
         }
     }
     page.push_str(&body[start..]);

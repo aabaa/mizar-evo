@@ -1,0 +1,21 @@
+theorem Seed: thesis;
+theorem Routes: thesis proof
+  let x be set such that Base: x = x;
+  Left: x = x by Base, Seed;
+  Right: x = x by Base;
+  Join: x = x by Left, Right, Missing;
+  thus x = x by Join;
+end;
+
+theorem Separate: thesis proof
+  Left: thesis by Later;
+  Later: thesis by Left;
+  Block: now
+    Inner: thesis by Later;
+    thus Finish: thesis by Inner;
+    thus thesis by Finish;
+  end;
+  Twin: thesis;
+  Twin: thesis;
+  thus thesis by Left, Block, Inner, Twin;
+end;

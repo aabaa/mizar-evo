@@ -431,6 +431,32 @@ fn main() -> ExitCode {
             let mut cargo_changed = last.as_ref().is_ok_and(|(old, _)| old != inputs);
             match (last, workspace) {
                 (Ok((_, Ok((_, prior)))), Ok((_, current))) => {
+                    if !prior.is_empty() && !current.is_empty() {
+                        // Compare full keys before projecting away the Cargo source.
+                        let mut transitions = BTreeMap::new();
+                        for key in prior.keys().chain(current.keys()) {
+                            let (entered, left, shared) = transitions
+                                .entry((&key.name, &key.version))
+                                .or_insert((0, 0, false));
+                            if !prior.contains_key(key) {
+                                *entered += 1;
+                            } else if !current.contains_key(key) {
+                                *left += 1;
+                            } else {
+                                *shared = true;
+                            }
+                        }
+                        for ((name, version), counts) in transitions {
+                            reasons.push(match counts {
+                                (0, 0, _) => continue,
+                                (1, 0, false) => format!("{name}@{version} entered monitoring"),
+                                (0, 1, false) => format!("{name}@{version} left monitoring"),
+                                (entered, left, _) => format!(
+                                    "{name}@{version} monitoring: {entered} entered, {left} left (identity unknown)"
+                                ),
+                            });
+                        }
+                    }
                     for (key, (cargo, files)) in current {
                         // Entering or leaving the selection does not prove a file edit.
                         let Some((old_cargo, old)) = prior.get(key) else {
@@ -443,17 +469,11 @@ fn main() -> ExitCode {
                             _ => false,
                         };
                         for path in old.keys().chain(files.keys()).collect::<BTreeSet<_>>() {
-                            let change = match (old.get(path), files.get(path)) {
-                                (None, Some(_)) => "added",
-                                (Some(_), None) => "deleted",
-                                (Some(Ok(a)), Some(Ok(b))) if a != b => "changed",
-                                (Some(Err(_)), Some(Ok(_))) => "read recovered",
-                                _ => continue,
-                            };
-                            reasons.push(format!(
-                                "source {change} {}@{} {path}",
-                                key.name, key.version
-                            ));
+                            if let Some(reason) =
+                                watch_source_reason(key, path, old.get(path), files.get(path))
+                            {
+                                reasons.push(reason);
+                            }
                         }
                     }
                 }
@@ -533,6 +553,54 @@ fn main() -> ExitCode {
         CliExitCode::BuildFailed
     };
     ExitCode::from(code.process_code() as u8)
+}
+
+fn watch_source_reason(
+    key: &CargoPackageKey,
+    path: &str,
+    old: Option<&Result<blake3::Hash, std::io::ErrorKind>>,
+    current: Option<&Result<blake3::Hash, std::io::ErrorKind>>,
+) -> Option<String> {
+    let change = match (old, current) {
+        (None, Some(_)) => "added",
+        (Some(_), None) => "deleted",
+        (Some(Ok(a)), Some(Ok(b))) if a != b => "changed",
+        (Some(Ok(_)), Some(Err(_))) => "read failed",
+        (Some(Err(_)), Some(Ok(_))) => "read recovered",
+        _ => return None,
+    };
+    Some(format!(
+        "source {change} {}@{} {path}",
+        key.name, key.version
+    ))
+}
+
+#[test]
+fn watch_source_read_transitions() {
+    use std::io::ErrorKind;
+
+    let key = CargoPackageKey {
+        name: "beacon".into(),
+        version: "1.0.0".parse().unwrap(),
+        source: "private-origin".into(),
+    };
+    let read = Some(Ok(blake3::hash(b"before")));
+    let failed = Some(Err(ErrorKind::NotFound));
+    for (old, current, change) in [
+        (read, failed, Some("read failed")),
+        (failed, read, Some("read recovered")),
+        (None, failed, Some("added")),
+        (failed, None, Some("deleted")),
+        (read, Some(Ok(blake3::hash(b"after"))), Some("changed")),
+        (read, read, None),
+        (failed, failed, None),
+        (failed, Some(Err(ErrorKind::Interrupted)), None),
+    ] {
+        assert_eq!(
+            watch_source_reason(&key, "src/bay.miz", old.as_ref(), current.as_ref()),
+            change.map(|label| format!("source {label} beacon@1.0.0 src/bay.miz"))
+        );
+    }
 }
 
 type AnalysisResult<T> = Result<T, Box<dyn std::error::Error>>;
