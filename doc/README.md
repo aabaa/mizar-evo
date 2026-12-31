@@ -15,6 +15,7 @@
 | Find direct and indirect consumers of a versioned module | [Query a saved deps graph offline](../examples/analysis_consumers.py) |
 | Compare workspace and package diagnostics offline | [Which member failed?](../examples/selected-diagnostics/README.md) |
 | Inspect a saved editor diagnostic in its original text | [Rust example](../crates/mizar-lsp/examples/diagnostic_context.rs) · [Cove capture](../examples/cove.jsonl) |
+| Compare two selected editor ranges and their exact text | [Offline Python example for Cove](../examples/compare_cove.py) |
 | Explain one Cove diagnostic with a bounded local excerpt | [Offline Python example](../examples/explain_diagnostic.py) |
 | Find implementation status | [Design index](design/README.md) · [Task roadmap](design/todo.md) |
 | Explore library sources | [Base and Stdlib](https://github.com/aabaa/mizar-evo-base) · [MML](https://github.com/aabaa/mizar-evo-mml) |
