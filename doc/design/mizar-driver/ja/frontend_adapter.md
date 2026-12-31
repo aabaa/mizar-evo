@@ -123,7 +123,7 @@ class対応はsource preconditionがlexical-precondition（未終端commentの�
 ## Computation scope diagnostic adoption
 
 clean な Frontend parse と import 検証の後、元の宣言 symbol と対応する resolved arena を非公開で収集し、Resolver の認証済み computation unavailable-declaration evidence を取得する。完全な実 row だけが既存 descriptor の E0206 (`resolve.ast_scope`) を別の Resolver/ResolveError sink に出す。
-source 名/使用・computation 挿入点・利用不能な量化宣言を labeled current span と構造化 source detail で示す。全 batch を loaded source に照合してから発行し、返却前に parent/publisher currentness を再確認する。出力なしの Recoverable により scheduled prefix は session を失敗させ通常の後続を skip する。
+source 名/使用・computation 挿入点・利用不能な量化宣言を labeled current span と構造化 source detail で示す。注記と `resolve.argument` はその使用箇所を含む実引数全体を示す。全 batch を loaded source に照合してから発行し、返却前に parent/publisher currentness を再確認する。出力なしの Recoverable により scheduled prefix は session を失敗させ通常の後続を skip する。
 未対応の取得は E0206 を作らず従来の Frontend 経路を維持する。未知名・可視の外側束縛・古い/回復済み/不一致 source・未対応 call/formal/formula から報告を捏造しない。既存 shape/unresolved/Missing error を保ち、checked reflection・capture・再構成・formation・実行・proof/acceptance・semantic/corpus credit を与えない。
 
 ## 診断専用 import 継続の設計

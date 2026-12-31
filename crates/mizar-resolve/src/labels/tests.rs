@@ -9347,6 +9347,94 @@ fn source_algorithm_module_summary_candidate_preserves_original_projection_and_r
     }
 }
 #[test]
+fn registration_uses_resolve_to_their_own_original_formals() {
+    use crate::names::resolve_registration_parameter;
+    use SurfaceNodeKind as K;
+    use std::collections::BTreeSet;
+
+    let text = concat!(
+        include_str!(
+            "../../../../tests/miz/pass/clusters/pass_advanced_semantics_functorial_registration_001.miz"
+        ),
+        "\n",
+        include_str!(
+            "../../../../tests/miz/pass/clusters/pass_advanced_semantics_reduce_registration_001.miz"
+        ),
+    );
+    let (ast, _, _, symbols, source) = parsed_private_theorem_fixture(text);
+    assert_eq!(symbols.registrations().len(), 2);
+    let node = |id| ast.node_view(id).unwrap();
+    let original_x = |id, start| {
+        let token = node(id);
+        assert_eq!(token.as_token().unwrap().text.as_ref(), "X");
+        assert_eq!(&text[start..start + 1], "X");
+        assert_eq!(token.range(), range(ast.source_id, start, start + 1));
+        let resolved = source.resolved_node_for(id).unwrap();
+        assert_eq!(
+            source.arena().node(resolved).unwrap().origin().anchor(),
+            &SourceAnchor::Range(token.range())
+        );
+        resolved
+    };
+
+    let mut formals = BTreeSet::new();
+    let mut uses = BTreeSet::new();
+    for block in ast
+        .node_views()
+        .filter_map(SurfaceNodeView::as_registration_block_item)
+    {
+        let [_, parameter, item, _, _] = block.children() else {
+            panic!("expected one parameter and one registration")
+        };
+        let parameter = node(*parameter).as_registration_parameter().unwrap();
+        let segment = node(parameter.children()[1])
+            .as_qualified_variable_segment()
+            .unwrap();
+        let formal = original_x(
+            segment.children()[0],
+            parameter.range().start + "let ".len(),
+        );
+        assert!(resolve_registration_parameter(&source, formal).is_err());
+        assert!(formals.insert(formal));
+
+        let item = node(*item);
+        let anchor = SourceAnchor::Range(item.range());
+        assert!(
+            symbols
+                .registrations()
+                .iter()
+                .any(|entry| entry.origin().anchor() == &anchor)
+        );
+        let prefixes: &[&str] = match item.kind() {
+            K::FunctorialRegistration => &["cluster CReg3: cbox "],
+            K::ReductionRegistration => &["reduce CRed1: cbox2 ", "reduce CRed1: cbox2 X to "],
+            _ => panic!("unexpected registration"),
+        };
+        let mut terms = item
+            .child_views()
+            .filter_map(SurfaceNodeView::as_term_expression);
+        for prefix in prefixes {
+            assert!(text[item.range().start..].starts_with(prefix));
+            let operand = node(terms.next().unwrap().children()[0]);
+            let reference = match operand.kind() {
+                K::PrefixExpression(_) => node(operand.children()[1]),
+                _ => operand,
+            };
+            let token = reference.as_term_reference().unwrap().children()[0];
+            let occurrence = original_x(token, item.range().start + prefix.len());
+            assert_eq!(
+                resolve_registration_parameter(&source, occurrence),
+                Ok(formal)
+            );
+            assert!(uses.insert(occurrence));
+        }
+        assert!(terms.next().is_none());
+    }
+    assert_eq!(formals.len(), 2);
+    assert_eq!(uses.len(), 3);
+}
+
+#[test]
 fn algorithm_ordinary_occurrences_retain_exact_source_targets() {
     use crate::names::{
         SourceVariableBindingKind as B, SourceVariableReferenceKind as R,

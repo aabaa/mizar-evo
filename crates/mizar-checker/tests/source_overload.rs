@@ -590,6 +590,60 @@ fn checked_definiens_references_feed_dependencies_without_body_application_leaks
 }
 
 #[test]
+fn selected_definiens_links_preserve_original_declarations_and_occurrences() {
+    use mizar_checker::type_checker::source_definiens_navigation;
+    use mizar_session::TextRange;
+
+    let text = concat!(
+        "\u{feff}:: λ middle(n)\r\n",
+        "definition let n be object;\r\n",
+        "func Base: base(n) -> object equals n;\r\n",
+        "func Quiet: quiet(n) -> object equals n;\r\n",
+        "func Middle: middle(n) -> object equals base(n) if n = n otherwise base(n);\r\n",
+        "func First: first(n) -> object equals middle(n);\r\n",
+        "func Tail: tail(n) -> object equals first(n);\r\n",
+        "func Second: second(n) -> object equals middle(n);\r\n",
+        "func Unselected: unselected(n) -> object equals middle(0);\r\n",
+        "algorithm run(n) -> object do return middle(n); end;\r\n",
+        "end;\r\n",
+    );
+    let fixture = SourceFixture::parse_with_context(text, "local_links", true);
+    let mut declarations: Vec<_> = fixture.symbols.symbols().iter().collect();
+    declarations.sort_by_key(|entry| match entry.origin().anchor() {
+        SourceAnchor::Range(range) => range.start,
+        _ => panic!("expected original declaration"),
+    });
+    let [base, quiet, middle, first, _, second, _, _] = declarations[..] else {
+        panic!("expected seven functors and one algorithm");
+    };
+    let links = |owner| {
+        source_definiens_navigation(&fixture.native, &fixture.symbols, &fixture.typed, owner)
+    };
+    let span = TextRange::new;
+    let uses = vec![span(171, 175), span(198, 202)];
+    let [direct, dependents] = links(middle).unwrap();
+    assert_eq!(
+        direct,
+        BTreeMap::from([(base.symbol(), (span(49, 87), uses.clone()))])
+    );
+    assert_eq!(
+        dependents,
+        BTreeMap::from([
+            (first.symbol(), (span(208, 256), vec![span(246, 252)])),
+            (second.symbol(), (span(305, 355), vec![span(345, 351)])),
+        ])
+    );
+    assert_eq!(
+        links(base).unwrap(),
+        [
+            BTreeMap::new(),
+            BTreeMap::from([(middle.symbol(), (span(131, 206), uses))]),
+        ]
+    );
+    assert_eq!(links(quiet).unwrap(), [BTreeMap::new(), BTreeMap::new()]);
+}
+
+#[test]
 fn checked_algorithm_unsupported_calls_never_fabricate_selected_edges() {
     for text in [
         "definition let s be set; func Pick: pick(s) -> set equals s; end; definition let n be object; algorithm run(n) -> object do return pick(n); end; end;",
