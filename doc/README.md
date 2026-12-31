@@ -12,6 +12,7 @@
 | Investigate consumer imports after a public API change | [Follow direct imports and re-exports offline](../examples/analysis_routes.md) |
 | Read saved SemVer and dependency reports offline | [jq example for Cargo Mizar](../examples/analysis.jq) |
 | Does a saved SemVer baseline still resolve to the same commit? | [Check local tags against the saved human report](../examples/semver_tag_drift.py) |
+| Find repeated API changes and the bump each element requires | [Group saved SemVer rows with `--by-element`](../examples/analysis_before_after.py) |
 | Compare saved reports before and after a repair | [Offline Python example](../examples/analysis_before_after.py) |
 | Choose where to start reading a module's dependencies | [Find independent entries and tied longest chains with `--layers`](../examples/analysis_consumers.py) |
 | Find module consumers or edges shared by policy witnesses | [Query saved deps and deps-check reports offline](../examples/analysis_consumers.py) |
