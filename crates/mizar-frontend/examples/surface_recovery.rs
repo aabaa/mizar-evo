@@ -5,6 +5,38 @@
 //! original UTF-8 bytes. @line:column is one-based in the loaded text.
 //! Indentation follows SurfaceAst children. A star marks overlap with the
 //! selection, including both touching boundaries for a point.
+//! Prefix the arguments with `--algorithm` to follow each matching declaration
+//! through its header, clauses and body. Pass a printed parameter, result,
+//! clause or end range back with the same file to find its owner. This only
+//! describes syntax, including omitted bodies and recovery gaps. It makes
+//! no execution, termination or external eligibility decisions.
+//! The syntax outline shows each branch's statement list. Select a jump
+//! to see its parents and immediate siblings in source order. From the
+//! workspace root try `--algorithm crates/mizar-frontend/examples/surface_recovery/src/tide.miz 287..293`
+//! for break, 439..448 for continue, 578..590 for return or 710..733 for fail.
+//! Use 287..733 for all four. Statements after jumps illustrate source
+//! navigation only. No CFG or reachability is inferred.
+//!
+//! Use `--registration crates/mizar-frontend/examples/surface_recovery/src/shoal.miz 433..469`
+//! to select the proof under Harbor. Try 215..237 for the parameter guard,
+//! or omit the range to list registration blocks and definition-local items.
+//! Select a guard, condition or proof to see its path in original bytes.
+//! Parameters belong to the block. No item-to-parameter links are assumed.
+//! The source ID is local to each inspection. No registration is inferred,
+//! activated or checked, and a condition alone does not imply a proof.
+//!
+//! Use `--bounds crates/mizar-frontend/examples/surface_recovery/src/catch.miz 210..231`
+//! to find the first generator and its written type. Try 228..231 for the
+//! type argument alone. Each matching item shows its quantifiers, generators
+//! and types in source order. Paths follow syntax parents only. A declaration
+//! is an identifier directly in a variable segment. No name resolution, set
+//! bound inference or proof checking takes place.
+//!
+//! For example, save the following line as src/crest.miz (UTF-8 without BOM)
+//! and try `--algorithm src/crest.miz 41..42` to select the formal Q.
+//! ```text
+//! definition let P,Q be set; algorithm f(P,Q) -> set requires P = Q do return Q; end; end;
+//! ```
 //!
 //! For a local pair, save these lines in src/inlet.miz and separately write
 //! src/revision.miz with X = X after implies in place of the two commas.
@@ -30,9 +62,13 @@ use mizar_session::{
     SourceRange, TextRange, ToolchainInfo, WorkspaceRoot, hash_text, normalize_path,
     normalize_source_text,
 };
+use mizar_syntax::SyntaxKind as K;
 use std::error::Error;
 use std::ops::Range;
 use std::path::Path;
+
+#[path = "surface_recovery/algorithm.rs"]
+mod algorithm;
 
 struct NoDependencies;
 
@@ -55,19 +91,31 @@ impl LexicalSummaryProvider for NoDependencies {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args = std::env::args().skip(1).peekable();
+    let flag =
+        args.next_if(|arg| matches!(arg.as_str(), "--algorithm" | "--registration" | "--bounds"));
+    let mode = flag.as_deref();
+    let args: Vec<_> = args.collect();
     match args.as_slice() {
-        [file] => inspect("source", file, None),
-        [file, range] => inspect("source", file, Some(range)),
+        [file] => inspect("source", file, None, mode),
+        [file, range] => inspect("source", file, Some(range), mode),
         [before, left, after, right] => {
-            inspect("before", before, Some(left))?;
-            inspect("after", after, Some(right))
+            inspect("before", before, Some(left), mode)?;
+            inspect("after", after, Some(right), mode)
         }
-        _ => Err("usage: surface_recovery FILE [START..END [AFTER START..END]]".into()),
+        _ => Err(
+            "usage: surface_recovery [--algorithm|--registration|--bounds] FILE [START..END [AFTER START..END]]"
+                .into(),
+        ),
     }
 }
 
-fn inspect(side: &str, file: &str, selection: Option<&str>) -> Result<(), Box<dyn Error>> {
+fn inspect(
+    side: &str,
+    file: &str,
+    selection: Option<&str>,
+    mode: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
     let path = std::path::absolute(file)?;
     let root = path
         .ancestors()
@@ -217,38 +265,161 @@ fn inspect(side: &str, file: &str, selection: Option<&str>) -> Result<(), Box<dy
         }
     }
 
-    println!("top-level items in source order");
+    let overlaps = |r, target: &Range<usize>| -> Result<bool, String> {
+        let span = bytes(r)?;
+        Ok(if span.is_empty() || target.is_empty() {
+            span.start <= target.end && target.start <= span.end
+        } else {
+            span.start < target.end && target.start < span.end
+        })
+    };
+    if mode == Some("--algorithm") {
+        algorithm::inspect(ast, target.as_ref(), overlaps, show, bytes)?;
+        return Ok(());
+    }
+
+    let registrations = mode == Some("--registration");
+    let bounds = mode == Some("--bounds");
     let items = ast
         .node_views()
         .filter_map(|n| n.as_item_list())
         .flat_map(|n| n.child_views());
-    let mut matches = 0;
-    for item in items.chain(ast.expression_view()) {
-        if Some(item.id()) == ast.expression_root() {
-            println!("standalone expression");
+    let mut roots = Vec::new();
+    if registrations {
+        println!(
+            "registration syntax only, local source {} {:?}, original bytes",
+            ast.source_id.to_nonportable_provenance_string(),
+            source.normalized_path.as_str()
+        );
+        // Stop at a block so its parameters and items stay together. A
+        // definition-local registration has no registration block parent.
+        for item in items {
+            let mut pending = vec![item];
+            while let Some(node) = pending.pop() {
+                match node.syntax_kind() {
+                    K::RegistrationBlockItem
+                    | K::ExistentialRegistration
+                    | K::ConditionalRegistration
+                    | K::FunctorialRegistration
+                    | K::ReductionRegistration => roots.push(node),
+                    K::DefinitionBlockItem | K::AnnotatedDefinitionContent | K::VisibleItem => {
+                        for &child in node.children().iter().rev() {
+                            pending.push(ast.node_view(child).ok_or("missing AST child")?);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
-        println!("  {:?} {}", item.syntax_kind(), show(item.range())?);
-        let Some(target) = &target else { continue };
+    } else {
+        if bounds {
+            println!(
+                "bounds syntax only, local source {} {:?}, original bytes",
+                ast.source_id.to_nonportable_provenance_string(),
+                source.normalized_path.as_str()
+            );
+        } else {
+            println!("top-level items in source order");
+        }
+        roots.extend(items.chain(ast.expression_view()));
+    }
+    let mut matches = 0;
+    for item in roots {
+        if !registrations && !bounds {
+            if Some(item.id()) == ast.expression_root() {
+                println!("standalone expression");
+            }
+            println!("  {:?} {}", item.syntax_kind(), show(item.range())?);
+            if target.is_none() {
+                continue;
+            }
+        }
         // A missing child may sit beyond its parent's last real token.
         let mut stack = vec![(item, 0)];
         let mut tree = Vec::new();
         while let Some((node, depth)) = stack.pop() {
-            let span = bytes(node.range())?;
-            let hit = if span.is_empty() || target.is_empty() {
-                span.start <= target.end && target.start <= span.end
-            } else {
-                span.start < target.end && target.start < span.end
+            let hit = match &target {
+                Some(span) => overlaps(node.range(), span)?,
+                None => false,
             };
             tree.push((node, depth, hit));
             for &child in node.children().iter().rev() {
                 stack.push((ast.node_view(child).ok_or("missing AST child")?, depth + 1));
             }
         }
-        if !tree.iter().any(|(_, _, hit)| *hit) {
+        if bounds {
+            if !tree.iter().any(|(node, _, hit)| {
+                (target.is_none() || *hit)
+                    && matches!(
+                        node.syntax_kind(),
+                        K::QuantifiedFormula | K::SetComprehension | K::TypeExpression
+                    )
+            }) {
+                continue;
+            }
+            matches += 1;
+            println!("  {:?} {}", item.syntax_kind(), show(item.range())?);
+            let mut path = Vec::new();
+            for (node, depth, hit) in tree {
+                path.truncate(depth);
+                let parent = path.last().map(|&(kind, _)| kind);
+                let kind = node
+                    .as_token()
+                    .map_or(node.syntax_kind(), |token| token.kind.syntax_kind());
+                path.push((kind, bytes(node.range())?));
+                let role = match (parent, kind) {
+                    (_, K::QuantifiedFormula | K::SetComprehension) => "owner",
+                    (_, K::QuantifierVariableSegment | K::ComprehensionVariableSegment) => {
+                        "segment"
+                    }
+                    (
+                        Some(K::QuantifierVariableSegment | K::ComprehensionVariableSegment),
+                        K::TokenIdentifier,
+                    ) => "declaration",
+                    (_, K::TypeExpression) => "type",
+                    (_, K::TypeHead | K::TypeArguments) => "type syntax",
+                    (Some(K::TypeArguments), K::TermExpression) => "argument",
+                    (Some(K::SetComprehension), K::TermExpression) => "mapper",
+                    (Some(K::SetComprehension), K::FormulaExpression) => "filter",
+                    _ => continue,
+                };
+                let mark = if hit { '*' } else { ' ' };
+                println!("    {mark} {role} {kind:?} {}", show(node.range())?);
+                print!("      path");
+                for (kind, span) in &path {
+                    print!(" > {kind:?} {span:?}");
+                }
+                println!();
+            }
+            continue;
+        }
+        if target.is_some() && !tree.iter().any(|(_, _, hit)| *hit) {
             continue;
         }
         matches += 1;
+        let mut parents = Vec::new();
         for (node, depth, hit) in tree {
+            if registrations {
+                parents.truncate(depth);
+                let kind = node.syntax_kind();
+                if !hit && node.as_token().is_some() && kind != K::TokenIdentifier {
+                    continue;
+                }
+                parents.push(format!("{kind:?} {:?}", bytes(node.range())?));
+                if hit
+                    && matches!(
+                        kind,
+                        K::RegistrationParameter
+                            | K::QualifiedVariableSegment
+                            | K::ConditionList
+                            | K::CorrectnessCondition
+                            | K::JustificationClause
+                            | K::ProofBlock
+                    )
+                {
+                    println!("      path {}", parents.join(" > "));
+                }
+            }
             let mark = if hit { '*' } else { ' ' };
             let kind = if node.as_token().is_some() {
                 format!("{:?}", node.syntax_kind())
@@ -262,7 +433,11 @@ fn inspect(side: &str, file: &str, selection: Option<&str>) -> Result<(), Box<dy
             );
         }
     }
-    if target.is_some() {
+    if bounds {
+        println!("matching items with bounds {matches}");
+    } else if registrations {
+        println!("matching registration trees {matches}");
+    } else if target.is_some() {
         println!("matching trees {matches}");
     }
     Ok(())

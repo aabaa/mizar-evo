@@ -1,0 +1,37 @@
+definition
+  let Pool, Seed be set;
+  let Signal be expr of boolean;
+  algorithm tide(Pool, Seed, Signal) -> set do
+    var mark := Seed;
+    for entry in Pool do
+      for tick = 1 to 3 do
+        while mark = Seed do
+          if entry = Seed do
+            mark := entry;
+            break;
+            mark := Seed;
+          else
+            match Signal do
+              case not bit do
+                mark := Seed;
+                continue;
+                mark := entry;
+              end;
+              case lhs & rhs do
+                mark := entry;
+                return mark;
+                mark := Seed;
+              end;
+              otherwise
+                mark := Seed;
+                fail("missing sample");
+                mark := entry;
+              end;
+            end;
+          end;
+        end;
+      end;
+    end;
+    return mark;
+  end;
+end;
