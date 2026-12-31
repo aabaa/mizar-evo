@@ -10,6 +10,7 @@
 | Trace variable uses to their binders before proof checking | [Inspect a local definition and theorem](../examples/local-sequent/README.md) |
 | Check a language rule | [English specification](spec/en/00.index.md) · [日本語版](spec/ja/00.index.md) |
 | Build the development version | [Development setup](../README.md#restore-a-development-environment) |
+| Explain a rejected string at an input byte | [Inspect the parser’s lexical context, candidates and recovery](../crates/mizar-frontend/examples/explain_lexer_diagnostics.rs) |
 | Investigate consumer imports after a public API change | [Follow direct imports and re-exports offline](../examples/analysis_routes.md) |
 | Read saved SemVer and dependency reports offline | [jq example for Cargo Mizar](../examples/analysis.jq) |
 | Compare saved reports before and after a repair | [Offline Python example](../examples/analysis_before_after.py) |

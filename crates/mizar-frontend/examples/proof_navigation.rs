@@ -1,5 +1,9 @@
 //! cargo run --frozen -p mizar-frontend --example proof_navigation -- src/file.miz [START..END] > proof.html
 //!
+//! Navigation covers only theorems and lemmas with a `ProofBlock` or a direct
+//! `by` justification that includes a computation. A direct `by` with citations
+//! alone is excluded.
+//!
 //! One dependency-free source. Select original UTF-8 bytes (N..N for a
 //! cursor). The innermost case/suppose containing the whole selection wins.
 //! Select an introduction to list the written introductions through it on
@@ -9,7 +13,7 @@
 //! Select a citation to see its position in the written `by` list or group.
 //! Citations are neither resolved nor expanded.
 //! Explicit computations link to their owner, calls, inputs and options.
-//! This includes direct theorem and lemma justifications. Nothing is run.
+//! Nothing is run.
 //! In proof blocks a parent proposition is the written
 //! statement introducing the proof, never an inferred goal.
 mod surface;
