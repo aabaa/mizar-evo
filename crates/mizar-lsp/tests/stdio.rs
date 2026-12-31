@@ -1472,6 +1472,91 @@ fn offline_doc_pairs_distinct_comments_with_wrapped_and_bare_items() {
 }
 
 #[test]
+fn offline_doc_preserves_partial_tab_indentation_in_comment_code() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-prism-{}", std::process::id()));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='spectra'\nversion='0.3.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='spectra'\nversion='0.3.0'\n",
+    )
+    .unwrap();
+    let source = "::: Module prefix
+theorem Beam: 1 = 1 proof thus 1 = 1; end;
+::: Concealed note
+private lemma Hidden: 2 = 2 proof thus 2 = 2; end;
+::: Angle θ & <em>light</em> with `Beam`.
+:::
+::: Compare [A & B](Beam), `x < y` and [unknown](Missing).
+:::
+:::   ```mizar
+:::   base
+::: \tBeam < x & \"y\"
+:::     end
+:::   ```
+public lemma Prism: 3 = 3 proof thus 3 = 3; end;
+";
+    fs::write(root.join("src/prism.miz"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let start = source.find("lemma Prism:").unwrap();
+    let end = source.trim_end().len();
+    let header = format!("<article data-start=\"{start}\" data-end=\"{end}\"><h3>lemma Prism</h3>");
+    let (_, row) = page.split_once(&header).unwrap();
+    let (row, _) = row.split_once("</div>").unwrap();
+    let (article, note) = row.split_once("</article>\n").unwrap();
+    assert!(article.ends_with("<a href=\"../src/prism.miz\">Source: src/prism.miz:14</a>"));
+    let (preview, references) = note
+        .split_once("<nav aria-label=\"Comment references\">")
+        .unwrap();
+    // The fence consumes two columns of both the tab and the four spaces.
+    assert_eq!(
+        preview,
+        r#"<blockquote><p>Angle θ &amp; &lt;em&gt;light&lt;/em&gt; with <a href="../src/prism.miz"><code>Beam</code></a>.</p>
+<p>Compare <a href="../src/prism.miz">A &amp; B</a>, <code>x &lt; y</code> and unknown.</p>
+<pre><code>base
+  Beam &lt; x &amp; &quot;y&quot;
+  end
+</code></pre>
+</blockquote>
+"#
+    );
+    assert_eq!(references.matches("<li>").count(), 2);
+    assert_eq!(
+        references
+            .matches("aria-label=\"Declaration for Beam\"")
+            .count(),
+        2
+    );
+    // Only the summary and Beam's status may spell the unresolved destination.
+    let (before, rest) = page
+        .split_once("<p>Source descriptions · Present: 1 · Empty: 0 · Missing: 1 · Unknown: 0</p>")
+        .unwrap();
+    let (between, after) = rest.split_once(">Beam</a> · Missing</li>").unwrap();
+    for part in [before, between, after] {
+        assert!(!part.contains("Missing"));
+    }
+    for omitted in ["Module prefix", "Concealed note", "Hidden", "<em>", ":::"] {
+        assert!(!page.contains(omitted));
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("src/prism.miz")).unwrap(),
+        source
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_links_sibling_only_declaration_notes() {
     let root = std::env::temp_dir().join(format!(
         "mizar-doc-siblings-{}-{}",
@@ -2003,6 +2088,104 @@ lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
     )
     .unwrap();
     (root, lock, client)
+}
+
+#[test]
+fn offline_doc_counts_descriptions_at_original_declarations() {
+    let (root, _, _) = comment_workspace();
+    let coast = "\u{feff}::: Module introduction\r\n\
+        public lemma Cape: 0 = 0 proof thus 0 = 0; end;\r\n\
+        ::: Private note\r\nprivate theorem Cove: 0 = 0 proof thus 0 = 0; end;\r\n\
+        :::  \r\n:::\t\r\npublic theorem Reef: 0 = 0 proof thus 0 = 0; end;\r\n\
+        :::\r\n::: See `Cape`.\r\nlemma Tide: 0 = 0 proof thus 0 = 0; end;\r\n";
+    fs::write(root.join("src/coast.miz"), coast).unwrap();
+    // Plain LF without documentation retains no Frontend comment witness.
+    fs::write(
+        root.join("src/fog.miz"),
+        "public lemma Cape: 0 = 0 proof thus 0 = 0; end;\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/view.miz"), "import shelf.front as Sea;").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let menu =
+        |start: &str, end: &str| page.split_once(start).unwrap().1.split_once(end).unwrap().0;
+    let local = menu("Public API of coast\"", "</nav>");
+    assert!(local.contains("Present: 1 · Empty: 1 · Missing: 1 · Unknown: 0"));
+    assert!(local.contains(">Reef</a> · Empty") && local.contains(">Tide</a> · Present"));
+    let fog = menu("Public API of fog\"", "</nav>");
+    assert!(fog.contains("Present: 0 · Empty: 0 · Missing: 0 · Unknown: 1"));
+    assert!(fog.contains(">Cape</a> · Unknown"));
+    let view = menu("Public API of view\"", "</nav>");
+    assert!(view.contains("No public declarations") && !view.contains("Source descriptions"));
+    let external = menu("<summary>atlas 3.2.1 · bay</summary>", "</details>");
+    assert!(external.contains("Present: 1 · Empty: 0 · Missing: 1 · Unknown: 0"));
+    assert!(external.contains(">theorem North</a> · Present"));
+    assert_eq!(external.matches("href=").count(), 2);
+    for (list, name, source) in [
+        (local, "Cape", "src/coast.miz:2"),
+        (external, "lemma South", "leaf #1/src/bay.miz:9"),
+    ] {
+        let (before, _) = list
+            .split_once(&format!("\">{name}</a> · Missing"))
+            .unwrap();
+        let (_, anchor) = before.rsplit_once("href=\"#").unwrap();
+        let detail = menu(&format!("<div id=\"{anchor}\">"), "</div>");
+        assert!(detail.contains(&format!("Source: {source}")));
+        assert!(!detail.contains("<blockquote>"));
+    }
+    for alias in ["Map", "Sea"] {
+        assert!(page.contains(&format!(
+            "href=\"../leaf%20%231/src/bay.miz\">{alias}.South</a> from atlas 3.2.1 · bay"
+        )));
+    }
+    assert!(page.contains("href=\"../src/coast.miz\"><code>Cape</code></a>"));
+    assert!(!page.contains("Cove") && !page.contains("Module introduction"));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_counts_only_continuously_annotated_descriptions() {
+    let (root, _, _) = comment_workspace();
+    fs::write(
+        root.join("src/coast.miz"),
+        "theorem First: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Detached\n@[tag]\n\ntheorem Second: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Attached\n@[tag]\ntheorem Third: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Interrupted\n@[tag]\n:: stop\n@[more]\nlemma Fourth: 0 = 0 proof thus 0 = 0; end;\n\
+         ::: Blocked\n@[tag] :: stop\nlemma Fifth: 0 = 0 proof thus 0 = 0; end;\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, coast) = page.split_once("Public API of coast\"").unwrap();
+    let (menu, _) = coast.split_once("</nav>").unwrap();
+    for (name, status, preview) in [
+        ("Second", "Missing", "Detached"),
+        ("Third", "Present", "Attached"),
+        ("Fourth", "Missing", "Interrupted"),
+        ("Fifth", "Missing", "Blocked"),
+    ] {
+        let (_, detail) = page
+            .split_once(&format!("Declaration index for {name} ·"))
+            .unwrap();
+        let (detail, _) = detail.split_once("</div>").unwrap();
+        assert!(detail.contains(&format!("<blockquote><p>{preview}</p>")));
+        assert!(menu.contains(&format!(">{name}</a> · {status}")), "{menu}");
+    }
+    assert!(menu.contains("Present: 1 · Empty: 0 · Missing: 4 · Unknown: 0"));
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -3028,6 +3211,283 @@ fn offline_doc_shows_only_witnessed_original_headings() {
     ] {
         assert!(!page.contains(hidden), "{hidden}");
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+// EN §§12.2–5, 24.2, 24.4. File order differs from name, kind and import order.
+#[test]
+fn offline_doc_navigates_files_in_original_declaration_order() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-folios-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, extra) in [
+        (
+            "",
+            "folios",
+            "[workspace]\n[dependencies]\nink={package='press',path='box #2'}",
+        ),
+        ("box #2", "press", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src/east")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname='{name}'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"),
+        )
+        .unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='folios'\nversion='0.1.0'\ndependencies=['press']\n[[package]]\nname='press'\nversion='0.1.0'\n";
+    let raw = "\u{feff}:: 📖\r\nprivate lemma Hidden: 1 = 1 proof thus 1 = 1; end;\r\n\
+               public theorem Zed: 1 = 1 proof thus 1 = 1 by Hidden; end; \
+               public lemma Bud: 3 = :: interrupted\r\n3 proof thus 3 = 3; end;\r\n\
+               ::: Read `Zed`.\r\npublic lemma Ash: 2 = 2 proof thus 2 = 2; end;\r\n";
+    for (file, contents) in [
+        ("Cargo.lock", lock),
+        ("src/east/leaf'.miz", raw),
+        ("box #2/src/east/leaf'.miz", raw),
+        (
+            "box #2/src/gate.miz",
+            "import .east.leaf' as Page; export Page;",
+        ),
+        (
+            "src/desk.miz",
+            "import ink.gate as Via, ink.east.leaf' as Direct, .east.leaf' as Home;",
+        ),
+    ] {
+        fs::write(root.join(file), contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, guide) = page
+        .split_once("<h2>Declarations by source file</h2>")
+        .unwrap();
+    let (guide, _) = guide.split_once("</nav>").unwrap();
+    assert_eq!(guide.matches("<summary>").count(), 2);
+    for (package, dir, encoded) in [("folios", "", ""), ("press", "box #2/", "box%20%232/")] {
+        let owner = format!("{package} 0.1.0 · east.leaf&#39;");
+        let path = format!("{dir}src/east/leaf&#39;.miz");
+        let (_, file) = guide
+            .split_once(&format!("<summary>{owner} · {path}</summary>"))
+            .unwrap();
+        let (file, _) = file.split_once("</details>").unwrap();
+        let mut rows = file.split("<li>").skip(1);
+        for (name, position) in [
+            ("theorem Zed", "3:8"),
+            ("lemma Bud", "3:67"),
+            ("lemma Ash", "6:8"),
+        ] {
+            let (row, _) = rows.next().unwrap().split_once("</li>").unwrap();
+            let (_, links) = row.split_once("href=\"#").unwrap();
+            let (anchor, location) = links.split_once(&format!("\">{name}</a>")).unwrap();
+            let (_, location) = location.split_once("href=\"#").unwrap();
+            let (target, text) = location.split_once("\">").unwrap();
+            assert_eq!(text, format!("{position}</a>"));
+            for id in [anchor, target] {
+                assert_eq!(page.matches(&format!("id=\"{id}\"")).count(), 1);
+            }
+            let (_, detail) = page.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+            let (detail, _) = detail.split_once("</div>").unwrap();
+            assert!(detail.contains(&format!("<code>{name} :")));
+            assert!(detail.contains(&format!("href=\"../{encoded}src/east/leaf%27.miz\"")));
+            let (_, source) = detail.split_once(&format!("id=\"{target}\">")).unwrap();
+            let location = format!("{owner} · {path}:{position}");
+            if name == "lemma Bud" {
+                assert!(source.starts_with(&format!("{location}</p>")));
+            } else {
+                assert!(source.starts_with(&format!(
+                    "<summary>Original declaration · {location}</summary>"
+                )));
+            }
+        }
+        assert!(rows.next().is_none());
+        assert_eq!(
+            fs::read_to_string(root.join(format!("{dir}src/east/leaf'.miz"))).unwrap(),
+            raw
+        );
+    }
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    for omitted in [
+        "Hidden",
+        "proof",
+        "thus",
+        "interrupted",
+        "<script",
+        "https:",
+        "http:",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(omitted), "{omitted}");
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_file_index_and_comment_links_agree_across_reexported_versions() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-orbits-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let versions = [("old", "First", 1), ("new", "Last", 2)];
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "sky",
+            0,
+            "[workspace]\nexclude=['old','new']\n[dependencies]\nearly={package='orbit',path='old'}\nlate={package='orbit',path='new'}",
+        ),
+        ("old", "orbit", 1, ""),
+        ("new", "orbit", 2, ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='orbit'\nversion='1.0.0'\n[[package]]\nname='orbit'\nversion='2.0.0'\n[[package]]\nname='sky'\nversion='0.0.0'\ndependencies=['orbit 1.0.0','orbit 2.0.0']\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    fs::write(
+        root.join("src/view.miz"),
+        "import early.portal as First, late.portal as Last;",
+    )
+    .unwrap();
+    for (dir, _, n) in versions {
+        let src = root.join(dir).join("src");
+        fs::write(src.join("portal.miz"), "import .sky as S; export S;").unwrap();
+        fs::write(
+            src.join("sky.miz"),
+            format!(
+                "::: Private note
+private theorem Veil: {n} = {n} proof thus {n} = {n}; end;
+::: See `Arc`.
+:::
+:::   ```
+:::   orbit
+::: \tstep < {n}
+:::   ```
+public theorem Zenith: {n} = {n} proof thus {n} = {n} by Veil; end;
+::: Detached note
+:: interruption
+public lemma Arc: {n} = {n} proof thus {n} = {n}; end;
+"
+            ),
+        )
+        .unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let section =
+        |start: &str, end: &str| page.split_once(start).unwrap().1.split_once(end).unwrap().0;
+    let index = section("<h2>Declaration index</h2>", "</ul>");
+    for (dir, alias, n) in versions {
+        let owner = format!("orbit {n}.0.0 · sky");
+        let file = format!("{dir}/src/sky.miz");
+        let guide = section(&format!("<summary>{owner} · {file}</summary>"), "</ol>");
+        let mut rows = guide.split("<li><a href=\"#").skip(1);
+        let [(_, zenith), (arc_id, arc)] = [("theorem", "Zenith", 9), ("lemma", "Arc", 12)].map(|(kind, name, line)| {
+            let (anchor, rest) = rows.next().unwrap().split_once("\">").unwrap();
+            assert!(rest.starts_with(&format!("{kind} {name}</a> · <a href=\"#location-{anchor}\">{line}:8</a>")));
+            assert!(index.contains(&format!(
+                "id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · {kind} · {owner} · {file}:{line}\
+                 <br>In view: <a href=\"#{anchor}\">{alias}.{name}</a> (re-export via portal)"
+            )));
+            let detail = section(&format!("<div id=\"{anchor}\">"), "</div>");
+            assert!(detail.contains(&format!("href=\"../{file}\">{alias}.{name}</a> from {owner}")));
+            assert!(detail.contains(&format!(
+                "id=\"location-{anchor}\"><summary>Original declaration · {owner} · {file}:{line}:8\
+                 </summary><pre><code>{kind} {name}: {n} = {n}</code>"
+            )));
+            (anchor, detail)
+        });
+        assert!(rows.next().is_none());
+        assert!(!arc.contains("<blockquote>"));
+        assert!(zenith.contains(&format!(
+            "<blockquote><p>See <a href=\"../{file}\"><code>Arc</code></a>.</p>\n\
+             <pre><code>orbit\n  step &lt; {n}\n</code></pre>"
+        )));
+        assert!(zenith.contains(&format!(
+            "href=\"#{arc_id}\">Arc</a> · lemma · {owner} · {file}:12"
+        )));
+    }
+    for link in page.split("href=\"#").skip(1) {
+        let (id, _) = link.split_once('"').unwrap();
+        assert_eq!(page.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
+    }
+    for hidden in [
+        "Veil",
+        "Private note",
+        "Detached note",
+        "interruption",
+        "proof",
+        "portal.miz",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_keeps_interrupted_preview_at_its_original_crlf_location() {
+    let (root, lock, _) = comment_workspace();
+    let raw = "\u{feff}private lemma Secret: 1 = 1 proof thus 1 = 1; end;\r\n\
+               ::: See `Beacon` and [unknown](Missing).\r\n\
+               :::\r\n:::   ```\r\n:::   dock\r\n::: \tport < 2\r\n:::   ```\r\n\
+               @[tag] :: interruption\r\nlemma Wake: 1 = 1 proof thus 1 = 1; end;\r\n\
+               ::: Attached\r\npublic theorem Beacon: 2\r\n  = 2 proof thus 2 = 2; end;\r\n";
+    fs::write(root.join("src/main.miz"), raw).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let section =
+        |start: &str, end: &str| page.split_once(start).unwrap().1.split_once(end).unwrap().0;
+    let menu = section("Public API of main\"", "</nav>");
+    assert!(menu.contains("Present: 1 · Empty: 0 · Missing: 1 · Unknown: 0"));
+    let guide = section("Declarations by source file</h2>", "</ol>");
+    let mut rows = guide.split("<li><a href=\"#").skip(1);
+    let [wake, beacon] = [
+        ("lemma Wake", "8:1", "Missing"),
+        ("theorem Beacon", "11:8", "Present"),
+    ]
+    .map(|(label, position, status)| {
+        let (id, rest) = rows.next().unwrap().split_once("\">").unwrap();
+        assert!(rest.starts_with(&format!(
+            "{label}</a> · <a href=\"#location-{id}\">{position}</a>"
+        )));
+        let (_, name) = label.split_once(' ').unwrap();
+        assert!(menu.contains(&format!("href=\"#{id}\">{name}</a> · {status}</li>")));
+        let detail = section(&format!("<div id=\"{id}\">"), "</div>");
+        assert!(detail.contains(&format!("id=\"location-{id}\"")));
+        assert!(detail.contains(&format!("src/main.miz:{position}")));
+        detail
+    });
+    assert!(rows.next().is_none());
+    assert!(wake.contains(&format!("data-start=\"{}\"", raw.find("@[tag]").unwrap())));
+    assert!(wake.contains(
+        "<p>See <a href=\"../src/main.miz\"><code>Beacon</code></a> and unknown.</p>\n\
+        <pre><code>dock\n  port &lt; 2\n</code></pre>"
+    ));
+    assert!(!wake.contains("Missing"));
+    assert!(beacon.contains("<code>theorem Beacon: 2\r\n  = 2</code>"));
+    assert!(!page.contains("Secret") && !page.contains("interruption"));
+    assert_eq!(fs::read_to_string(root.join("src/main.miz")).unwrap(), raw);
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
     fs::remove_dir_all(root).unwrap();
 }
 
