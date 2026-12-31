@@ -20,6 +20,7 @@
 | Locate imports and exports for a policy violation | [Inspect a witness hop in a fixed local package](../crates/mizar-driver/examples/witness_source.rs) |
 | Compare workspace and package diagnostics offline | [Which member failed?](../examples/selected-diagnostics/README.md) |
 | Inspect a saved editor diagnostic in its original text | [Rust example](../crates/mizar-lsp/examples/diagnostic_context.rs) · [Cove capture](../examples/cove.jsonl) |
+| Explain one Cove diagnostic with a bounded local excerpt | [Offline Python example](../examples/explain_diagnostic.py) |
 | Compare two selected editor ranges and their exact text | [Offline Python example for Cove](../examples/compare_cove.py) |
 | Inspect a copied Doc link or check its expected destination offline | [Page links and source references](../examples/inspect_doc_link.py) |
 | Find implementation status | [Design index](design/README.md) · [Task roadmap](design/todo.md) |

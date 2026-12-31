@@ -1727,6 +1727,51 @@ fn cargo_semver_mixed_public_changes_report_each_required_bump() {
 }
 
 #[test]
+fn cargo_semver_human_bump_reasons() {
+    let f = locked_lemma_versions();
+    let compare = |flags: &[&str], code, reasons: &str| {
+        let out = std::process::Command::new("timeout")
+            .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+            .args(["mizar", "semver-check", "--baseline", "HEAD"])
+            .args(flags)
+            .current_dir(f.root())
+            .env("CARGO_TARGET_DIR", f.root().join("target"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), reasons);
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    f.write("src/units.miz", "private type Scale = set;");
+    assert_eq!(
+        compare(&["--check"], 0, ""),
+        "1.0.0 -> 1.0.0: no MAJOR/MINOR bump required\n"
+    );
+    f.write("src/units.miz", "type Scale = set;");
+    compare(
+        &["--check"],
+        1,
+        "Changes requiring the MINOR bump:\n  W0302: client.units type-alias Scale was added\n",
+    );
+
+    write_lemma(&f, "v1", "object", LOCKED_LEMMA);
+    write_lemma(&f, "v2", "object", "");
+    let reasons = "Changes requiring the MAJOR bump:
+  W0301: client.api export algebra@1.0.0#v1.laws lemma Same was changed
+  W0301: client.api export algebra@2.0.0#v2.laws lemma Same was removed\n";
+    let report = compare(&[], 0, reasons);
+    assert_eq!(compare(&["--check"], 1, reasons), report);
+    assert!(report.contains("W0302 added client.units type-alias Scale (requires MINOR)"));
+    assert!(report.contains("W0304 insufficient Cargo.toml (requires MAJOR)"));
+    let json: serde_json::Value =
+        serde_json::from_str(&compare(&["--check", "--json"], 1, "")).unwrap();
+    assert_eq!(json["required_bump"], "MAJOR");
+    assert_eq!(json["success"], false);
+    assert_eq!(json["changes"].as_array().unwrap().len(), 4);
+}
+
+#[test]
 fn cargo_semver_compares_resolved_origins() {
     let f = SourcePathFixture::new();
     let git = |args: &[&str]| {

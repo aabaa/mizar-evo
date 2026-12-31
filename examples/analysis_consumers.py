@@ -66,10 +66,18 @@ target, including both ends. A tie means some shortest route avoids the
 module. A longer bypass means every shortest route needs it, but a longer
 route avoids it. Null means every route needs it. Direct witnesses and
 count limits have no intermediates. Results cover the recorded graph only.
+
+    python3 -I -B examples/analysis_consumers.py deps/stdout --counts deps-check/stdout
+
+--counts accepts only the original alpha63 capture pair, pinned by raw SHA-256.
+Violation numbers start at one in the original check. Indirect means reached
+in two or more steps. Common targets count once in each producer total.
+Excess measures the breached bound and says nothing about safe deletions.
 """
 
 from collections import Counter
 from graphlib import TopologicalSorter
+from hashlib import sha256
 import json
 import posixpath
 import re
@@ -94,13 +102,21 @@ def check_count(value, expected):
         raise ValueError("inconsistent graph count")
 
 
-def read_report(filename):
-    with open(filename, encoding="utf-8") as stream:
-        return json.load(stream, object_pairs_hook=unique_object, parse_constant=int)
+def read_report(filename, digest=None):
+    if digest is None:
+        with open(filename, encoding="utf-8") as stream:
+            data = stream.read()
+    else:
+        with open(filename, "rb") as stream:
+            raw = stream.read()
+        if sha256(raw).hexdigest() != digest:
+            raise ValueError("expected the original alpha63 capture bytes")
+        data = raw.decode("utf-8")
+    return json.loads(data, object_pairs_hook=unique_object, parse_constant=int)
 
 
-def read_capture(filename, mode, keys=()):
-    report = read_report(filename)
+def read_capture(filename, mode, keys=(), *, digest=None):
+    report = read_report(filename, digest)
     command = report["command"]
     if (
         type(report["schema_version"]) is not int or report["schema_version"] != 1
@@ -365,9 +381,13 @@ def show_entries(filename, entries):
     }, sort_keys=True, indent=2))
 
 
-def policy_index(filename, check, *, dominators=False):
-    graph, selected, order, _ = read_capture(filename, "policy")
-    policy = read_report(check)
+def policy_index(filename, check, *, dominators=False, counts=False):
+    graph_digest = check_digest = None
+    if counts:
+        graph_digest = "049a01d73906c7eb36bcb5291885813d2b416ed8336c836bf9fbd30619b5df2e"
+        check_digest = "f630dd1fd179dc93a4afe09f850658d4d2819518806ac0407f10aaed0cea6478"
+    graph, selected, order, _ = read_capture(filename, "policy", digest=graph_digest)
+    policy = read_report(check, check_digest)
     rows = policy["violations"]
 
     # Adapt #434's paired_graph to the same strict JSON reader as the graph.
@@ -385,7 +405,7 @@ def policy_index(filename, check, *, dominators=False):
     modules = {row["module"]: row for row in graph["modules"]}
     limits = []
     paths = {}
-    for row in rows:
+    for number, row in enumerate(rows, 1):
         src, dst = text(row["source"]), row["target"]
         rule, path = text(row["rule"]), row["witness"]
         if src not in selected:
@@ -395,6 +415,20 @@ def policy_index(filename, check, *, dominators=False):
             if (not limit or int(limit[2]) != modules[src][limit[1] + "_count"]
                     or int(limit[2]) <= int(limit[3])):
                 raise ValueError("inconsistent count limit")
+            if counts:
+                module = modules[src]
+                direct = set(module["direct"])
+                # One more edge from any reachable node gives exactly paths of length >= 2.
+                indirect = {b for a in module["reachable"] for b in edges.get(a, ())}
+                row = {
+                    **row, "violation": number, "metric": f"max_{limit[1]}_modules",
+                    "direct_count": module["direct_count"],
+                    "transitive_count": module["transitive_count"],
+                    "limit": int(limit[3]), "excess": int(limit[2]) - int(limit[3]),
+                    "direct_only": sorted(direct - indirect),
+                    "indirect_only": sorted(indirect - direct),
+                    "common": sorted(direct & indirect),
+                }
             limits.append(row)
         elif (rule.startswith(("deny ", "allow union ")) and text(dst) in nodes
               and isinstance(path, list) and len(path) >= 2 and path[0] == src and path[-1] == dst):
@@ -416,6 +450,14 @@ def policy_index(filename, check, *, dominators=False):
             if any(steps.get(a, [])[:1] != [b] for a, b in zip(path, path[1:])):
                 raise ValueError("inconsistent saved witness")
         del steps
+
+    if counts:
+        if not limits:
+            raise ValueError("no count-only violation")
+        return {
+            "graph_id": graph["graph_id"], "scope": graph["scope"], "count_only": limits,
+            "note": "Implicit core is direct. Transitive counts include all direct targets once.",
+        }
 
     if dominators:
         violations = []
@@ -486,10 +528,13 @@ if __name__ == "__main__":
         if len(args) >= 4 and args[0] == "--entries":
             show_entries(args[1], args[2:])
             sys.exit(0)
-        if len(args) == 3 and args[1] in ("--policy", "--dominators"):
-            result = policy_index(args[0], args[2], dominators=args[1] == "--dominators")
+        if len(args) == 3 and args[1] in ("--policy", "--dominators", "--counts"):
+            result = policy_index(args[0], args[2], dominators=args[1] == "--dominators",
+                                  counts=args[1] == "--counts")
             print(json.dumps(result, indent=2, allow_nan=False))
             sys.exit(0)
+        if len(args) >= 2 and args[1] == "--counts":
+            sys.exit("usage: analysis_consumers.py REPORT --counts CHECK")
         if len(args) != 2 or args[0] in ("--layers", "--entries") or args[1] == "--dominators":
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
                      "--entries REPORT ID ID [ID ...] | REPORT (--policy | --dominators) CHECK")
