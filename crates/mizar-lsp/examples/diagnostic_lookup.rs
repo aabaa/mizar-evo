@@ -1,13 +1,17 @@
-//! Find all primary diagnostics at an exact position in a saved editor buffer.
+//! Inspect primary diagnostics in a saved editor buffer.
 //!
-//! From the repository root, these queries select Cove v12 row 1 and Skiff
-//! v12 rows 3 and 4, respectively.
+//! From the repository root, the first two queries select Cove v12 row 1
+//! and Skiff v12 rows 3 and 4, respectively.
 //!
 //! ```sh
 //! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
 //!   examples/cove.jsonl ab6fced050057c46ce453cf54fc46a7147ea8932a95c7202b92d2765378ea6b8 12 raw 42
 //! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
 //!   examples/skiff.jsonl 4b8369e818de9c97ef3dd157a8d8abd5c4bf71370ea60bf8cd26e24e7c6bfc49 12 utf16 3 4
+//! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
+//!   examples/skiff.jsonl 4b8369e818de9c97ef3dd157a8d8abd5c4bf71370ea60bf8cd26e24e7c6bfc49 12 edits 29 31 47 47
+//! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
+//!   examples/atoll.jsonl 9fd8f0e1e90a8368db849ea435173139920587d6a6d737eb5f634ea6cd891376 12 project 13 14 35 14 35
 //! ```
 //!
 //! Use zero-based raw UTF-8 bytes or LSP line and UTF-16 character. Try
@@ -18,6 +22,20 @@
 //! Exclusive ends are listed separately even when another row matches.
 //! Two empty lists mean a valid position outside every diagnostic. An
 //! inexact or unavailable position fails without printing a result.
+//!
+//! `edits` takes raw start/end pairs in one version, in input order. Each
+//! pair reports every related row. A zero-width edit is an insertion at
+//! that byte. Points belong at the start and touch the exclusive end.
+//! Each row distinguishes equality, containment in either direction,
+//! partial intersection and touching. Disjoint rows are omitted.
+//! `ambiguous_pairs` lists overlapping edits by one-based index, including
+//! coincident insertions. Edits are inspected independently and never applied.
+//!
+//! `project` takes the new version and two raw start/end pairs, old then new.
+//! Both must delimit the same nonempty bytes occurring once in each buffer.
+//! Only old rows strictly inside the interval receive new coordinates.
+//! `reported` lists the actual new publication separately. Even coincident
+//! Atoll rows establish no correspondence between versions.
 //!
 //! Use a small trusted five-body full-sync capture like Cove or Skiff,
 //! one compact, key-sorted JSON body per line. Each publication uses the
@@ -33,22 +51,39 @@ use serde_json::{Value, json};
 use std::{cmp::Ordering, fs};
 
 #[derive(Clone, Copy)]
-enum Query {
+enum Query<'a> {
     Raw(usize),
     Utf16(u32, u32),
+    Edits(&'a [(usize, usize)]),
+    Project(u32, (usize, usize), (usize, usize)),
 }
 
 fn main() -> Result<(), &'static str> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "diagnostic_lookup CAPTURE BLAKE3 VERSION (raw BYTE | utf16 LINE CHARACTER)";
+    let usage = "diagnostic_lookup CAPTURE BLAKE3 VERSION (raw BYTE | utf16 LINE CHARACTER | \
+        edits START END ... | project NEW_VERSION OLD_START OLD_END NEW_START NEW_END)";
     let [path, digest, version, mode, rest @ ..] = args.as_slice() else {
         return Err(usage);
     };
+    let byte = |s: &str| s.parse::<usize>().map_err(|_| usage);
+    let edits;
     let query = match (mode.as_str(), rest) {
-        ("raw", [byte]) => Query::Raw(byte.parse().map_err(|_| usage)?),
+        ("raw", [offset]) => Query::Raw(byte(offset)?),
         ("utf16", [line, character]) => Query::Utf16(
             line.parse().map_err(|_| usage)?,
             character.parse().map_err(|_| usage)?,
+        ),
+        ("edits", pairs) if !pairs.is_empty() && pairs.len().is_multiple_of(2) => {
+            edits = pairs
+                .chunks_exact(2)
+                .map(|p| Ok((byte(&p[0])?, byte(&p[1])?)))
+                .collect::<Result<Vec<_>, &'static str>>()?;
+            Query::Edits(&edits)
+        }
+        ("project", [new, a, b, c, d]) => Query::Project(
+            new.parse().map_err(|_| usage)?,
+            (byte(a)?, byte(b)?),
+            (byte(c)?, byte(d)?),
         ),
         _ => return Err(usage),
     };
@@ -56,13 +91,33 @@ fn main() -> Result<(), &'static str> {
     if blake3::hash(capture.as_bytes()).to_hex().as_str() != digest {
         return Err("capture changed");
     }
-    let result = lookup(&capture, version.parse().map_err(|_| usage)?, query)
-        .ok_or("invalid capture, unavailable version or inexact position")?;
+    let result = lookup(&capture, version.parse().map_err(|_| usage)?, query).ok_or(match query {
+        Query::Edits(_) => "invalid capture, version or edit interval",
+        Query::Project(..) => "projection requires valid versions and unique identical intervals",
+        _ => "invalid capture, unavailable version or inexact position",
+    })?;
     println!("{result}");
     Ok(())
 }
 
-fn lookup(capture: &str, version: u32, query: Query) -> Option<Value> {
+fn relation((a, b): (usize, usize), (s, e): (usize, usize)) -> Option<&'static str> {
+    // Equal starts include points, even though empty intervals share no bytes.
+    if a == s || (a < e && s < b) {
+        Some(if (a, b) == (s, e) {
+            "equal"
+        } else if a <= s && e <= b {
+            "edit_contains"
+        } else if s <= a && b <= e {
+            "diagnostic_contains"
+        } else {
+            "intersects"
+        })
+    } else {
+        (b == s || e == a).then_some("touch")
+    }
+}
+
+fn lookup(capture: &str, version: u32, query: Query<'_>) -> Option<Value> {
     let mut lines = capture.lines();
     let mut params = |method: &str| {
         let line = lines.next()?;
@@ -117,12 +172,28 @@ fn lookup(capture: &str, version: u32, query: Query) -> Option<Value> {
         return None;
     }
 
+    let before = doc["text"].as_str()?;
+    let after = replacement["text"].as_str()?;
+    if let Query::Project(new, (a, b), (c, d)) = query {
+        let block = before.get(a..b)?;
+        if doc["version"] != version
+            || change["textDocument"]["version"] != new
+            || block.is_empty()
+            || block != after.get(c..d)?
+            // Comparing first and last occurrences also catches overlapping copies.
+            || before.find(block) != before.rfind(block)
+            || after.find(block) != after.rfind(block)
+        {
+            return None;
+        }
+    }
     let mut previous = -1;
     let mut prior_snapshot = None;
     let mut result = None;
+    let mut old_rows = Vec::new();
     for (source, text, publication) in [
-        (doc, doc["text"].as_str()?, first),
-        (&change["textDocument"], replacement["text"].as_str()?, last),
+        (doc, before, first),
+        (&change["textDocument"], after, last),
     ] {
         let v = source["version"].as_i64()?;
         if v <= previous
@@ -171,6 +242,7 @@ fn lookup(capture: &str, version: u32, query: Query) -> Option<Value> {
                 let order = match target {
                     Query::Raw(byte) => raw.cmp(&byte),
                     Query::Utf16(l, c) => (p.line, p.character).cmp(&(l, c)),
+                    _ => return None,
                 };
                 match order {
                     Ordering::Less => candidates = &candidates[mid + 1..],
@@ -180,11 +252,22 @@ fn lookup(capture: &str, version: u32, query: Query) -> Option<Value> {
             }
             None
         };
-        let cursor = if v == i64::from(version) {
-            Some(locate(query)?)
-        } else {
-            None
+        let selected = v == i64::from(version);
+        let exact = |(a, b)| {
+            locate(Query::Raw(a))?;
+            locate(Query::Raw(b))?;
+            (a <= b).then_some(())
         };
+        let cursor = match query {
+            Query::Project(_, old, new) => {
+                exact(if selected { old } else { new })?;
+                None
+            }
+            Query::Edits(_) => None,
+            _ if selected => Some(locate(query)?),
+            _ => None,
+        };
+        let mut rows = Vec::new();
         let mut matches = Vec::new();
         let mut ends = Vec::new();
         let mut snapshot = None;
@@ -233,6 +316,12 @@ fn lookup(capture: &str, version: u32, query: Query) -> Option<Value> {
                 return None;
             }
             let Some((byte, _)) = cursor else {
+                if selected || matches!(query, Query::Project(..)) {
+                    let row = json!({
+                        "row": index + 1, "diagnostic": d, "raw_start": start, "raw_end": end
+                    });
+                    rows.push(((start, end), row));
+                }
                 continue;
             };
             let row = index + 1;
@@ -246,6 +335,61 @@ fn lookup(capture: &str, version: u32, query: Query) -> Option<Value> {
             }
         }
         prior_snapshot = snapshot;
+        if let Query::Edits(edits) = query {
+            if !selected {
+                continue;
+            }
+            let mut intervals = Vec::new();
+            let mut ambiguous = Vec::new();
+            for (i, &edit) in edits.iter().enumerate() {
+                exact(edit)?;
+                for (j, &prior) in edits[..i].iter().enumerate() {
+                    if relation(edit, prior).is_some_and(|r| r != "touch") {
+                        ambiguous.push([j + 1, i + 1]);
+                    }
+                }
+                let mut hits = Vec::new();
+                for (span, row) in &rows {
+                    if let Some(kind) = relation(edit, *span) {
+                        let mut hit = row.clone();
+                        hit["relation"] = json!(kind);
+                        hits.push(hit);
+                    }
+                }
+                intervals.push(json!({"raw_start": edit.0, "raw_end": edit.1, "rows": hits}));
+            }
+            result = Some(json!({"version": v, "edits": intervals, "ambiguous_pairs": ambiguous}));
+        }
+        if let Query::Project(_, (a, b), (c, d)) = query {
+            if selected {
+                old_rows = rows;
+                continue;
+            }
+            let position = |byte| {
+                let p = locate(Query::Raw(byte))?.1;
+                Some(json!({"line": p.line, "character": p.character}))
+            };
+            let mut projected = Vec::new();
+            let mut unprojected = Vec::new();
+            for ((s, e), row) in old_rows.drain(..) {
+                if s <= a || e >= b {
+                    unprojected.push(row);
+                    continue;
+                }
+                let start = c + (s - a);
+                let end = c + (e - a);
+                projected.push(json!({
+                    "old": row, "raw_start": start, "raw_end": end,
+                    "range": {"start": position(start)?, "end": position(end)?}
+                }));
+            }
+            let reported: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
+            result = Some(json!({
+                "old_version": version, "old_interval": [a, b], "new_version": v,
+                "new_interval": [c, d], "projected": projected,
+                "unprojected": unprojected, "reported": reported
+            }));
+        }
         if let Some((byte, p)) = cursor {
             result = Some(json!({
                 "version": v, "raw_byte": byte, "utf16": {"line": p.line, "character": p.character},
@@ -381,6 +525,141 @@ mod tests {
             let bad = COVE.replacen(from, to, 1);
             assert_ne!(bad, COVE);
             assert!(lookup(&bad, 12, Raw(42)).is_none(), "{from}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod intervals {
+    use super::*;
+
+    const ATOLL: &str = include_str!("../../../examples/atoll.jsonl");
+    const COVE: &str = include_str!("../../../examples/cove.jsonl");
+    const SKIFF: &str = include_str!("../../../examples/skiff.jsonl");
+
+    #[test]
+    fn edits_keep_order_and_flag_only_overlapping_pairs() {
+        let edits = [(47, 47), (29, 31), (30, 31), (31, 47), (47, 47)];
+        let result = lookup(SKIFF, 12, Query::Edits(&edits)).unwrap();
+        assert_eq!(result["version"], 12);
+        assert_eq!(result["ambiguous_pairs"], json!([[2, 3], [1, 5]]));
+        for (i, (first, count, kind)) in [
+            (3, 2, "diagnostic_contains"),
+            (1, 2, "edit_contains"),
+            (1, 2, "equal"),
+            (1, 4, "touch"),
+            (3, 2, "diagnostic_contains"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rows = result["edits"][i]["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), count);
+            for (j, row) in rows.iter().enumerate() {
+                assert_eq!(row["row"], first + j);
+                assert_eq!(row["relation"], kind);
+            }
+        }
+    }
+
+    #[test]
+    fn partial_crossings_insertions_and_exclusive_ends() {
+        let edits = [(40, 43), (50, 54), (45, 45), (42, 42), (52, 52), (53, 54)];
+        let result = lookup(COVE, 12, Query::Edits(&edits)).unwrap();
+        assert_eq!(result["ambiguous_pairs"], json!([[1, 4], [2, 5], [2, 6]]));
+        let hits = &result["edits"];
+        for i in [0, 1] {
+            assert_eq!(hits[i]["rows"][0]["relation"], "intersects");
+        }
+        for i in [2, 3] {
+            assert_eq!(hits[i]["rows"][0]["relation"], "diagnostic_contains");
+        }
+        assert_eq!(hits[4]["rows"][0]["relation"], "touch");
+        assert_eq!(hits[5]["rows"], json!([]));
+        let new = lookup(COVE, 13, Query::Edits(&[(42, 52)])).unwrap();
+        assert_eq!(new["edits"][0]["rows"], json!([]));
+        for bad in [(0, 3), (12, 13), (31, 34), (52, 42), (52, 126)] {
+            assert!(lookup(COVE, 12, Query::Edits(&[(42, 52), bad])).is_none());
+        }
+    }
+
+    #[test]
+    fn atoll_preserves_both_publications() {
+        let result = lookup(ATOLL, 12, Query::Project(13, (14, 35), (14, 35))).unwrap();
+        let publications = [2, 4].map(|line| {
+            let body: Value = serde_json::from_str(ATOLL.lines().nth(line).unwrap()).unwrap();
+            body["params"]["diagnostics"].clone()
+        });
+        assert_eq!(result["old_version"], 12);
+        assert_eq!(result["new_version"], 13);
+        assert_eq!(result["projected"].as_array().unwrap().len(), 2);
+        assert_eq!(result["reported"].as_array().unwrap().len(), 2);
+        for i in 0..2 {
+            let p = &result["projected"][i];
+            assert_eq!(p["old"]["row"], i + 1);
+            assert_eq!(p["old"]["diagnostic"], publications[0][i]);
+            assert_eq!(p["raw_start"], 30);
+            assert_eq!(p["raw_end"], 33);
+            assert_eq!(p["range"], publications[0][i]["range"]);
+            assert_eq!(result["reported"][i]["row"], i + 1);
+            assert_eq!(result["reported"][i]["diagnostic"], publications[1][i]);
+        }
+    }
+
+    #[test]
+    fn cove_shift_is_independent_of_new_reports() {
+        let result = lookup(COVE, 12, Query::Project(13, (59, 94), (27, 62))).unwrap();
+        assert_eq!(result["unprojected"][0]["row"], 1);
+        let p = &result["projected"][0];
+        assert_eq!(p["old"]["row"], 2);
+        assert_eq!(p["old"]["raw_start"], 71);
+        assert_eq!(p["raw_start"], 39);
+        assert_eq!(p["raw_end"], 45);
+        assert_eq!(result["reported"][0]["raw_start"], 63);
+        assert_eq!(result["reported"][0]["raw_end"], 70);
+        let skiff = lookup(SKIFF, 12, Query::Project(13, (51, 63), (27, 39))).unwrap();
+        assert_eq!(skiff["projected"], json!([]));
+        assert_eq!(skiff["unprojected"].as_array().unwrap().len(), 4);
+        assert_eq!(skiff["reported"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn projection_requires_unique_exact_bytes_and_strict_interior() {
+        for block in [(30, 35), (14, 33), (14, 32), (31, 35)] {
+            let result = lookup(ATOLL, 12, Query::Project(13, block, block)).unwrap();
+            assert_eq!(result["projected"], json!([]));
+            assert_eq!(result["unprojected"].as_array().unwrap().len(), 2);
+        }
+        for block in [(0, 35), (13, 35), (19, 35), (30, 33), (35, 35), (35, 14)] {
+            assert!(lookup(ATOLL, 12, Query::Project(13, block, block)).is_none());
+        }
+        for (old, new) in [(12, 12), (13, 12), (11, 13), (12, 14)] {
+            assert!(lookup(ATOLL, old, Query::Project(new, (14, 35), (14, 35))).is_none());
+        }
+        // Extending the real Cove block by one byte compares a space to a tab.
+        assert!(lookup(COVE, 12, Query::Project(13, (59, 95), (27, 63))).is_none());
+    }
+
+    #[test]
+    fn synthetic_point_at_edit_and_projection_boundaries() {
+        let mut lines: Vec<_> = ATOLL.lines().map(str::to_owned).collect();
+        let mut body: Value = serde_json::from_str(&lines[2]).unwrap();
+        body["params"]["diagnostics"][0]["range"]["end"]["character"] = json!(13);
+        lines[2] = body.to_string();
+        let capture = lines.join("\n");
+        let edits = [(29, 30), (30, 30), (30, 31)];
+        let result = lookup(&capture, 12, Query::Edits(&edits)).unwrap();
+        assert_eq!(result["ambiguous_pairs"], json!([[2, 3]]));
+        for (i, kind) in ["touch", "equal", "edit_contains"].iter().enumerate() {
+            assert_eq!(result["edits"][i]["rows"][0]["relation"], *kind);
+        }
+        let project = |block| lookup(&capture, 12, Query::Project(13, block, block)).unwrap();
+        let result = project((14, 35));
+        assert_eq!(result["projected"][0]["raw_start"], 30);
+        assert_eq!(result["projected"][0]["raw_end"], 30);
+        assert_eq!(result["reported"][0]["raw_end"], 33);
+        for block in [(14, 30), (30, 35)] {
+            assert_eq!(project(block)["projected"], json!([]));
         }
     }
 }
