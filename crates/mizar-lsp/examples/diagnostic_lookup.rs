@@ -1,0 +1,386 @@
+//! Find all primary diagnostics at an exact position in a saved editor buffer.
+//!
+//! From the repository root, these queries select Cove v12 row 1 and Skiff
+//! v12 rows 3 and 4, respectively.
+//!
+//! ```sh
+//! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
+//!   examples/cove.jsonl ab6fced050057c46ce453cf54fc46a7147ea8932a95c7202b92d2765378ea6b8 12 raw 42
+//! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
+//!   examples/skiff.jsonl 4b8369e818de9c97ef3dd157a8d8abd5c4bf71370ea60bf8cd26e24e7c6bfc49 12 utf16 3 4
+//! ```
+//!
+//! Use zero-based raw UTF-8 bytes or LSP line and UTF-16 character. Try
+//! `12 utf16 1 25` for the first query, `12 raw 52` for its exclusive end,
+//! or `13 raw 63` for the replacement buffer. Rows start at one in the
+//! original publication. A range matches within `[start, end)`. An empty
+//! wire range matches exactly at its point, without inferring producer intent.
+//! Exclusive ends are listed separately even when another row matches.
+//! Two empty lists mean a valid position outside every diagnostic. An
+//! inexact or unavailable position fails without printing a result.
+//!
+//! Use a small trusted five-body full-sync capture like Cove or Skiff,
+//! one compact, key-sorted JSON body per line. Each publication uses the
+//! basic diagnostic fields alone or adds snapshot data and an empty list
+//! of related locations throughout. Keep the BLAKE3 separately at capture.
+//! It detects changed bytes but cannot authenticate the pairing or producer.
+//! Skiff's first publication has no diagnostic handles. Neither handles nor
+//! codes select rows. This reads only the capture and never opens a URI.
+
+use mizar_lsp::lsp_range_from_open_buffer;
+use mizar_session::{BuildSnapshotId, SourceOriginInput, SourceRange, source::open_buffer_maps};
+use serde_json::{Value, json};
+use std::{cmp::Ordering, fs};
+
+#[derive(Clone, Copy)]
+enum Query {
+    Raw(usize),
+    Utf16(u32, u32),
+}
+
+fn main() -> Result<(), &'static str> {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let usage = "diagnostic_lookup CAPTURE BLAKE3 VERSION (raw BYTE | utf16 LINE CHARACTER)";
+    let [path, digest, version, mode, rest @ ..] = args.as_slice() else {
+        return Err(usage);
+    };
+    let query = match (mode.as_str(), rest) {
+        ("raw", [byte]) => Query::Raw(byte.parse().map_err(|_| usage)?),
+        ("utf16", [line, character]) => Query::Utf16(
+            line.parse().map_err(|_| usage)?,
+            character.parse().map_err(|_| usage)?,
+        ),
+        _ => return Err(usage),
+    };
+    let capture = fs::read_to_string(path).map_err(|_| "cannot read UTF-8 capture")?;
+    if blake3::hash(capture.as_bytes()).to_hex().as_str() != digest {
+        return Err("capture changed");
+    }
+    let result = lookup(&capture, version.parse().map_err(|_| usage)?, query)
+        .ok_or("invalid capture, unavailable version or inexact position")?;
+    println!("{result}");
+    Ok(())
+}
+
+fn lookup(capture: &str, version: u32, query: Query) -> Option<Value> {
+    let mut lines = capture.lines();
+    let mut params = |method: &str| {
+        let line = lines.next()?;
+        let msg: Value = serde_json::from_str(line).ok()?;
+        // Requiring the native compact form also rejects duplicate keys.
+        let init = method == "initialize";
+        (msg.to_string() == line
+            && msg["jsonrpc"] == "2.0"
+            && msg["method"] == method
+            && msg.as_object()?.len() == 3 + usize::from(init)
+            && (!init || msg["id"].is_i64() || msg["id"].is_string()))
+        .then(|| msg["params"].clone())
+    };
+    let init = params("initialize")?;
+    let open = params("textDocument/didOpen")?;
+    let first = params("textDocument/publishDiagnostics")?;
+    let change = params("textDocument/didChange")?;
+    let last = params("textDocument/publishDiagnostics")?;
+    let doc = &open["textDocument"];
+    let uri = doc["uri"].as_str()?;
+    let root = init["rootUri"].as_str()?;
+    let name = uri
+        .strip_prefix(root)?
+        .strip_prefix("/src/")?
+        .strip_suffix(".miz")?;
+    let [replacement] = change["contentChanges"].as_array()?.as_slice() else {
+        return None;
+    };
+    if lines.next().is_some()
+        || !init["capabilities"].is_object()
+        || init["capabilities"].get("general").is_some_and(|general| {
+            !general.is_object()
+                || general
+                    .get("positionEncodings")
+                    .is_some_and(|v| v != &json!(["utf-16"]))
+        })
+        || doc["languageId"] != "mizar"
+        || !root
+            .strip_prefix("file:///")?
+            .split('/')
+            .chain([name])
+            .all(|s| {
+                !matches!(s, "" | "." | "..")
+                    && s.chars().all(|c| c.is_alphanumeric() || "._-".contains(c))
+            })
+        || open.as_object()?.len() != 1
+        || doc.as_object()?.len() != 4
+        || change.as_object()?.len() != 2
+        || change["textDocument"].as_object()?.len() != 2
+        || replacement.as_object()?.len() != 1
+    {
+        return None;
+    }
+
+    let mut previous = -1;
+    let mut prior_snapshot = None;
+    let mut result = None;
+    for (source, text, publication) in [
+        (doc, doc["text"].as_str()?, first),
+        (&change["textDocument"], replacement["text"].as_str()?, last),
+    ] {
+        let v = source["version"].as_i64()?;
+        if v <= previous
+            || v > i64::from(i32::MAX)
+            || source["uri"] != uri
+            || publication.as_object()?.len() != 3
+            || publication["uri"] != uri
+        {
+            return None;
+        }
+        previous = v;
+        let origin = SourceOriginInput::OpenBuffer {
+            uri: uri.into(),
+            expected_version: v,
+            actual_version: publication["version"].as_i64()?,
+            text: text.into(),
+        };
+        let (map, loading) = open_buffer_maps(&origin)?;
+        // Both projections increase strictly over loaded scalar boundaries.
+        // Search their exact images, including EOF. No inverse normalization
+        // or clamping of a removed BOM, split CRLF or partial scalar.
+        let offsets: Vec<_> = map
+            .source()
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain([map.source().len()])
+            .collect();
+        let locate = |target: Query| {
+            let mut candidates = offsets.as_slice();
+            while !candidates.is_empty() {
+                let mid = candidates.len() / 2;
+                let start = candidates[mid];
+                let source_id = map.source_id();
+                let raw = match &loading {
+                    Some(m) => m.original_offset_for_loaded(source_id, start).ok()?,
+                    None => start,
+                };
+                let point = SourceRange {
+                    source_id,
+                    start,
+                    end: start,
+                };
+                let p = lsp_range_from_open_buffer(&map, loading.as_ref(), &origin, point)
+                    .ok()?
+                    .start;
+                let order = match target {
+                    Query::Raw(byte) => raw.cmp(&byte),
+                    Query::Utf16(l, c) => (p.line, p.character).cmp(&(l, c)),
+                };
+                match order {
+                    Ordering::Less => candidates = &candidates[mid + 1..],
+                    Ordering::Greater => candidates = &candidates[..mid],
+                    Ordering::Equal => return Some((raw, p)),
+                }
+            }
+            None
+        };
+        let cursor = if v == i64::from(version) {
+            Some(locate(query)?)
+        } else {
+            None
+        };
+        let mut matches = Vec::new();
+        let mut ends = Vec::new();
+        let mut snapshot = None;
+        for (index, d) in publication["diagnostics"].as_array()?.iter().enumerate() {
+            if index > 0 && d.get("data").is_some() != snapshot.is_some() {
+                return None;
+            }
+            if let Some(data) = d.get("data") {
+                data["id"].as_u64()?;
+                let key =
+                    BuildSnapshotId::from_published_schema_str(data["snapshot"].as_str()?).ok()?;
+                if d.as_object()?.len() != 6
+                    || !d["relatedInformation"].as_array()?.is_empty()
+                    || data.as_object()?.len() != 2
+                    || prior_snapshot == Some(key)
+                    || snapshot.replace(key).is_some_and(|old| old != key)
+                {
+                    return None;
+                }
+            } else if d.as_object()?.len() != 4 {
+                return None;
+            }
+            let code = d["code"].as_str()?;
+            if d["message"].as_str()?.trim().is_empty()
+                || code.len() != 5
+                || !matches!(
+                    (code.as_bytes()[0], d["severity"].as_u64()?),
+                    (b'E', 1) | (b'W', 2) | (b'I', 3)
+                )
+                || !code[1..].bytes().all(|b| b.is_ascii_digit())
+                || d["range"].as_object()?.len() != 2
+            {
+                return None;
+            }
+            let endpoint = |pos: &Value| {
+                if pos.as_object()?.len() != 2 {
+                    return None;
+                }
+                let line = u32::try_from(pos["line"].as_u64()?).ok()?;
+                let character = u32::try_from(pos["character"].as_u64()?).ok()?;
+                Some(locate(Query::Utf16(line, character))?.0)
+            };
+            let start = endpoint(&d["range"]["start"])?;
+            let end = endpoint(&d["range"]["end"])?;
+            if start > end {
+                return None;
+            }
+            let Some((byte, _)) = cursor else {
+                continue;
+            };
+            let row = index + 1;
+            if (start == end && byte == start) || (start..end).contains(&byte) {
+                matches.push(json!({
+                    "row": row, "diagnostic": d, "raw_start": start, "raw_end": end,
+                    "kind": if start == end { "point" } else { "range" }
+                }));
+            } else if byte == end {
+                ends.push(row);
+            }
+        }
+        prior_snapshot = snapshot;
+        if let Some((byte, p)) = cursor {
+            result = Some(json!({
+                "version": v, "raw_byte": byte, "utf16": {"line": p.line, "character": p.character},
+                "matches": matches, "exclusive_end_rows": ends
+            }));
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Query::{Raw, Utf16};
+    use super::*;
+
+    const COVE: &str = include_str!("../../../examples/cove.jsonl");
+    const SKIFF: &str = include_str!("../../../examples/skiff.jsonl");
+
+    #[test]
+    fn cove_returns_the_original_row_within_each_version() {
+        for (v, row, byte, pos, start, end) in [
+            (12, 1, 42, Utf16(1, 25), 42, 52),
+            (12, 1, 51, Utf16(1, 34), 42, 52),
+            (12, 2, 73, Utf16(3, 2), 71, 77),
+            (13, 1, 63, Utf16(3, 22), 63, 70),
+        ] {
+            let result = lookup(COVE, v, Raw(byte)).unwrap();
+            assert_eq!(lookup(COVE, v, pos).unwrap(), result);
+            let line = COVE.lines().nth(if v == 12 { 2 } else { 4 }).unwrap();
+            let publication: Value = serde_json::from_str(line).unwrap();
+            let d = &publication["params"]["diagnostics"][row - 1];
+            assert_eq!(
+                result["matches"],
+                json!([{"row": row, "diagnostic": d, "kind": "range",
+                    "raw_start": start, "raw_end": end}])
+            );
+            assert_eq!(result["exclusive_end_rows"], json!([]));
+        }
+        let end = lookup(COVE, 12, Raw(52)).unwrap();
+        assert_eq!(end["matches"], json!([]));
+        assert_eq!(end["exclusive_end_rows"], json!([1]));
+        for (v, byte) in [(12, 41), (12, 63), (13, 73), (12, 125)] {
+            let result = lookup(COVE, v, Raw(byte)).unwrap();
+            assert_eq!(result["matches"], json!([]));
+            assert_eq!(result["exclusive_end_rows"], json!([]));
+        }
+    }
+
+    #[test]
+    fn exact_boundaries_only() {
+        for (byte, pos) in [
+            (3, Utf16(0, 1)),
+            (12, Utf16(0, 10)),
+            (14, Utf16(1, 0)),
+            (30, Utf16(1, 16)),
+            (34, Utf16(1, 18)),
+            (35, Utf16(1, 19)),
+            (37, Utf16(1, 20)),
+            (125, Utf16(5, 0)),
+        ] {
+            let result = lookup(COVE, 12, pos).unwrap();
+            assert_eq!(result["raw_byte"], byte);
+            assert_eq!(lookup(COVE, 12, Raw(byte)).unwrap(), result);
+        }
+        for byte in [0, 1, 2, 13, 31, 32, 33, 36, 58, 126] {
+            assert!(lookup(COVE, 12, Raw(byte)).is_none(), "{byte}");
+        }
+        for (l, c) in [(0, 0), (0, 11), (1, 17), (1, 41), (3, 16), (5, 1), (6, 0)] {
+            assert!(lookup(COVE, 12, Utf16(l, c)).is_none(), "{l}:{c}");
+        }
+        assert!(lookup(COVE, 14, Raw(42)).is_none());
+    }
+
+    #[test]
+    fn skiff_equal_intervals_keep_both_rows_in_emission_order() {
+        for (byte, pos, row) in [(30, Utf16(1, 13), 1), (47, Utf16(3, 4), 3)] {
+            let result = lookup(SKIFF, 12, Raw(byte)).unwrap();
+            assert_eq!(result, lookup(SKIFF, 12, pos).unwrap());
+            let hits = result["matches"].as_array().unwrap();
+            assert_eq!(hits.len(), 2);
+            for (i, code) in ["E0034", "E0038"].iter().enumerate() {
+                assert_eq!(hits[i]["row"], row + i);
+                assert_eq!(hits[i]["diagnostic"]["code"], *code);
+                assert_eq!(hits[i]["raw_start"], byte);
+                assert_eq!(hits[i]["raw_end"], byte + 1);
+            }
+            let end = lookup(SKIFF, 12, Raw(byte + 1)).unwrap();
+            assert_eq!(end["matches"], json!([]));
+            assert_eq!(end["exclusive_end_rows"], json!([row, row + 1]));
+        }
+    }
+
+    #[test]
+    fn synthetic_points_and_duplicates_at_a_shared_boundary() {
+        // Neither archive emits a point. Exercise the wire rule separately.
+        let mut lines: Vec<_> = COVE.lines().map(str::to_owned).collect();
+        let mut publication: Value = serde_json::from_str(&lines[2]).unwrap();
+        let d = &mut publication["params"]["diagnostics"];
+        let range = d[0].clone();
+        let mut point = range.clone();
+        point["range"]["start"] = range["range"]["end"].clone();
+        let mut next = point.clone();
+        next["range"]["end"] = json!({"line": 2, "character": 0});
+        *d = json!([range, point, next, point]);
+        lines[2] = publication.to_string();
+        let capture = lines.join("\n");
+        let result = lookup(&capture, 12, Utf16(1, 35)).unwrap();
+        assert_eq!(result["exclusive_end_rows"], json!([1]));
+        let hits = result["matches"].as_array().unwrap();
+        assert_eq!(hits.len(), 3);
+        for (i, kind) in ["point", "range", "point"].iter().enumerate() {
+            assert_eq!(hits[i]["row"], i + 2);
+            assert_eq!(hits[i]["kind"], *kind);
+        }
+        let after = lookup(&capture, 12, Raw(57)).unwrap();
+        assert_eq!(after["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(after["matches"][0]["row"], 3);
+        let end = lookup(&capture, 12, Raw(59)).unwrap();
+        assert_eq!(end["exclusive_end_rows"], json!([3]));
+        assert_eq!(end["matches"], json!([]));
+    }
+
+    #[test]
+    fn invalid_later_rows_or_replacements_prevent_partial_results() {
+        for (from, to) in [
+            (r#""version":13"#, r#""version":12"#),
+            (r#""character":6"#, r#""character":16"#),
+            (r#""character":29"#, r#""character":21"#),
+            (r#""line":3"#, r#""line":3,"line":3"#),
+            ("contentChanges", "changes"),
+            ("Lagoon.miz", "Elsewhere.miz"),
+        ] {
+            let bad = COVE.replacen(from, to, 1);
+            assert_ne!(bad, COVE);
+            assert!(lookup(&bad, 12, Raw(42)).is_none(), "{from}");
+        }
+    }
+}
