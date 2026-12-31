@@ -1,4 +1,17 @@
-"""Compare two saved runs offline with Python 3.
+"""Read saved reports offline with Python 3.
+
+    python3 examples/analysis_before_after.py --by-element run1/api.json run2/api.json
+
+Supply one or more unedited semver-check JSON files, one package per Git
+baseline. The reader cannot authenticate the captures. A group collects
+observations of a directly owned declaration under the same baseline.
+Repeated rows need not represent distinct edits. The group bump covers
+just those rows. Report and change indices start at zero. A null identity
+marks a standalone row, including a label repeated within one report or
+an export whose label can hide different origins. W0304 only describes
+a version shortfall and appears separately in display_only.
+
+To compare two runs including dependency policy instead, use directories.
 
 At a locked package root with the release at HEAD, resolve it once.
     base=$(git rev-parse --verify 'HEAD^{commit}')
@@ -15,6 +28,7 @@ The caller supplies the package and capture order. Only the SemVer reports
 carry the Git baseline. The example's exit status covers reading the reports.
 """
 
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -52,6 +66,63 @@ def rows(value):
     if not isinstance(value, list):
         raise ValueError("expected an array")
     return value
+
+
+if sys.argv[1:2] == ["--by-element"]:
+    if len(sys.argv) < 3:
+        sys.exit("usage: analysis_before_after.py --by-element API_JSON ...")
+    reports, groups, display_only = [], {}, []
+    try:
+        for number, path in enumerate(map(Path, sys.argv[2:])):
+            api = read(path, "semver-check")
+            commit, baseline = api["commit"], text(api["baseline"])
+            if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit):
+                raise ValueError("expected full Git commit")
+            reports.append({
+                "file": str(path), "commit": commit, "baseline": baseline,
+                "candidate": text(api["candidate"]), "required_bump": text(api["required_bump"]),
+            })
+            changes = rows(api["changes"])
+            counts = Counter(text(row["element"]) for row in changes)
+            for index, row in enumerate(changes):
+                entry = dict(report=number, index=index, row=row)
+                code, change, bump = text(row["code"]), text(row["change"]), row["bump"]
+                if bump not in ("MAJOR", "MINOR"):
+                    raise ValueError("invalid change bump")
+                if code == "W0304":
+                    display_only.append(entry)
+                    continue
+
+                # For owned declarations the module in the producer's pairing
+                # key is recoverable after the package name. Never split an
+                # export's dotted location to guess its declaring module.
+                element = row["element"]
+                direct = re.fullmatch(
+                    r"([a-z][a-z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_']*)+) "
+                    r"(type-alias|predicate|functor|attribute|mode|theorem|lemma) "
+                    r"([a-zA-Z_][a-zA-Z0-9_']*)", element)
+                key, identity = (number, index), None
+                if (
+                    direct and counts[element] == 1
+                    and row.keys() == {"element", "code", "change", "bump"}
+                    and (code, change, bump) in {
+                        ("W0301", "removed", "MAJOR"), ("W0301", "changed", "MAJOR"),
+                        ("W0302", "added", "MINOR"),
+                    }
+                ):
+                    owner, kind, name = direct.groups()
+                    key = (commit, baseline, owner, kind, name)
+                    identity = dict(commit=commit, baseline=baseline, owner=owner,
+                                    kind=kind, name=name)
+                group = groups.setdefault(key, dict(identity=identity, required_bump=bump, rows=[]))
+                group["rows"].append(entry)
+                if bump == "MAJOR":
+                    group["required_bump"] = bump
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"cannot group changes in {path}: {error}")
+    print(json.dumps(dict(reports=reports, groups=list(groups.values()),
+                          display_only=display_only), indent=2))
+    sys.exit(0)
 
 
 def capture(directory):
