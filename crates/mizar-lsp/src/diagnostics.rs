@@ -2654,21 +2654,19 @@ mod tests {
             "whole-set replacement removes alpha while preserving beta"
         );
 
+        let unknown_anchor = || {
+            SourceAnchor::Range(SourceRange {
+                source_id: unknown_id,
+                start: loaded_range(&fixture, 0, "a").start,
+                end: loaded_range(&fixture, 0, "a").end,
+            })
+        };
         let unknown = syntax_draft(
             fixture.snapshot(),
             1,
             "unknown",
             "unknown source",
-            span(
-                SourceAnchor::Range(SourceRange {
-                    source_id: unknown_id,
-                    start: loaded_range(&fixture, 0, "a").start,
-                    end: loaded_range(&fixture, 0, "a").end,
-                }),
-                DiagnosticSpanRole::Primary,
-                None,
-                None,
-            ),
+            span(unknown_anchor(), DiagnosticSpanRole::Primary, None, None),
             vec![],
             vec![],
         );
@@ -2760,11 +2758,7 @@ mod tests {
                 None,
             ),
             vec![span(
-                SourceAnchor::Range(SourceRange {
-                    source_id: unknown_id,
-                    start: loaded_range(&fixture, 0, "a").start,
-                    end: loaded_range(&fixture, 0, "a").end,
-                }),
+                unknown_anchor(),
                 DiagnosticSpanRole::Secondary,
                 None,
                 None,
@@ -2806,11 +2800,7 @@ mod tests {
                 .unwrap(),
             },
             secondary_spans: vec![span(
-                SourceAnchor::Range(SourceRange {
-                    source_id: unknown_id,
-                    start: loaded_range(&fixture, 0, "a").start,
-                    end: loaded_range(&fixture, 0, "a").end,
-                }),
+                unknown_anchor(),
                 DiagnosticSpanRole::Secondary,
                 None,
                 None,

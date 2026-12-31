@@ -5116,6 +5116,53 @@ fn source_public_theorem_formula_candidates_refuse_malformed_written_nodes_after
 }
 
 #[test]
+fn repeated_local_citations_keep_each_site_and_proof_owner() {
+    let text = "theorem TwiceLocal: 2 = 2
+proof
+  Anchor: 2 = 2;
+  Echo: 2 = 2 by Anchor;
+  thus 2 = 2 by Anchor, Echo;
+end;
+
+theorem ApartLocal: 3 = 3
+proof
+  Anchor: 3 = 3;
+  thus 3 = 3 by Anchor;
+end;
+";
+    let (ast, module, _, env, arena) = parsed_private_theorem_fixture(text);
+    let result = source_theorem_label_reference_candidates(&ast, &arena, &env)
+        .unwrap()
+        .unwrap();
+    assert!(result.diagnostics().is_empty());
+    assert_eq!(result.index().len(), 5);
+    assert_eq!(result.ids().len(), 4);
+    for (id, (name, start, declaration)) in result.ids().iter().zip([
+        ("Anchor", 66, 34),
+        ("Anchor", 90, 34),
+        ("Echo", 98, 51),
+        ("Anchor", 175, 144),
+    ]) {
+        let entry = result.table().get(*id).unwrap();
+        let site = range(ast.source_id, start, start + name.len());
+        assert_eq!(entry.site().range(), site);
+        assert_eq!(entry.site().spelling(), name);
+        assert_eq!(entry.origin().anchor(), &SourceAnchor::Range(site));
+        let LabelResolution::Resolved(target) = entry.resolution() else {
+            panic!("expected a local citation at {start}");
+        };
+        assert_eq!(target.range(), site);
+        assert_eq!(target.kind(), LabelKind::ProofStep);
+        let label = result.index().get(target.origin()).unwrap();
+        assert_eq!(label.origin().module_id(), &module);
+        assert_eq!(
+            label.origin().anchor(),
+            &SourceAnchor::Range(range(ast.source_id, declaration, declaration + name.len()))
+        );
+    }
+}
+
+#[test]
 fn source_theorem_label_reference_candidates_preserve_original_batch() {
     let fixture = include_str!(
         "../../../../tests/miz/pass/resolve/pass_declaration_symbol_private_theorem_visibility_001.miz"

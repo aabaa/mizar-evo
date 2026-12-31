@@ -1731,35 +1731,25 @@ impl<'a> LabelResolver<'a> {
             ids.push(id);
         }
 
-        LabelResolutionResult::new(self.label_index(), table, ids, self.diagnostics())
-    }
-
-    fn label_index(&self) -> LabelIndex {
         let mut index = LabelIndex::new();
         let mut ordered = self.projections.iter().collect::<Vec<_>>();
         ordered.sort_by(|left, right| label_projection_cmp(left, right));
-        for projection in ordered {
+        for projection in &ordered {
             if projection_index_visible(projection) {
                 index.insert(projection.label_entry());
             }
         }
-        index
+        ordered.retain(|projection| {
+            matches!(
+                projection.source(),
+                LabelProjectionSource::CurrentModule { .. }
+            ) && !suppress_dependent_diagnostic_for_recovered_origin(projection.origin())
+        });
+        LabelResolutionResult::new(index, table, ids, Self::diagnostics(&ordered))
     }
 
-    fn diagnostics(&self) -> Vec<LabelDiagnostic> {
+    fn diagnostics(ordered: &[&LabelProjection]) -> Vec<LabelDiagnostic> {
         let mut diagnostics = Vec::new();
-        let mut ordered = self
-            .projections
-            .iter()
-            .filter(|projection| {
-                matches!(
-                    projection.source(),
-                    LabelProjectionSource::CurrentModule { .. }
-                ) && !suppress_dependent_diagnostic_for_recovered_origin(projection.origin())
-            })
-            .collect::<Vec<_>>();
-        ordered.sort_by(|left, right| label_projection_cmp(left, right));
-
         for index in 0..ordered.len() {
             let current = ordered[index];
             let mut duplicate_ranges = Vec::new();
@@ -1827,51 +1817,31 @@ impl<'a> LabelResolver<'a> {
         reference: &LabelReferenceCandidate,
         proof_scope: &Option<LabelScopePath>,
     ) -> LabelResolution {
-        let proof_steps = self
+        let candidates = self
             .projections
             .iter()
             .filter(|projection| {
-                reference.expectation().accepts(projection.kind())
-                    && projection.kind() == LabelKind::ProofStep
-                    && projection.module() == current_module
-                    && projection.primary_spelling() == reference.site().spelling()
-                    && current_projection_visible(projection, current_module, reference.ordinal())
-                    && reference_projection_visible(projection)
-                    && proof_label_visible(projection.proof_scope(), proof_scope.as_ref())
+                if projection.primary_spelling() != reference.site().spelling()
+                    || !reference.expectation().accepts(projection.kind())
+                    || !reference_projection_visible(projection)
+                {
+                    return false;
+                }
+                let current =
+                    current_projection_visible(projection, current_module, reference.ordinal());
+                match projection.kind() {
+                    LabelKind::ProofStep => {
+                        current
+                            && proof_label_visible(projection.proof_scope(), proof_scope.as_ref())
+                    }
+                    LabelKind::Theorem => {
+                        projection.namespace() == current_namespace
+                            && (current || imported_projection_visible(projection))
+                    }
+                    LabelKind::Definition | LabelKind::Registration => false,
+                }
             })
-            .collect::<Vec<_>>();
-
-        let current_theorems = self
-            .projections
-            .iter()
-            .filter(|projection| {
-                reference.expectation().accepts(projection.kind())
-                    && projection.kind() == LabelKind::Theorem
-                    && projection.module() == current_module
-                    && projection.namespace() == current_namespace
-                    && projection.primary_spelling() == reference.site().spelling()
-                    && current_projection_visible(projection, current_module, reference.ordinal())
-                    && reference_projection_visible(projection)
-            })
-            .collect::<Vec<_>>();
-
-        let imported_theorems = self
-            .projections
-            .iter()
-            .filter(|projection| {
-                reference.expectation().accepts(projection.kind())
-                    && projection.kind() == LabelKind::Theorem
-                    && projection.namespace() == current_namespace
-                    && projection.primary_spelling() == reference.site().spelling()
-                    && imported_projection_visible(projection)
-                    && reference_projection_visible(projection)
-            })
-            .collect::<Vec<_>>();
-
-        let mut candidates = Vec::new();
-        candidates.extend(proof_steps);
-        candidates.extend(current_theorems);
-        candidates.extend(imported_theorems);
+            .collect();
         resolution_from_label_candidates(reference, candidates)
     }
 
