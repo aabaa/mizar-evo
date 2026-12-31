@@ -73,12 +73,23 @@ count limits have no intermediates. Results cover the recorded graph only.
 Violation numbers start at one in the original check. Indirect means reached
 in two or more steps. Common targets count once in each producer total.
 Excess measures the breached bound and says nothing about safe deletions.
+
+    python3 -I -B examples/analysis_consumers.py --saved-counts CAPTURE SHA256SUMS 5
+
+Supply an independently retained, trusted SHA256SUMS from the same capture.
+It must cover ./deps/stdout, ./deps/exit, ./deps-check/stdout and
+./deps-check/exit under CAPTURE (raw JSON and decimal status with LF).
+Each record is 64 lowercase hex digits, two spaces, the ./ path and LF.
+Do not regenerate it from the files being checked. Matching bytes cannot
+authenticate their origin. Select one or more distinct count violations
+by original number. Each bound is explained separately in report order.
 """
 
 from collections import Counter
 from graphlib import TopologicalSorter
 from hashlib import sha256
 import json
+from pathlib import Path
 import posixpath
 import re
 import sys
@@ -102,7 +113,7 @@ def check_count(value, expected):
         raise ValueError("inconsistent graph count")
 
 
-def read_report(filename, digest=None):
+def read_report(filename, digest=None, *, saved_counts=False):
     if digest is None:
         with open(filename, encoding="utf-8") as stream:
             data = stream.read()
@@ -110,13 +121,15 @@ def read_report(filename, digest=None):
         with open(filename, "rb") as stream:
             raw = stream.read()
         if sha256(raw).hexdigest() != digest:
+            if saved_counts:
+                raise ValueError(f"capture SHA-256 mismatch for {filename}")
             raise ValueError("expected the original alpha63 capture bytes")
         data = raw.decode("utf-8")
     return json.loads(data, object_pairs_hook=unique_object, parse_constant=int)
 
 
-def read_capture(filename, mode, keys=(), *, digest=None):
-    report = read_report(filename, digest)
+def read_capture(filename, mode, keys=(), *, digest=None, saved_counts=False):
+    report = read_report(filename, digest, saved_counts=saved_counts)
     command = report["command"]
     if (
         type(report["schema_version"]) is not int or report["schema_version"] != 1
@@ -381,13 +394,45 @@ def show_entries(filename, entries):
     }, sort_keys=True, indent=2))
 
 
-def policy_index(filename, check, *, dominators=False, counts=False):
+def count_evidence(filename, check, manifest):
+    # Never open a filename supplied by the manifest.
+    hashes = {}
+    records = Path(manifest).read_bytes().decode("utf-8")
+    pattern = r"^([0-9a-f]{64})  \./(deps(?:-check)?/(?:stdout|exit))\n"
+    for match in re.finditer(pattern, records, re.MULTILINE):
+        if match[2] in hashes:
+            raise ValueError(f"duplicate capture record for {match[2]}")
+        hashes[match[2]] = match[1]
+    evidence = {}
+    for command, report, status in (("deps", filename, 0), ("deps-check", check, 1)):
+        if command + "/exit" not in hashes or command + "/stdout" not in hashes:
+            raise ValueError(f"missing {command} capture evidence")
+        raw = Path(report).with_name("exit").read_bytes()
+        if raw != f"{status}\n".encode() or sha256(raw).hexdigest() != hashes[command + "/exit"]:
+            raise ValueError(f"unexpected or mismatched {command} exit status")
+        evidence[command] = {"sha256": hashes[command + "/stdout"], "exit": status}
+    return evidence
+
+
+def policy_index(filename, check, *, dominators=False, counts=False, saved_counts=None):
     graph_digest = check_digest = None
-    if counts:
+    if saved_counts is not None:
+        if counts or dominators:
+            raise ValueError("select only one policy query")
+        manifest, selection = saved_counts
+        if (not selection or len(set(selection)) != len(selection)
+                or any(not re.fullmatch(r"[1-9][0-9]*", n) for n in selection)):
+            raise ValueError("select distinct one-based violation numbers")
+        numbers = {int(n) for n in selection}
+        evidence = count_evidence(filename, check, manifest)
+        graph_digest, check_digest = evidence["deps"]["sha256"], evidence["deps-check"]["sha256"]
+        counts = True
+    elif counts:
         graph_digest = "049a01d73906c7eb36bcb5291885813d2b416ed8336c836bf9fbd30619b5df2e"
         check_digest = "f630dd1fd179dc93a4afe09f850658d4d2819518806ac0407f10aaed0cea6478"
-    graph, selected, order, _ = read_capture(filename, "policy", digest=graph_digest)
-    policy = read_report(check, check_digest)
+    graph, selected, order, _ = read_capture(filename, "policy", digest=graph_digest,
+                                             saved_counts=saved_counts is not None)
+    policy = read_report(check, check_digest, saved_counts=saved_counts is not None)
     rows = policy["violations"]
 
     # Adapt #434's paired_graph to the same strict JSON reader as the graph.
@@ -416,6 +461,8 @@ def policy_index(filename, check, *, dominators=False, counts=False):
                     or int(limit[2]) <= int(limit[3])):
                 raise ValueError("inconsistent count limit")
             if counts:
+                if saved_counts is not None and number not in numbers:
+                    continue
                 module = modules[src]
                 direct = set(module["direct"])
                 # One more edge from any reachable node gives exactly paths of length >= 2.
@@ -429,6 +476,16 @@ def policy_index(filename, check, *, dominators=False, counts=False):
                     "indirect_only": sorted(indirect - direct),
                     "common": sorted(direct & indirect),
                 }
+                if saved_counts is not None:
+                    union = direct | indirect
+                    if union != set(module["reachable"]):
+                        raise ValueError("count partition differs from saved closure")
+                    row.update(
+                        union=sorted(union), direct_total=len(direct), union_total=len(union),
+                        core={"id": "core", "group": "common" if "core" in indirect else "direct_only",
+                              "edition": nodes["core"]["edition"],
+                              "interface_digest": nodes["core"]["interface_digest"]},
+                    )
             limits.append(row)
         elif (rule.startswith(("deny ", "allow union ")) and text(dst) in nodes
               and isinstance(path, list) and len(path) >= 2 and path[0] == src and path[-1] == dst):
@@ -452,12 +509,18 @@ def policy_index(filename, check, *, dominators=False, counts=False):
         del steps
 
     if counts:
+        if saved_counts is not None and len(limits) != len(numbers):
+            raise ValueError("select only existing count violations")
         if not limits:
             raise ValueError("no count-only violation")
-        return {
+        result = {
             "graph_id": graph["graph_id"], "scope": graph["scope"], "count_only": limits,
             "note": "Implicit core is direct. Transitive counts include all direct targets once.",
         }
+        if saved_counts is not None:
+            result["captures"] = evidence
+            result["note"] += " Each excess measures one bound and implies no deletion count."
+        return result
 
     if dominators:
         violations = []
@@ -522,6 +585,14 @@ def policy_index(filename, check, *, dominators=False, counts=False):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args[:1] == ["--saved-counts"]:
+            if len(args) < 4:
+                sys.exit("usage: analysis_consumers.py --saved-counts CAPTURE SHA256SUMS N [N ...]")
+            directory = Path(args[1])
+            result = policy_index(directory / "deps/stdout", directory / "deps-check/stdout",
+                                  saved_counts=(args[2], args[3:]))
+            print(json.dumps(result, indent=2, allow_nan=False))
+            sys.exit(0)
         if len(args) == 3 and args[0] == "--layers":
             show_layers(args[1], args[2])
             sys.exit(0)
