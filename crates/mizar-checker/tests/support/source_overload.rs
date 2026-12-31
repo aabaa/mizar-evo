@@ -9,7 +9,7 @@ use mizar_frontend::{
     },
     orchestration::Frontend,
     parsing::MizarParserSeam,
-    source::{FrontendSourceLoader, SourceUnitRequest},
+    source::{FrontendSourceLoader, SourceUnit, SourceUnitRequest},
 };
 use mizar_resolve::{
     declarations::DeclarationShellCollector,
@@ -53,6 +53,10 @@ impl LexicalSummaryProvider for NoImports {
 
 impl SourceFixture {
     pub fn parse(source_text: &str, module_name: &str) -> Self {
+        Self::parse_with_source(source_text, module_name).0
+    }
+
+    pub(super) fn parse_with_source(source_text: &str, module_name: &str) -> (Self, SourceUnit) {
         let id = FIXTURE_ID.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("checker278-{id}"));
         std::fs::create_dir_all(root.join("src")).expect("create parser fixture directory");
@@ -132,11 +136,12 @@ impl SourceFixture {
         typed
             .install_source_nodes(&native)
             .expect("install authenticated source rows");
-        Self {
+        let fixture = Self {
             native,
             symbols: collected.into_env(),
             typed,
-        }
+        };
+        (fixture, output.source)
     }
 
     pub fn with_known_fact(

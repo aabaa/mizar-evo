@@ -10941,6 +10941,142 @@ fn algorithm_call_inventory_keeps_signature_and_contract_regions_separate() {
 }
 
 #[test]
+fn algorithm_call_navigation_keeps_original_contract_and_body_ranges_unresolved() {
+    use crate::resolved_ast::NodeResolutionState;
+    use crate::symbols::{SignatureProjectionExtractor, source_algorithm_call_navigation};
+    use SurfaceNodeKind::{AlgorithmBody, AlgorithmEnsuresClause, AlgorithmRequiresClause};
+    use mizar_frontend::{
+        orchestration::Frontend,
+        parsing::MizarParserSeam,
+        source::{FrontendSourceLoader, SourceUnitLoader, SourceUnitRequest},
+    };
+    use mizar_session::{
+        DiskSourceLoader, Edition, LoadedToOriginalRange, LoadedToOriginalRangeKind, SourceInput,
+        SourceOriginInput, TextRange, normalize_path,
+    };
+
+    let text = concat!(
+        "\u{feff}definition\r\n  let n,m be object;\r\n",
+        "  func MirrorDef: mirror(n) -> object equals n;\r\n",
+        "  algorithm pair(n,m) -> object do return n; end;\r\n",
+        "  algorithm caller(n) -> object\r\n",
+        "    requires mirror(n) = n\r\n",
+        "    ensures result = mirror(n)\r\n",
+        "  do return pair(mirror(n),\r\n    missing([n,n])); end;\r\nend;\r\n",
+    );
+    let root = std::env::temp_dir().join(format!("mizar-call-nav-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/main.miz");
+    std::fs::write(&path, text).unwrap();
+    let loader = FrontendSourceLoader::new(DiskSourceLoader::new(&root));
+    let source = loader
+        .load_source_unit(
+            SourceUnitRequest {
+                snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                    "mizar-session-build-snapshot-v1:{}",
+                    "13".repeat(Hash::BYTE_LEN)
+                ))
+                .unwrap(),
+                input: SourceInput {
+                    package_id: PackageId::new("pkg"),
+                    module_path: ModulePath::new("main"),
+                    normalized_path: normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk { path: path.clone() },
+                },
+            },
+            &InMemorySessionIdAllocator::new(),
+        )
+        .unwrap();
+    let (output, witness) = Frontend::new(loader, NoImportedSummaries, MizarParserSeam)
+        .run_loaded_with_comment_metadata(source.clone(), text)
+        .unwrap();
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let arena = SurfaceResolvedArena::lower_edition_bound_frontend(
+        &output,
+        Some(&source),
+        witness.as_ref(),
+    )
+    .unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(root.join("src")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+
+    let ast = output.ast.as_ref().unwrap();
+    let shells = crate::declarations::DeclarationShellCollector::new(ast, arena.module()).collect();
+    let symbols = SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new("main"))
+        .collect(arena.module());
+    assert!(symbols.diagnostics().is_empty());
+    let env = symbols.env();
+    let unbound = SurfaceResolvedArena::lower(ast, arena.module()).unwrap();
+    assert!(source_algorithm_call_navigation(&unbound, env).is_err());
+    let rows = source_algorithm_call_navigation(&arena, env).unwrap();
+    let caller = env
+        .symbols()
+        .iter()
+        .find(|entry| entry.primary_spelling() == "caller")
+        .unwrap();
+    assert_eq!(caller.origin().source_id(), source.source_id);
+    let span = |start, s: &str| LoadedToOriginalRange {
+        original: TextRange {
+            start,
+            end: start + s.len(),
+        },
+        kind: LoadedToOriginalRangeKind::Exact,
+    };
+    let requires = text.find("requires mirror").unwrap() + "requires ".len();
+    let ensures = text.find("= mirror").unwrap() + "= ".len();
+    let outer = text.find("pair(mirror").unwrap();
+    let inner = outer + "pair(".len();
+    let missing = text.find("missing(").unwrap();
+    let bracket = text.find("[n,n]").unwrap();
+    let mirror = |region, start| {
+        (
+            region,
+            span(start, "mirror(n)"),
+            span(start, "mirror"),
+            vec![span(start + "mirror(".len(), "n")],
+        )
+    };
+    let expected = [
+        mirror(AlgorithmRequiresClause, requires),
+        mirror(AlgorithmEnsuresClause, ensures),
+        (
+            AlgorithmBody,
+            LoadedToOriginalRange {
+                kind: LoadedToOriginalRangeKind::Degraded,
+                ..span(outer, "pair(mirror(n),\r\n    missing([n,n]))")
+            },
+            span(outer, "pair"),
+            vec![span(inner, "mirror(n)"), span(missing, "missing([n,n])")],
+        ),
+        mirror(AlgorithmBody, inner),
+        (
+            AlgorithmBody,
+            span(missing, "missing([n,n])"),
+            span(missing, "missing"),
+            vec![span(bracket, "[n,n]")],
+        ),
+        (
+            AlgorithmBody,
+            span(bracket, "[n,n]"),
+            span(bracket, "["),
+            vec![span(bracket + 1, "n"), span(bracket + 3, "n")],
+        ),
+    ];
+    assert_eq!(rows.len(), expected.len());
+    for ((owner, kind, app, callee, args, state), (region, call, head, actuals)) in
+        rows.into_iter().zip(expected)
+    {
+        assert!(std::ptr::eq(owner, caller));
+        assert_eq!(kind, &region);
+        assert_eq!((app, callee, args), (call, head, actuals));
+        assert_eq!(state, NodeResolutionState::Unresolved);
+    }
+}
+
+#[test]
 fn algorithm_call_inventory_does_not_select_overloads_or_relax_forward_uses() {
     let text = "theorem Earlier: sharedfn(0) = 0; definition let n be object; func Unary: sharedfn(n) -> object equals n; algorithm sample(n) -> object do var sample := n; return sample(n); end; end; definition let n be set; func SetCase: sharedfn(n) -> object equals n; algorithm pair(n) -> object do return Ns.sharedfn(unknown(n)); end; end; definition let n be object; algorithm later(n) -> object do return absent(n); end; end;";
     let (ast, _, _, env, arena) = parsed_private_theorem_fixture(text);
