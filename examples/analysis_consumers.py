@@ -394,6 +394,45 @@ def show_entries(filename, entries):
     }, sort_keys=True, indent=2))
 
 
+def matching_policy(graph, policy):
+    rows = policy["violations"]
+
+    # Serialize to distinguish false from 0 and true from 1 in nested objects.
+    def shared(report):
+        fields = {k: v for k, v in report.items() if k not in ("command", "success", "violations")}
+        return json.dumps(fields, sort_keys=True, allow_nan=False)
+
+    return (policy["command"] == "deps-check" and isinstance(rows, list)
+            and policy["success"] is (rows == []) and (not rows or graph["policy_active"])
+            and shared(graph) == shared(policy))
+
+
+def count_limit(rule, module):
+    limit = re.fullmatch(r"limit \S+ max_(direct|transitive)_modules: (\d+) > (\d+)", rule)
+    if (not limit or int(limit[2]) != module[limit[1] + "_count"]
+            or int(limit[2]) <= int(limit[3])):
+        raise ValueError("inconsistent count limit")
+    return limit
+
+
+def witness_endpoints(path, src, dst):
+    return isinstance(path, list) and len(path) >= 2 and path[0] == src and path[-1] == dst
+
+
+def check_witnesses(graph, order, paths):
+    # A saved witness must take the first canonical shortest step at every
+    # fork. Check paths by target so only one shortest-step table is live.
+    by_target = {}
+    for path in paths:
+        by_target.setdefault(path[-1], []).append(path)
+    for dst, group in by_target.items():
+        steps = shortest_steps(graph, order, dst)[1]
+        for path in group:
+            if any(steps.get(a, [])[:1] != [b] for a, b in zip(path, path[1:])):
+                raise ValueError("inconsistent saved witness")
+        del steps
+
+
 def count_evidence(filename, check, manifest):
     # Never open a filename supplied by the manifest.
     hashes = {}
@@ -433,18 +472,9 @@ def policy_index(filename, check, *, dominators=False, counts=False, saved_count
     graph, selected, order, _ = read_capture(filename, "policy", digest=graph_digest,
                                              saved_counts=saved_counts is not None)
     policy = read_report(check, check_digest, saved_counts=saved_counts is not None)
-    rows = policy["violations"]
-
-    # Adapt #434's paired_graph to the same strict JSON reader as the graph.
-    # Serialize to distinguish false from 0 and true from 1 in nested objects.
-    def shared(report):
-        fields = {k: v for k, v in report.items() if k not in ("command", "success", "violations")}
-        return json.dumps(fields, sort_keys=True, allow_nan=False)
-
-    if (policy["command"] != "deps-check" or not isinstance(rows, list)
-            or policy["success"] is not (rows == []) or (rows and not graph["policy_active"])
-            or shared(graph) != shared(policy)):
+    if not matching_policy(graph, policy):
         raise ValueError("expected matching complete deps and deps-check captures")
+    rows = policy["violations"]
 
     nodes, edges = graph["nodes"], graph["edges"]
     modules = {row["module"]: row for row in graph["modules"]}
@@ -456,10 +486,7 @@ def policy_index(filename, check, *, dominators=False, counts=False, saved_count
         if src not in selected:
             raise ValueError("unselected violation source")
         if rule.startswith("limit ") and dst is None and path is None:
-            limit = re.fullmatch(r"limit \S+ max_(direct|transitive)_modules: (\d+) > (\d+)", rule)
-            if (not limit or int(limit[2]) != modules[src][limit[1] + "_count"]
-                    or int(limit[2]) <= int(limit[3])):
-                raise ValueError("inconsistent count limit")
+            limit = count_limit(rule, modules[src])
             if counts:
                 if saved_counts is not None and number not in numbers:
                     continue
@@ -488,7 +515,7 @@ def policy_index(filename, check, *, dominators=False, counts=False, saved_count
                     )
             limits.append(row)
         elif (rule.startswith(("deny ", "allow union ")) and text(dst) in nodes
-              and isinstance(path, list) and len(path) >= 2 and path[0] == src and path[-1] == dst):
+              and witness_endpoints(path, src, dst)):
             paths.setdefault(tuple(path), []).append(rule)
         else:
             raise ValueError("inconsistent violation rule, target or witness")
@@ -496,17 +523,7 @@ def policy_index(filename, check, *, dominators=False, counts=False, saved_count
     def canonical(path):
         return tuple((nodes[n]["path"], n) for n in path)
 
-    # A saved witness must take the first canonical shortest step at every
-    # fork. Check paths by target so only one shortest-step table is live.
-    by_target = {}
-    for path in paths:
-        by_target.setdefault(path[-1], []).append(path)
-    for dst, group in by_target.items():
-        steps = shortest_steps(graph, order, dst)[1]
-        for path in group:
-            if any(steps.get(a, [])[:1] != [b] for a, b in zip(path, path[1:])):
-                raise ValueError("inconsistent saved witness")
-        del steps
+    check_witnesses(graph, order, paths)
 
     if counts:
         if saved_counts is not None and len(limits) != len(numbers):
