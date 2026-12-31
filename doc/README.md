@@ -13,7 +13,14 @@
 | Read saved SemVer and dependency reports offline | [jq example for Cargo Mizar](../examples/analysis.jq) |
 | Compare saved reports before and after a repair | [Offline Python example](../examples/analysis_before_after.py) |
 | Find direct and indirect consumers of a versioned module | [Query a saved deps graph offline](../examples/analysis_consumers.py) |
+| Locate an owned module by its full key | [Check a saved deps report against local source](../crates/mizar-build/examples/module_source.rs) |
+| Find selected modules an edit might affect | [Look up an original file URI in a saved graph](../examples/uri_impact.py) |
+| Locate imports and re-exports for a saved direct edge | [Check occurrences with the local Resolver](../crates/mizar-driver/examples/import_occurrences.rs) |
+| Locate imports and exports for a policy violation | [Inspect a witness hop in a fixed local package](../crates/mizar-driver/examples/witness_source.rs) |
 | Compare workspace and package diagnostics offline | [Which member failed?](../examples/selected-diagnostics/README.md) |
+| Inspect a saved editor diagnostic in its original text | [Rust example](../crates/mizar-lsp/examples/diagnostic_context.rs) · [Cove capture](../examples/cove.jsonl) |
+| Compare two selected editor ranges and their exact text | [Offline Python example for Cove](../examples/compare_cove.py) |
+| Inspect a copied Doc link or check its expected destination offline | [Page links and source references](../examples/inspect_doc_link.py) |
 | Find implementation status | [Design index](design/README.md) · [Task roadmap](design/todo.md) |
 | Explore library sources | [Base and Stdlib](https://github.com/aabaa/mizar-evo-base) · [MML](https://github.com/aabaa/mizar-evo-mml) |
 | Understand independent validation | [Formal](https://github.com/aabaa/mizar-evo-formal) |
