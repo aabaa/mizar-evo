@@ -764,7 +764,11 @@ pub fn run_source_doc(
             return Err("stale documentation inputs".into());
         }
         if destination.symlink_metadata().is_ok() {
-            return Err("documentation destination already exists".into());
+            return Err(format!(
+                "documentation destination already exists: {}\nInspect it and move it aside before retrying.",
+                destination.display()
+            )
+            .into());
         }
         fs::rename(&stage, &destination)?;
         Ok(())

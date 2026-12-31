@@ -35,7 +35,10 @@ identity、artifact output authority、LSP protocol conversion を CLI に移さ
 ## Source documentation
 
 Mizar 2026 パッケージを持つ Cargo ルートを対象に `mizar doc [--workspace PATH] [--locked] [--offline]` を実行する。他の Mizar パッケージはルート配下にあり、ロック済みの Cargo 依存グラフでルートから到達できる 2026 のローカルパッケージに限る。同じスナップショットにファイルを取り込み、ルートの描画前にインポート元のソースハッシュを照合する。常にロック済み・オフラインで処理する。両実行ファイルが同じディレクトリにあれば `cargo mizar doc --locked --offline` で現在のルートを選べる。
-Driver はディスクのスナップショットを取得し、要求ごとのレジストリで[ソース索引](../../mizar-doc/ja/render.md#source-declaration-index)を生成する。一時出力後に Cargo の構成、全ソースの元のバイト列、[出力先](../../mizar-build/ja/planner.md#cargo-パッケージの識別)、解決済みインターフェースを再確認する。ディレクトリの名前変更で `index.html` を設置し、パスを表示する。再生成前に既存の出力を退避する。引数エラーは 2、生成エラーは 1 で終了する。ビルド専用のバッチ API は Doc を提供しない。
+
+Driver はディスクのスナップショットを取得し、要求ごとのレジストリで[ソース索引](../../mizar-doc/ja/render.md#source-declaration-index)を生成する。一時出力後に Cargo の構成、全ソースの元のバイト列、[出力先](../../mizar-build/ja/planner.md#cargo-パッケージの識別)、解決済みインターフェースを再確認する。一時ディレクトリの名前を変更してサイトを設置する。ビルド専用のバッチ API は Doc を提供しない。
+
+成功したら、表示されたパスの `index.html` を開く。出力先が既に存在すると表示された場合（終了コード 1）は、表示されたパスの内容を確認し、自分で退避してから再実行する。コマンドは既存の出力先を変更しない。その他の生成エラー（終了コード 1）では、古いサイトが残っていても、表示されたエラーの原因を修正する。引数エラーは 2 で終了する。
 
 ## Cargo による段階的ビルドの試作
 
