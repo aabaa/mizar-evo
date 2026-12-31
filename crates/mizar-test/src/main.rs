@@ -93,22 +93,29 @@ fn run() -> Result<ExitCode, String> {
     }
 }
 
+macro_rules! print_run_report {
+    ($report:ident, $cases:literal $(, $rejections:expr)?) => {{
+        for diagnostic in &$report.diagnostics {
+            eprintln!("{diagnostic}");
+        }
+
+        println!($cases, $report.results.len());
+        println!("passed: {}", $report.passed_count());
+        $(println!("expected syntax rejections: {}", $rejections);)?
+        println!("failed: {}", $report.failed_count());
+        println!("errors: {}", $report.error_count());
+        println!("warnings: {}", $report.warning_count());
+    }};
+}
+
 fn run_syntax_smoke(config: &DiscoveryConfig) -> Result<ExitCode, String> {
     let report = run_syntax_smoke_corpus(config).map_err(|error| error.to_string())?;
 
-    for diagnostic in &report.diagnostics {
-        eprintln!("{diagnostic}");
-    }
-
-    println!("syntax-smoke cases: {}", report.results.len());
-    println!("passed: {}", report.passed_count());
-    println!(
-        "expected syntax rejections: {}",
+    print_run_report!(
+        report,
+        "syntax-smoke cases: {}",
         report.expected_rejection_count()
     );
-    println!("failed: {}", report.failed_count());
-    println!("errors: {}", report.error_count());
-    println!("warnings: {}", report.warning_count());
 
     if report.error_count() > 0 {
         Ok(ExitCode::from(1))
@@ -235,15 +242,7 @@ fn print_plan_report(plan: &TestPlan) {
 fn run_parse_only(config: &DiscoveryConfig) -> Result<ExitCode, String> {
     let report = run_parse_only_corpus(config).map_err(|error| error.to_string())?;
 
-    for diagnostic in &report.diagnostics {
-        eprintln!("{diagnostic}");
-    }
-
-    println!("parse-only cases: {}", report.results.len());
-    println!("passed: {}", report.passed_count());
-    println!("failed: {}", report.failed_count());
-    println!("errors: {}", report.error_count());
-    println!("warnings: {}", report.warning_count());
+    print_run_report!(report, "parse-only cases: {}");
 
     if report.error_count() > 0 {
         Ok(ExitCode::from(1))
@@ -255,15 +254,7 @@ fn run_parse_only(config: &DiscoveryConfig) -> Result<ExitCode, String> {
 fn run_declaration_symbol(config: &DiscoveryConfig) -> Result<ExitCode, String> {
     let report = run_declaration_symbol_corpus(config).map_err(|error| error.to_string())?;
 
-    for diagnostic in &report.diagnostics {
-        eprintln!("{diagnostic}");
-    }
-
-    println!("declaration-symbol cases: {}", report.results.len());
-    println!("passed: {}", report.passed_count());
-    println!("failed: {}", report.failed_count());
-    println!("errors: {}", report.error_count());
-    println!("warnings: {}", report.warning_count());
+    print_run_report!(report, "declaration-symbol cases: {}");
 
     if report.error_count() > 0 {
         Ok(ExitCode::from(1))
@@ -275,15 +266,7 @@ fn run_declaration_symbol(config: &DiscoveryConfig) -> Result<ExitCode, String> 
 fn run_advanced_semantics(config: &DiscoveryConfig) -> Result<ExitCode, String> {
     let report = run_advanced_semantics_corpus(config).map_err(|error| error.to_string())?;
 
-    for diagnostic in &report.diagnostics {
-        eprintln!("{diagnostic}");
-    }
-
-    println!("advanced-semantics cases: {}", report.results.len());
-    println!("passed: {}", report.passed_count());
-    println!("failed: {}", report.failed_count());
-    println!("errors: {}", report.error_count());
-    println!("warnings: {}", report.warning_count());
+    print_run_report!(report, "advanced-semantics cases: {}");
 
     if report.error_count() > 0 {
         Ok(ExitCode::from(1))
@@ -295,15 +278,7 @@ fn run_advanced_semantics(config: &DiscoveryConfig) -> Result<ExitCode, String> 
 fn run_type_elaboration(config: &DiscoveryConfig) -> Result<ExitCode, String> {
     let report = run_type_elaboration_corpus(config).map_err(|error| error.to_string())?;
 
-    for diagnostic in &report.diagnostics {
-        eprintln!("{diagnostic}");
-    }
-
-    println!("type-elaboration cases: {}", report.results.len());
-    println!("passed: {}", report.passed_count());
-    println!("failed: {}", report.failed_count());
-    println!("errors: {}", report.error_count());
-    println!("warnings: {}", report.warning_count());
+    print_run_report!(report, "type-elaboration cases: {}");
 
     if report.error_count() > 0 {
         Ok(ExitCode::from(1))
@@ -315,15 +290,7 @@ fn run_type_elaboration(config: &DiscoveryConfig) -> Result<ExitCode, String> {
 fn run_formula_statement(config: &DiscoveryConfig) -> Result<ExitCode, String> {
     let report = run_formula_statement_corpus(config).map_err(|error| error.to_string())?;
 
-    for diagnostic in &report.diagnostics {
-        eprintln!("{diagnostic}");
-    }
-
-    println!("formula-statement cases: {}", report.results.len());
-    println!("passed: {}", report.passed_count());
-    println!("failed: {}", report.failed_count());
-    println!("errors: {}", report.error_count());
-    println!("warnings: {}", report.warning_count());
+    print_run_report!(report, "formula-statement cases: {}");
 
     if report.error_count() > 0 {
         Ok(ExitCode::from(1))
@@ -335,15 +302,7 @@ fn run_formula_statement(config: &DiscoveryConfig) -> Result<ExitCode, String> {
 fn run_proof_verification(config: &DiscoveryConfig) -> Result<ExitCode, String> {
     let report = run_proof_verification_corpus(config).map_err(|error| error.to_string())?;
 
-    for diagnostic in &report.diagnostics {
-        eprintln!("{diagnostic}");
-    }
-
-    println!("proof-verification cases: {}", report.results.len());
-    println!("passed: {}", report.passed_count());
-    println!("failed: {}", report.failed_count());
-    println!("errors: {}", report.error_count());
-    println!("warnings: {}", report.warning_count());
+    print_run_report!(report, "proof-verification cases: {}");
 
     if report.error_count() > 0 {
         Ok(ExitCode::from(1))
@@ -360,4 +319,75 @@ fn next_value(args: &[String], idx: usize, name: &str) -> Result<String, String>
     args.get(idx)
         .cloned()
         .ok_or_else(|| format!("missing value for `{name}`"))
+}
+
+#[test]
+fn run_report_preserves_stream_order_and_syntax_rejections() {
+    use mizar_test::SyntaxSmokeCaseStatus::{ExpectedSyntaxRejection, Failed, Passed};
+    use mizar_test::{
+        ParseOnlyRunReport, SyntaxSmokeCaseResult, SyntaxSmokeRunReport, TestCaseId,
+        ValidationDiagnostic,
+    };
+
+    // Capture both print macros in one sequence so stream switches are observable.
+    let mut lines = Vec::new();
+    macro_rules! eprintln {
+        ($($arg:tt)*) => { lines.push(format!("stderr {}", format_args!($($arg)*))) };
+    }
+    macro_rules! println {
+        ($($arg:tt)*) => { lines.push(format!("stdout {}", format_args!($($arg)*))) };
+    }
+
+    let syntax = SyntaxSmokeRunReport {
+        results: [
+            Passed,
+            Passed,
+            Passed,
+            ExpectedSyntaxRejection,
+            Failed,
+            Failed,
+        ]
+        .into_iter()
+        .map(|status| SyntaxSmokeCaseResult {
+            id: TestCaseId(String::new()),
+            expectation_path: PathBuf::new(),
+            status,
+            actual_diagnostic_codes: vec![],
+        })
+        .collect(),
+        diagnostics: vec![],
+    };
+    print_run_report!(
+        syntax,
+        "syntax-smoke cases: {}",
+        syntax.expected_rejection_count()
+    );
+    let parse = ParseOnlyRunReport {
+        results: vec![],
+        diagnostics: vec![
+            ValidationDiagnostic::warning("b", "case", "W", "", "first"),
+            ValidationDiagnostic::error("a", "case", "E", "", "second"),
+            ValidationDiagnostic::warning("a", "case", "W", "", "third"),
+        ],
+    };
+    print_run_report!(parse, "parse-only cases: {}");
+    assert_eq!(
+        lines,
+        [
+            "stdout syntax-smoke cases: 6",
+            "stdout passed: 3",
+            "stdout expected syntax rejections: 1",
+            "stdout failed: 2",
+            "stdout errors: 0",
+            "stdout warnings: 0",
+            "stderr warning[W] b: first",
+            "stderr error[E] a: second",
+            "stderr warning[W] a: third",
+            "stdout parse-only cases: 0",
+            "stdout passed: 0",
+            "stdout failed: 0",
+            "stdout errors: 1",
+            "stdout warnings: 2",
+        ]
+    );
 }
