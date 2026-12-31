@@ -1,0 +1,2 @@
+import .relay.src.pulse as Nearby, radio.pulse as Broadcast;
+lemma Guide: 1 = 1 by Nearby.Pulse, Broadcast.Pulse;
