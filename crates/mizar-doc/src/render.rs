@@ -392,7 +392,7 @@ pub fn source_documentation(
                         "<li><a href=\"#index-{anchor}\">{label} · {scope} · {display}</a></li>"
                     )
                     .unwrap();
-                    entry.insert((name, anchor, description));
+                    entry.insert((name, anchor, description, display));
                 }
             }
             if let Some((_, from)) = from {
@@ -470,7 +470,7 @@ pub fn source_documentation(
         // Both views number the same ordered set of paths within this declaration.
         for (position, (consumer, access, via, label)) in accesses.iter().enumerate() {
             let filter = filters.entry(*consumer).or_default();
-            let Some((_, anchor, description)) = declarations.get(origin) else {
+            let Some((_, anchor, description, _)) = declarations.get(origin) else {
                 *filter = None;
                 continue;
             };
@@ -519,11 +519,18 @@ pub fn source_documentation(
     let mut workspace_paths = BTreeMap::<_, String>::new();
     let mut entries: Vec<_> = declarations.iter().collect();
     entries.sort_by(|(_, a), (_, b)| a.0.cmp(&b.0));
-    for (origin, (name, anchor, description)) in entries {
+    for (i, &(origin, (name, anchor, description, display))) in entries.iter().enumerate() {
+        // In a links list the adjacent owner description is absent.
+        let repeated = (i > 0 && &entries[i - 1].1.0 == name)
+            || entries.get(i + 1).is_some_and(|(_, next)| &next.0 == name);
         let name = escape(name, true);
+        page.push_str("<li><a");
+        if repeated {
+            write!(page, " aria-label=\"{name} · {display}\"").unwrap();
+        }
         write!(
             page,
-            "<li><a id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · {description}"
+            " id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · {description}"
         )
         .unwrap();
         if let Some(accesses) = paths.get(origin) {
@@ -566,7 +573,7 @@ pub fn source_documentation(
         }
         let mut items = String::new();
         for (name, origin) in targets {
-            if let Some((_, anchor, description)) = declarations.get(&origin) {
+            if let Some((_, anchor, description, _)) = declarations.get(&origin) {
                 writeln!(
                     items,
                     "<li><a\n  aria-label=\"Declaration for {name}\"\n  href=\"#{anchor}\">{name}</a> · {description}</li>"
@@ -2910,6 +2917,70 @@ pub fn validate_search_assets(assets: &[(&str, &[u8])]) -> Result<(), DocBuildEr
 #[cfg(test)]
 mod source_tests {
     use super::*;
+
+    #[test]
+    fn index_links_distinguish_same_named_declarations_by_owner() {
+        use mizar_driver::cli::{CliInvocation, run_source_doc};
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("mizar-doc-owners-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='ranges'\nversion='1.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Cargo.lock"),
+            "version = 4\n[[package]]\nname='ranges'\nversion='1.0.0'\n",
+        )
+        .unwrap();
+        for module in ["ridge", "ridge'"] {
+            fs::write(
+                root.join(format!("src/{module}.miz")),
+                "private theorem Hidden: 1 = 1 proof thus 1 = 1; end;\n\
+                 public theorem Peak: 1 = 1 proof thus 1 = 1 by Hidden; end;",
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("src/valley.miz"),
+            "public theorem Brook: 1 = 1 proof thus 1 = 1; end;",
+        )
+        .unwrap();
+        let invocation = CliInvocation::parse([
+            "doc",
+            "--locked",
+            "--offline",
+            "--workspace",
+            root.to_str().unwrap(),
+        ])
+        .unwrap();
+        let path = run_source_doc(&invocation, source_documentation).unwrap();
+        let page = fs::read_to_string(path).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(!page.contains("Hidden") && !page.contains(root.to_str().unwrap()));
+        let (_, index) = page.split_once("<h2>Declaration index</h2>").unwrap();
+        let (index, body) = index.split_once("</ul>").unwrap();
+        assert_eq!(index.matches("aria-label=").count(), 2);
+        assert_eq!(index.matches(">Brook</a>").count(), 1);
+        assert_eq!(index.matches(">Peak</a>").count(), 2);
+        let mut targets = BTreeSet::new();
+        for module in ["ridge", "ridge&#39;"] {
+            let label = format!("<a aria-label=\"Peak · ranges 1.0.0 · {module}\"");
+            let (_, rest) = index.split_once(&label).unwrap();
+            let (link, _) = rest.split_once("\">Peak</a>").unwrap();
+            let (_, target) = link.split_once("href=\"#").unwrap();
+            assert!(targets.insert(target));
+            let id = format!("<div id=\"{target}\">");
+            assert_eq!(page.matches(&id).count(), 1);
+            let (_, rest) = body.split_once(&id).unwrap();
+            let (detail, _) = rest.split_once("</div>").unwrap();
+            assert!(detail.contains(&format!("Source: src/{module}.miz:2")));
+        }
+    }
 
     #[test]
     fn opaque_display_suppresses_only_enclosed_breaks_and_rules() {
