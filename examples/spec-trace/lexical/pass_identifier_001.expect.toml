@@ -1,0 +1,11 @@
+schema_version = 1
+id = "pass_identifier_001"
+kind = "pass"
+stage = "lexical"
+domain = "identifiers"
+source = "pass_identifier_001.src"
+expected_outcome = "pass"
+expected_phase = "lex"
+diagnostic_codes = []
+profiles = ["stress"]
+spec_refs = ["demo.encoding", "demo.identifier"]

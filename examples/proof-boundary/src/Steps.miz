@@ -1,0 +1,10 @@
+theorem Steps: 1 = 1
+proof
+  :: Which end closes the outer proof?
+  @trace("end; :: proof")
+  weekend: 1 = 1
+  proof
+    thus 1 = 1;
+  end;
+  thus 1 = 1 by weekend;
+end;

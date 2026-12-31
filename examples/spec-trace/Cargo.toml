@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "spec-trace"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+mizar-test = { path = "../../crates/mizar-test" }
