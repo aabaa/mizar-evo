@@ -444,6 +444,14 @@ anywhere in a candidate `SetComprehension` subtree rejects that link while
 leaving independently valid bindings intact. The exact module and test metrics
 and verification record are owned by the central contract.
 
+### Template parameter navigation
+
+`TemplateTypeParameterSourceCollector::navigation_at` requires a source-bound
+arena. A cursor inside the binder or a linked generator identifier selects one
+binding ID and returns its binder and ordered uses in original byte ranges.
+Missing or inexact mappings and ambiguous owners yield no result. Other roles,
+including template loci, stay outside this lookup.
+
 ## Resolver Task 277R2 Fraenkel Generator-Variable Identity
 
 The canonical [Task 277R2 contract](../../task_contracts/en/RESOLVE-FRAENKEL-GENERATOR-VAR-277R2.md)

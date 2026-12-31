@@ -8210,6 +8210,82 @@ fn source_theorem_module_summary_candidate_refuses_missing_or_unsupported_inputs
 }
 
 #[test]
+fn variable_uses_keep_their_original_declaration_across_sibling_blocks() {
+    use crate::names::{
+        SourceVariableBindingKind as Binding, SourceVariableReferenceKind,
+        SourceVariableScopeError, SourceVariableScopeInput, SourceVariableScopeResolver,
+    };
+
+    let text = "theorem Pivot: for pivot being object holds pivot = pivot
+proof
+  let pivot be object;
+  now let pivot be set; thus pivot = pivot; end;
+  now thus pivot = pivot; end;
+  now let pivot be set; thus pivot = pivot; end;
+  thus thesis;
+end;";
+    let (ast, module, _, symbols, source) = parsed_private_theorem_fixture(text);
+    let scope = SourceVariableScopeResolver::resolve_occurrences(SourceVariableScopeInput::new(
+        &ast, &module, &symbols,
+    ))
+    .unwrap();
+    assert_eq!(scope.source_id(), source.source_id());
+    assert_eq!(scope.module_id(), source.module());
+
+    // Number the written sites independently of the resolver's node and binding IDs.
+    let sites = text
+        .match_indices("pivot")
+        .map(|(start, name)| range(ast.source_id, start, start + name.len()))
+        .collect::<Vec<_>>();
+    let original = |node, span, site: usize| {
+        assert_eq!(span, sites[site]);
+        let id = source.resolved_node_for(node).unwrap();
+        let origin = source.arena().node(id).unwrap().origin();
+        assert_eq!(origin.source_id(), ast.source_id);
+        assert_eq!(origin.module_id(), &module);
+        assert_eq!(origin.anchor(), &SourceAnchor::Range(sites[site]));
+        assert!(!origin.is_recovered());
+        ast.node_view(node).unwrap()
+    };
+    let [quantified, outer, first, last] = scope.bindings() else {
+        panic!("expected a quantifier and three local declarations")
+    };
+    assert_eq!(scope.references().len(), 8);
+    for (binding, kind, declaration, uses) in [
+        (quantified, Binding::Quantifier, 0, [1, 2]),
+        (outer, Binding::Let, 3, [7, 8]),
+        (first, Binding::Let, 4, [5, 6]),
+        (last, Binding::Let, 9, [10, 11]),
+    ] {
+        assert_eq!(binding.kind(), kind);
+        let token = original(binding.node(), binding.range(), declaration);
+        assert_eq!(token.as_token().unwrap().text.as_ref(), "pivot");
+        let mut references = scope
+            .references()
+            .iter()
+            .filter(|reference| reference.binding() == binding.id());
+        for site in uses {
+            let reference = references.next().unwrap();
+            assert_eq!(&scope.bindings()[reference.binding().index()], binding);
+            assert_eq!(reference.kind(), SourceVariableReferenceKind::Term);
+            let term = original(reference.node(), reference.range(), site);
+            assert_eq!(term.kind(), &SurfaceNodeKind::TermReference);
+        }
+        assert!(references.next().is_none());
+    }
+
+    // Neither sibling nor the theorem quantifier can supply the middle block's uses.
+    let missing = text.replacen("let pivot", "let other", 1);
+    let (ast, module, _, symbols, _) = parsed_private_theorem_fixture(&missing);
+    assert_eq!(
+        SourceVariableScopeResolver::resolve_occurrences(SourceVariableScopeInput::new(
+            &ast, &module, &symbols,
+        )),
+        Err(SourceVariableScopeError::UnresolvedReference)
+    );
+}
+
+#[test]
 fn source_proof_occurrence_validation_preserves_real_rows_and_inputs() {
     use crate::names::{
         SourceVariableBindingKind, SourceVariableScopeInput, SourceVariableScopeResolver,
@@ -9782,6 +9858,116 @@ fn algorithm_ordinary_occurrences_reject_source_recovery_and_missing_write_token
         assert_eq!((changed, collected, changed_arena), changed_before);
     }
     assert_eq!((ast, env, arena), before);
+}
+
+#[test]
+fn binder_candidates_and_constructor_formals_keep_original_sites() {
+    use crate::names::{
+        SourceFunctionBinderPosition, SourceVariableBindingKind, SourceVariableScopeError,
+        SourceVariableScopeInput, SourceVariableScopeResolver,
+    };
+    use crate::symbols::{source_constructor_formals, source_function_binder_candidates};
+
+    let text = "definition let T be type; let a be T; let z be object;
+        private struct Spindle[T,z,a] where field axle -> set; end; end;
+        reserve a,z for set;
+        theorem Twists: (z,a) |-> a = (a,z) |-> a;";
+    let (ast, module, _, symbols, source) = parsed_private_theorem_fixture(text);
+    let original = |site: &str| {
+        let start = text.find(site).unwrap();
+        let token = ast
+            .node_views()
+            .find(|node| node.range().start == start && node.as_token().is_some())
+            .unwrap();
+        source.resolved_node_for(token.id()).unwrap()
+    };
+    let owner = symbols
+        .symbols()
+        .iter()
+        .find(|entry| entry.kind() == SymbolKind::Structure)
+        .unwrap();
+    let structure = ast
+        .node_views()
+        .find(|node| node.kind() == &SurfaceNodeKind::StructureDefinition)
+        .unwrap();
+    assert_eq!(
+        owner.origin().anchor(),
+        &SourceAnchor::Range(structure.range())
+    );
+    let ty = original("T be type");
+    assert_eq!(
+        source_constructor_formals(&source, &symbols, owner.symbol()).unwrap(),
+        [
+            (ty, None),
+            (original("z be object"), Some(original("object;"))),
+            (original("a be T"), Some(ty)),
+        ]
+    );
+    let theorem = symbols
+        .symbols()
+        .iter()
+        .find(|entry| entry.kind() == SymbolKind::Theorem)
+        .unwrap();
+    assert!(source_constructor_formals(&source, &symbols, theorem.symbol()).is_err());
+
+    let candidates = source_function_binder_candidates(&source, &symbols).unwrap();
+    assert_eq!(candidates.len(), 2);
+    let scope = SourceVariableScopeResolver::resolve_occurrences(SourceVariableScopeInput::new(
+        &ast, &module, &symbols,
+    ))
+    .unwrap();
+    assert_eq!(scope.function_binders(), candidates);
+    let [left, right] = scope.references() else {
+        panic!("expected both bodies")
+    };
+    assert_ne!(left.binding(), right.binding());
+    for (candidate, reference, site, index) in [
+        (&candidates[0], left, "(z,a) |-> a", 1),
+        (&candidates[1], right, "(a,z) |-> a", 0),
+    ] {
+        let root = ast.node_view(candidate.node()).unwrap();
+        assert_eq!(root.kind(), &SurfaceNodeKind::BinderExpression);
+        assert_eq!(root.range().start, text.find(site).unwrap());
+        assert_eq!(
+            candidate.position(),
+            &SourceFunctionBinderPosition::Mathematical
+        );
+        let [_, first, _, second, _, _, body] = root.children() else {
+            panic!("expected a two-head binder")
+        };
+        assert_eq!(candidate.heads(), [*first, *second]);
+        assert_eq!(candidate.body(), *body);
+        let binding = &scope.bindings()[reference.binding().index()];
+        assert_eq!(binding.kind(), SourceVariableBindingKind::FunctionBinder);
+        assert_eq!(binding.node(), candidate.heads()[index]);
+        assert_eq!(reference.scope(), binding.scope());
+        assert_ne!(binding.scope(), candidate.incoming_scope());
+        let (outer, _) = binding.function_binder_source().unwrap();
+        let reserve = &scope.bindings()[outer.index()];
+        assert_eq!(reserve.kind(), SourceVariableBindingKind::Reserve);
+        assert_eq!(reserve.scope(), candidate.incoming_scope());
+        assert_eq!(
+            source.resolved_node_for(reserve.node()),
+            Some(original("a,z for set"))
+        );
+        assert_eq!(reference.range(), ast.node_view(*body).unwrap().range());
+    }
+
+    // The constructor's same-spelled formals cannot supply outer head types.
+    let unreserved = text.replace("reserve a,z for set;", "");
+    let (ast, module, _, symbols, source) = parsed_private_theorem_fixture(&unreserved);
+    assert_eq!(
+        source_function_binder_candidates(&source, &symbols)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        SourceVariableScopeResolver::resolve_occurrences(SourceVariableScopeInput::new(
+            &ast, &module, &symbols,
+        )),
+        Err(SourceVariableScopeError::UnresolvedReference)
+    );
 }
 
 #[test]
