@@ -244,12 +244,11 @@ pub fn build_test_plan(config: &DiscoveryConfig) -> Result<TestPlan, HarnessErro
         &invalid_expectation_paths(&diagnostics),
     ));
 
+    let workspace_root = &config.workspace_root;
     let base_invalid_expectation_paths = invalid_expectation_paths(&diagnostics);
     let base_coverage_evidence = coverage_evidence(
-        &config.workspace_root,
         &manifest,
-        &all_cases,
-        &base_invalid_expectation_paths,
+        coverage_cases(workspace_root, &all_cases, &base_invalid_expectation_paths),
     );
     let base_coverage_report = manifest.coverage_report(
         &base_coverage_evidence,
@@ -257,19 +256,15 @@ pub fn build_test_plan(config: &DiscoveryConfig) -> Result<TestPlan, HarnessErro
         architecture22_matrix_report(&all_cases, &base_invalid_expectation_paths),
     );
     diagnostics.extend(validate_stage_prerequisite_links(
-        &config.workspace_root,
         &manifest,
-        &all_cases,
-        &base_invalid_expectation_paths,
+        coverage_cases(workspace_root, &all_cases, &base_invalid_expectation_paths),
         &base_coverage_report,
     ));
 
     let invalid_expectation_paths = invalid_expectation_paths(&diagnostics);
     let coverage_evidence = coverage_evidence(
-        &config.workspace_root,
         &manifest,
-        &all_cases,
-        &invalid_expectation_paths,
+        coverage_cases(workspace_root, &all_cases, &invalid_expectation_paths),
     );
     let coverage_report = manifest.coverage_report(
         &coverage_evidence,
@@ -504,23 +499,28 @@ fn fail_soundness_bookkeeping_is_active(manifest: &TraceManifest, cases: &[TestC
         .any(|case| required_soundness_case_for(&case.expectation).is_some())
 }
 
-fn validate_stage_prerequisite_links(
+fn coverage_cases<'a>(
     workspace_root: &Path,
-    manifest: &TraceManifest,
-    cases: &[TestCase],
+    cases: &'a [TestCase],
     invalid_expectation_paths: &BTreeSet<PathBuf>,
+) -> impl Iterator<Item = (&'a TestCase, PathBuf)> {
+    cases.iter().filter_map(move |case| {
+        if invalid_expectation_paths.contains(&case.expectation_path) {
+            return None;
+        }
+        let relative_path = case.expectation_path.strip_prefix(workspace_root).ok()?;
+        Some((case, relative_path.to_path_buf()))
+    })
+}
+
+fn validate_stage_prerequisite_links<'a>(
+    manifest: &TraceManifest,
+    cases: impl Iterator<Item = (&'a TestCase, PathBuf)>,
     report: &CoverageReport,
 ) -> Vec<ValidationDiagnostic> {
     let requirements = manifest.by_id();
     let mut diagnostics = Vec::new();
-    for case in cases {
-        if invalid_expectation_paths.contains(&case.expectation_path) {
-            continue;
-        }
-        let Ok(relative_path) = case.expectation_path.strip_prefix(workspace_root) else {
-            continue;
-        };
-        let relative_path = relative_path.to_path_buf();
+    for (case, relative_path) in cases {
         for spec_ref in &case.expectation.spec_refs {
             let Some(requirement) = requirements.get(spec_ref) else {
                 continue;
@@ -574,22 +574,13 @@ fn invalid_expectation_paths(diagnostics: &[ValidationDiagnostic]) -> BTreeSet<P
         .collect()
 }
 
-fn coverage_evidence(
-    workspace_root: &Path,
+fn coverage_evidence<'a>(
     manifest: &TraceManifest,
-    cases: &[TestCase],
-    invalid_expectation_paths: &BTreeSet<PathBuf>,
+    cases: impl Iterator<Item = (&'a TestCase, PathBuf)>,
 ) -> Vec<CoverageEvidence> {
     let requirements = manifest.by_id();
     let mut evidence = Vec::new();
-    for case in cases {
-        if invalid_expectation_paths.contains(&case.expectation_path) {
-            continue;
-        }
-        let Ok(relative_path) = case.expectation_path.strip_prefix(workspace_root) else {
-            continue;
-        };
-        let relative_path = relative_path.to_path_buf();
+    for (case, relative_path) in cases {
         for spec_ref in &case.expectation.spec_refs {
             let Some(requirement) = requirements.get(spec_ref) else {
                 continue;
@@ -713,7 +704,7 @@ fn validate_coverage_report(
             ));
         }
         if !requirement.missing_shapes.is_empty()
-            && missing_coverage_is_error(validation_mode, requirement)
+            && coverage_issue_is_error(validation_mode, requirement)
         {
             diagnostics.push(ValidationDiagnostic::error(
                 manifest_path,
@@ -742,7 +733,7 @@ fn status_drift_diagnostic(
         requirement.stored_status.as_str(),
         requirement.computed_status.as_str()
     );
-    if status_drift_is_error(validation_mode, requirement) {
+    if coverage_issue_is_error(validation_mode, requirement) {
         ValidationDiagnostic::error(
             manifest_path,
             "traceability",
@@ -761,27 +752,7 @@ fn status_drift_diagnostic(
     }
 }
 
-fn status_drift_is_error(
-    validation_mode: ValidationMode,
-    requirement: &RequirementCoverage,
-) -> bool {
-    match validation_mode {
-        ValidationMode::Metadata => false,
-        ValidationMode::Development => matches!(
-            requirement.stored_status,
-            RequirementStatus::Covered | RequirementStatus::Partial
-        ),
-        ValidationMode::Release => {
-            requirement.required
-                && !matches!(
-                    requirement.stored_status,
-                    RequirementStatus::Deferred | RequirementStatus::Obsolete
-                )
-        }
-    }
-}
-
-fn missing_coverage_is_error(
+fn coverage_issue_is_error(
     validation_mode: ValidationMode,
     requirement: &RequirementCoverage,
 ) -> bool {
