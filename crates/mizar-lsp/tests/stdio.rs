@@ -3440,6 +3440,167 @@ public lemma Arc: {n} = {n} proof thus {n} = {n}; end;
 }
 
 #[test]
+fn offline_doc_counts_versioned_originals_once_across_direct_and_forwarded_imports() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-survey-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    // Keep both locked orbit dependencies identical to the file-index fixture.
+    let via = " (re-export via portal)";
+    let versions = [
+        (
+            "old",
+            1,
+            &[
+                ("survey", "Dawn", ""),
+                ("survey", "East", via),
+                ("watch", "Direct", ""),
+                ("watch", "Relay", via),
+            ][..],
+        ),
+        (
+            "new",
+            2,
+            &[("survey", "Dusk", ""), ("survey", "West", via)][..],
+        ),
+    ];
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "sky",
+            0,
+            "[workspace]\nexclude=['old','new']\n[dependencies]\nearly={package='orbit',path='old'}\nlate={package='orbit',path='new'}",
+        ),
+        ("old", "orbit", 1, ""),
+        ("new", "orbit", 2, ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    let lock = "version = 4\n[[package]]\nname='orbit'\nversion='1.0.0'\n[[package]]\nname='orbit'\nversion='2.0.0'\n[[package]]\nname='sky'\nversion='0.0.0'\ndependencies=['orbit 1.0.0','orbit 2.0.0']\n";
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
+    for (dir, n, _) in versions {
+        let src = root.join(dir).join("src");
+        fs::write(src.join("portal.miz"), "import .sky as S; export S;").unwrap();
+        fs::write(
+            src.join("sky.miz"),
+            format!(
+                "::: Private note
+private theorem Veil: {n} = {n} proof thus {n} = {n}; end;
+::: See `Arc`.
+:::
+:::   ```
+:::   orbit
+::: \tstep < {n}
+:::   ```
+public theorem Zenith: {n} = {n} proof thus {n} = {n} by Veil; end;
+::: Detached note
+:: interruption
+public lemma Arc: {n} = {n} proof thus {n} = {n}; end;
+"
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(
+        root.join("src/survey.miz"),
+        "import early.sky as Dawn, early.portal as East, late.sky as Dusk, late.portal as West;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/watch.miz"),
+        "import early.sky as Direct, early.portal as Relay;",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let section =
+        |start: &str, end: &str| page.split_once(start).unwrap().1.split_once(end).unwrap().0;
+    let external = section("<h2>External declarations</h2>", "</nav>");
+    assert_eq!(external.matches("<summary>").count(), 2);
+    assert_eq!(page.matches("Source descriptions").count(), 2);
+    assert_eq!(page.matches("<div id=\"source-").count(), 4);
+    let index = section("<h2>Declaration index</h2>", "</ul>");
+    assert_eq!(index.matches("<li>").count(), 4);
+    for (dir, n, paths) in versions {
+        let owner = format!("orbit {n}.0.0 · sky");
+        let file = format!("{dir}/src/sky.miz");
+        let group = section(&format!("<summary>{owner}</summary>"), "</details>");
+        assert!(group.contains("Present: 1 · Empty: 0 · Missing: 1 · Unknown: 0"));
+        assert_eq!(group.matches("<li>").count(), 2);
+        let guide = section(&format!("<summary>{owner} · {file}</summary>"), "</ol>");
+        let [(_, zenith), (arc_id, arc)] = [
+            ("theorem", "Zenith", 9, "Present"),
+            ("lemma", "Arc", 12, "Missing"),
+        ]
+        .map(|(kind, name, line, status)| {
+            let (before, _) = group.split_once(&format!("\">{kind} {name}</a> · {status}</li>")).unwrap();
+            let (_, id) = before.rsplit_once("href=\"#").unwrap();
+            assert!(guide.contains(&format!(
+                "href=\"#{id}\">{kind} {name}</a> · <a href=\"#location-{id}\">{line}:8</a>"
+            )));
+            let (_, entry) = index.split_once(&format!(
+                "id=\"index-{id}\" href=\"#{id}\">{name}</a> · {kind} · {owner} · {file}:{line}"
+            )).unwrap();
+            let (entry, _) = entry.split_once("</li>").unwrap();
+            assert_eq!(entry.matches("<br>In ").count(), paths.len());
+            for &(consumer, alias, via) in paths {
+                let route = format!("href=\"#{id}\">{alias}.{name}</a>{via} · ");
+                let imports = section(&format!("<summary>Imports in {consumer}</summary>"), "</details>");
+                let ambiguity = if consumer == "survey" { " (ambiguous name)" } else { "" };
+                assert!(imports.contains(&format!("<dt>{name}{ambiguity}</dt>")));
+                let (before, _) = imports.split_once(&format!("\" {route}")).unwrap();
+                let (_, access) = before.rsplit_once("id=\"").unwrap();
+                assert!(entry.contains(&format!(
+                    "In {consumer}: <a {route}<a href=\"#{access}\">Imports in {consumer}</a>"
+                )));
+                assert!(page.contains(&format!(
+                    "href=\"#{access}\">{consumer}: {alias}.{name}</a>{via}</li>"
+                )));
+                assert!(page.contains(&format!("href=\"../{file}\">{alias}.{name}</a> from {owner}")));
+            }
+            let detail = section(&format!("<div id=\"{id}\">"), "</div>");
+            assert!(detail.contains(&format!(
+                "id=\"location-{id}\"><summary>Original declaration · {owner} · {file}:{line}:8</summary><pre><code>{kind} {name}: {n} = {n}</code>"
+            )));
+            (id, detail)
+        });
+        assert!(!arc.contains("<blockquote>"));
+        assert!(zenith.contains(&format!(
+            "<blockquote><p>See <a href=\"../{file}\"><code>Arc</code></a>.</p>\n\
+             <pre><code>orbit\n  step &lt; {n}\n</code></pre>"
+        )));
+        assert!(zenith.contains(&format!(
+            "href=\"#{arc_id}\">Arc</a> · lemma · {owner} · {file}:12"
+        )));
+    }
+    for link in page.split("href=\"#").skip(1) {
+        let (id, _) = link.split_once('"').unwrap();
+        assert_eq!(page.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
+    }
+    for hidden in [
+        "Veil",
+        "Private note",
+        "Detached note",
+        "interruption",
+        "proof",
+        "portal.miz",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_keeps_interrupted_preview_at_its_original_crlf_location() {
     let (root, lock, _) = comment_workspace();
     let raw = "\u{feff}private lemma Secret: 1 = 1 proof thus 1 = 1; end;\r\n\
