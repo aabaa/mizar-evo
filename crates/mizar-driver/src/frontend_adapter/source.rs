@@ -2330,9 +2330,10 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
     /// Acquires provisional lexical ordering without publishing source or phase outputs.
     pub(crate) fn discover_import_overlay(
         self,
+        missing_import: &mut Option<(mizar_build::module_index::ModuleId, String)>,
     ) -> Option<mizar_build::task_graph::ModuleDependencyOverlay> {
         use mizar_build::{
-            module_index::{ModuleId, ModuleIndexLocation},
+            module_index::{ModuleId, ModuleIndexLocation, NamespaceRoot, PackageIndexSource},
             planner::PackagePlanSource,
             task_graph::{ModuleDependencyCoverage, ModuleDependencyEdge, ModuleDependencyKind},
         };
@@ -2345,7 +2346,7 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
             span_bridge::SpanBridge,
         };
         use mizar_resolve::{
-            imports::{ImportPathCandidate, ImportPathResolver},
+            imports::{ImportPathCandidate, ImportPathFailureClass, ImportPathResolver},
             module_index::ModuleIndexInput,
         };
         use mizar_session::{
@@ -2460,7 +2461,43 @@ impl<'a> crate::registry::SourceLoadInputs<'a> {
                 })?;
             let resolution = ImportPathResolver::new(index)
                 .resolve(&index.resolver_module_id(&entry.module), &candidates);
-            if !resolution.unresolved().is_empty() {
+            if let Some(failure) = resolution.unresolved().first() {
+                // Only a matched, declared workspace dependency has a known placement.
+                let partial = failure.partial()?;
+                let target = partial.package()?;
+                let path = partial.remaining_components();
+                if failure.class() == ImportPathFailureClass::UnknownModule
+                    && partial.namespace_root() == Some(NamespaceRoot::PackageName)
+                    && !path.is_empty()
+                    && index
+                        .package(&entry.package_id)
+                        .ok()?
+                        .dependencies
+                        .contains(target)
+                    && let PackageIndexSource::Workspace {
+                        source_root: target_root,
+                        ..
+                    } = &index.package(target).ok()?.source
+                {
+                    let range = failure.branch_member_range().unwrap_or(failure.range());
+                    let start = loaded.line_map.line_column_range(range).ok()?.start;
+                    *missing_import = Some((
+                        entry.module.clone(),
+                        format!(
+                            " ({source_root}/{source_relative_path}:{}:{}) import `{}`. \
+                             Namespace root `{}` resolved to workspace package `{}`. \
+                             Expected `{target_root}/{}.miz`. The module index has no entry for `{}:{}`.",
+                            start.line,
+                            start.column,
+                            failure.spelling(),
+                            partial.matched_prefix().join("."),
+                            target.as_str(),
+                            path.join("/"),
+                            target.as_str(),
+                            path.join("."),
+                        ),
+                    ));
+                }
                 return None;
             }
             for import in resolution.resolved() {
