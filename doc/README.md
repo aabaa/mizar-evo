@@ -13,6 +13,8 @@
 | Read saved SemVer and dependency reports offline | [jq example for Cargo Mizar](../examples/analysis.jq) |
 | Compare saved reports before and after a repair | [Offline Python example](../examples/analysis_before_after.py) |
 | Find direct and indirect consumers of a versioned module | [Query a saved deps graph offline](../examples/analysis_consumers.py) |
+| Locate an owned module by its full key | [Check a saved deps report against local source](../crates/mizar-build/examples/module_source.rs) |
+| Find selected modules an edit might affect | [Look up an original file URI in a saved graph](../examples/uri_impact.py) |
 | Compare workspace and package diagnostics offline | [Which member failed?](../examples/selected-diagnostics/README.md) |
 | Find implementation status | [Design index](design/README.md) · [Task roadmap](design/todo.md) |
 | Explore library sources | [Base and Stdlib](https://github.com/aabaa/mizar-evo-base) · [MML](https://github.com/aabaa/mizar-evo-mml) |
