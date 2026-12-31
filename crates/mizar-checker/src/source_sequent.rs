@@ -5971,6 +5971,56 @@ mod quantified_groups {
         );
     }
 
+    // EN 20.1.3–4. A const can supply the value, but only the var can receive it.
+    #[test]
+    fn set_algorithm_local_assignment() {
+        let text = "definition let x be set;
+            algorithm copy_set(x) -> set do
+                const saved := x;
+                var slot := x;
+                slot := saved;
+                return slot;
+            end; end;";
+        let graph = load(text).unwrap();
+        let (typed, origins) = check_module_set_algorithm(&graph).unwrap();
+        let root = typed.root().unwrap();
+        assert_eq!(origins.len(), 1);
+        assert_eq!(origins[&root].module(), graph.entry());
+        assert_eq!(
+            typed.node(root).unwrap().resolved_node,
+            Some(graph.declaration(&origins[&root]).unwrap())
+        );
+        let children = |id, kind: &str| {
+            let node = typed.node(id).unwrap();
+            assert_eq!(node.kind.as_str(), kind);
+            assert_eq!(node.typing, crate::typed_ast::TypingState::Successful);
+            node.children.as_slice()
+        };
+        let &[input, result, body] = children(root, "algorithm") else {
+            panic!("expected parameter, result and body");
+        };
+        assert!(children(input, "parameter").is_empty());
+        assert!(children(result, "result").is_empty());
+        let &[saved, slot, write, ret] = children(body, "body") else {
+            panic!("expected two declarations, assignment and return");
+        };
+        for init in [children(saved, "local:const"), children(slot, "local:var")] {
+            assert_eq!(children(init[0], "read"), [input]);
+        }
+        let &[target, value] = children(write, "assign") else {
+            panic!("expected destination and value");
+        };
+        assert_eq!(target, slot);
+        assert_eq!(children(value, "read"), [saved]);
+        assert_eq!(children(children(ret, "return")[0], "read"), [slot]);
+
+        let invalid = load(&text.replace("slot := saved", "saved := saved")).unwrap();
+        assert_eq!(
+            check_module_set_algorithm(&invalid).unwrap_err(),
+            "algorithms.unsupported_source_types"
+        );
+    }
+
     #[test]
     fn checkpoint_set_groups() {
         let text = "import .laws; definition let t be set; algorithm relay(t) -> set do

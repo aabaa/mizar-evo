@@ -3517,6 +3517,78 @@ mod tests {
     }
 
     #[test]
+    fn same_module_distinguishes_disk_read_buffer_syntax_and_stale_version_stop() {
+        let fixture = PackageFixture::new();
+        let path = "src/seedbed.miz";
+        let saved = "reserve seedling for set;";
+        let edit = "reserve seedling for set";
+        fixture.write(path, saved);
+        let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
+        let ids = InMemorySessionIdAllocator::new();
+        let disk = frontend.run(fixture.request(path), &ids).unwrap();
+        assert_eq!(disk.source.origin, SourceOrigin::Disk);
+        assert_eq!(disk.source.file_path, fixture.path(path));
+        assert_eq!(disk.source.source_text.as_ref(), saved);
+        assert!(disk.ast.is_some());
+        assert!(disk.diagnostics.is_empty());
+
+        let uri = format!("file://{}", fixture.path(path).display());
+        let current = fixture.open_buffer_request(path, &uri, 7, 7, edit);
+        let buffer = frontend.run(current, &ids).unwrap();
+        assert_eq!(buffer.source.package_id, disk.source.package_id);
+        assert_eq!(buffer.source.module_path, disk.source.module_path);
+        assert_eq!(buffer.source.normalized_path, disk.source.normalized_path);
+        assert_eq!(
+            buffer.source.origin,
+            SourceOrigin::OpenBuffer { version: 7 }
+        );
+        assert_eq!(buffer.source.source_text.as_ref(), edit);
+        assert_ne!(buffer.source.source_id, disk.source.source_id);
+        assert_eq!(buffer.ast.unwrap().source_id, buffer.source.source_id);
+        let [syntax] = buffer.diagnostics.as_slice() else {
+            panic!(
+                "expected one syntax diagnostic, got {:?}",
+                buffer.diagnostics
+            );
+        };
+        assert_eq!(syntax.class, DiagnosticClass::Syntax);
+        assert_eq!(
+            syntax.code,
+            DiagnosticCode::Syntax("missing_semicolon".into())
+        );
+        assert_eq!(
+            syntax.location,
+            DiagnosticLocation::SourceRange(SourceRange {
+                source_id: buffer.source.source_id,
+                start: edit.len(),
+                end: edit.len(),
+            })
+        );
+
+        let stale = fixture.open_buffer_request(path, &uri, 8, 7, edit);
+        let mut phases = Vec::new();
+        let error = frontend
+            .run_observed(stale, &ids, Some(&mut |phase, _| phases.push(phase)))
+            .unwrap_err();
+        assert_eq!(phases, ["source_load"]);
+        let FrontendError::SourceLoad { source, diagnostic } = error else {
+            panic!("expected the version check to stop loading");
+        };
+        assert_eq!(
+            *source,
+            SourceLoadError::StaleLspDocumentVersion {
+                expected: 8,
+                actual: 7,
+            }
+        );
+        assert_eq!(diagnostic.class, DiagnosticClass::SourceLoad);
+        assert_eq!(
+            diagnostic.location,
+            DiagnosticLocation::SourceLoad(SourceLoadLocation::OpenBuffer { uri })
+        );
+    }
+
+    #[test]
     fn loaded_frontend_preserves_full_output_after_source_file_is_deleted() {
         let fixture = PackageFixture::new();
         let frontend = frontend_for_fixture(&fixture, MizarParserSeam);
