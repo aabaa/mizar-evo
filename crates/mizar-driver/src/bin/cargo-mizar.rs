@@ -103,11 +103,26 @@ fn main() -> ExitCode {
         return ExitCode::from(CliExitCode::UnavailableOwner.process_code() as u8);
     }
     let tool = TOOLS.iter().find(|(name, _)| *name == command);
+    let deps = matches!(command, "deps" | "deps-check");
+    let analysis = deps || command == "semver-check";
     let list = command == "--help" && args.len() == 0;
     if list || tool.is_some() && args.clone().eq([Some("--help")]) {
         if list {
             println!("{USAGE}");
             println!("  cargo mizar doc [--locked] [--offline]");
+            println!("    Run from a Mizar package root with Cargo.lock.");
+            println!("    On success, open index.html at the printed path.");
+            println!("    If told the path already exists, inspect it and move it aside.");
+            println!("    For other failures, fix the reported error.");
+            println!("\nWorkspace selection");
+            println!("  The current directory must be the workspace root with Cargo.toml");
+            println!("  and Cargo.lock. From a member, change to the root first.");
+            println!("  --workspace does not search parent directories.");
+            println!("  check, verify, diagnostics, build, watch and fmt --check select");
+            println!("  all Mizar members by default or with --workspace. Cargo's");
+            println!("  default-members setting does not limit this selection.");
+            println!("  --package NAME selects one Mizar member by exact name. clean requires it.");
+            println!("  doc targets the root package only and requires a Mizar package there.\n");
         }
         println!("Analysis and refinement (invalid usage exits 2):");
         for (name, flags) in TOOLS {
@@ -130,17 +145,16 @@ fn main() -> ExitCode {
             }
             println!();
         }
-        let deps = matches!(command, "deps" | "deps-check");
-        let analysis = deps || command == "semver-check";
         if list || analysis {
             println!("\nRead-only analysis");
             println!("  Run at the workspace root with a Mizar package and Cargo.lock.");
+            println!("  Analysis starts from the root package only.");
             println!("  Missing Cargo.lock makes analysis unavailable (exit 3).");
             println!("  With Cargo.lock present, analysis errors exit 1.");
         }
         if list || deps {
             println!("\nDependency analysis");
-            println!("  Select all package modules with --all (default) or one owned source");
+            println!("  Select all root package modules with --all (default) or one owned source");
             println!("  with --file. Analysis follows dependencies from those modules.");
             println!("  A null footprint metric means unavailable. It neither indicates");
             println!("  zero nor causes analysis to fail.");
@@ -238,8 +252,7 @@ fn main() -> ExitCode {
         return usage();
     }
 
-    if matches!(command, "deps" | "deps-check" | "semver-check") && Path::new("Cargo.lock").exists()
-    {
+    if analysis && Path::new("Cargo.lock").exists() {
         let result = (|| -> AnalysisResult<Value> {
             let root = env::current_dir()?;
             let graph =
@@ -269,7 +282,9 @@ fn main() -> ExitCode {
                 report["baseline"].as_str().unwrap(),
                 report["candidate"].as_str().unwrap()
             );
-            if report["required_bump"] == "none" {
+            let required = report["required_bump"].as_str().unwrap();
+            let changes = report["changes"].as_array().unwrap();
+            if required == "none" {
                 println!("no MAJOR/MINOR bump required");
             } else {
                 let status = if report["sufficient"] == true {
@@ -278,12 +293,11 @@ fn main() -> ExitCode {
                     "insufficient"
                 };
                 println!(
-                    "required {}, minimum {} (declared bump {status})",
-                    report["required_bump"].as_str().unwrap(),
+                    "required {required}, minimum {} (declared bump {status})",
                     report["minimum_version"].as_str().unwrap()
                 );
             }
-            for change in report["changes"].as_array().unwrap() {
+            for change in changes {
                 println!(
                     "{} {} {} (requires {})",
                     change["code"].as_str().unwrap(),
@@ -291,6 +305,20 @@ fn main() -> ExitCode {
                     change["element"].as_str().unwrap(),
                     change["bump"].as_str().unwrap()
                 );
+            }
+            if required != "none" {
+                eprintln!("Changes requiring the {required} bump:");
+                for change in changes {
+                    // W0304 reports a shortfall against the requirement it repeats.
+                    if change["bump"] == required && change["code"] != "W0304" {
+                        eprintln!(
+                            "  {}: {} was {}",
+                            change["code"].as_str().unwrap(),
+                            change["element"].as_str().unwrap(),
+                            change["change"].as_str().unwrap()
+                        );
+                    }
+                }
             }
         } else {
             if report["policy_active"] == false {
@@ -418,10 +446,16 @@ fn main() -> ExitCode {
             std::thread::sleep(std::time::Duration::from_millis(250));
             continue;
         }
+        let mut targets = None;
         let result = match &before {
             _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
             Some(Err(error) | Ok((_, Err(error)))) => Err(error.clone().into()),
-            _ => dispatch(if watch { "check" } else { command }, package, json),
+            _ => dispatch(
+                if watch { "check" } else { command },
+                package,
+                json,
+                &mut targets,
+            ),
         };
         if watch && before != Some(observe()) {
             continue;
@@ -472,6 +506,14 @@ fn main() -> ExitCode {
         let mut sequents = Vec::new();
         let mut summaries = Vec::new();
         if let Ok(claims) = &result {
+            if let Some(targets) = &targets {
+                let mode = match (workspace, package) {
+                    (true, _) => "--workspace",
+                    (_, Some(_)) => "--package",
+                    _ => "default",
+                };
+                eprintln!("cargo mizar: selected ({mode}): {targets}");
+            }
             for (package, claim) in claims {
                 let closure = claim.record();
                 for decision in &closure.decisions {
@@ -513,6 +555,11 @@ fn main() -> ExitCode {
             println!("{status}");
         } else if let Err(error) = &result {
             eprintln!("cargo mizar: {error}");
+            if targets.is_none() && (tool.is_none() || analysis) {
+                eprintln!(
+                    "cargo mizar: run from the workspace root with Cargo.toml and Cargo.lock"
+                );
+            }
         } else if !summaries.is_empty() {
             let action = if watch { "check" } else { command };
             eprintln!("cargo mizar: {action} passed ({})", summaries.join(", "));
@@ -1335,20 +1382,51 @@ fn sequent_method_requires_matching_decision_and_refutation() {
     assert_eq!(sequent_method("independent", "dependency", None), None);
 }
 
+const WORKSPACE_NOTE: &str = "Workspace loading is locked and offline. Check the manifest, lockfile and local dependency availability.";
+
 fn dispatch(
     command: &str,
     package: Option<&str>,
     json: bool,
+    targets: &mut Option<String>,
 ) -> Result<Vec<(String, EvaluatedClaimClosure)>, Box<dyn std::error::Error>> {
     let root = env::current_dir()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
     let toolchain = env!("CARGO_PKG_VERSION").parse()?;
-    let inputs = default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
-    let selection = LockedWorkspace::read(&workspace, package)?;
+    // Select context at the failing operation. Keep it with the error so a
+    // later freshness refusal also discards the note.
+    let explain = |mut reason: String, context: &str| {
+        if command == "build" && !json {
+            reason.push_str("\nnote: ");
+            reason.push_str(context);
+        }
+        reason
+    };
+    let inputs = default_runtime_hash(&root, None).ok_or_else(|| {
+        explain(
+            "expected Cargo.toml and Cargo.lock".into(),
+            "Check that the workspace root contains readable, regular Cargo.toml and Cargo.lock files.",
+        )
+    })?;
+    let selection = LockedWorkspace::read(&workspace, package)
+        .map_err(|error| explain(error, WORKSPACE_NOTE))?;
     let packages = selection.packages();
     let members = selection.members().collect::<Vec<_>>();
+    if !json {
+        *targets = Some(
+            members
+                .iter()
+                .map(|(key, _, _)| format!("{}@{}", key.name, key.version))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
     if members.is_empty() || package.is_some() && members.len() != 1 {
-        return Err("expected a matching Mizar workspace member".into());
+        return Err(explain(
+            "expected a matching Mizar workspace member".into(),
+            "Check the Mizar workspace members in Cargo.toml and the exact package name if specified.",
+        )
+        .into());
     }
 
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -1360,8 +1438,12 @@ fn dispatch(
         }
         for file in &member.files {
             let path = member.root.join(&file.normalized_path);
-            let text = fs::read_to_string(&path)
-                .map_err(|e| format!("{} {}: {e}", key.name, file.normalized_path))?;
+            let text = fs::read_to_string(&path).map_err(|e| {
+                explain(
+                    format!("{} {}: {e}", key.name, file.normalized_path),
+                    "Check that the named source file is readable as UTF-8.",
+                )
+            })?;
             if command == "fmt" && formatting.is_none() {
                 let missing_newline = !text.is_empty() && !text.ends_with('\n');
                 let needs_normalization = mizar_session::normalize_source_text(&text).1.is_some();
@@ -1533,7 +1615,7 @@ fn dispatch(
                 );
             }
         }
-        let result = stage(&workspace, &selection, key, &mut graphs);
+        let result = stage(&workspace, &selection, key, &mut graphs, explain);
         fresh(&graphs)?;
         match result.map_err(|error| match member.files.as_slice() {
             [file] => format!("{} {}: {error}", key.name, file.normalized_path),
@@ -1578,7 +1660,20 @@ fn stage(
     selection: &LockedWorkspace,
     key: &CargoPackageKey,
     graphs: &mut Vec<(ModuleResolver, BuildSnapshotId)>,
+    explain: impl Fn(String, &str) -> String,
 ) -> Result<Staged, Box<dyn std::error::Error>> {
+    let source_error = |error: String| {
+        explain(
+            error,
+            "Check the module source and its imports against the diagnostic above.",
+        )
+    };
+    let verification_error = |error: String| {
+        explain(
+            error,
+            "Verification is incomplete. Check the reported reason against the claim and its justification.",
+        )
+    };
     let packages = selection.packages();
     let client = &packages[key];
     let version = env!("CARGO_PKG_VERSION");
@@ -1691,7 +1786,9 @@ fn stage(
     while let Some(entry) = pending.pop_first() {
         seen.insert(entry);
         let graph = if !multiple && client.dependencies.is_empty() {
-            selection.load_local(key, entry, hashes[entry], snapshot.id, &ids)
+            selection
+                .load_local(key, entry, hashes[entry], snapshot.id, &ids)
+                .map_err(source_error)
         } else {
             ModuleResolver::load(
                 workspace,
@@ -1701,6 +1798,15 @@ fn stage(
                 &ids,
                 &Default::default(),
             )
+            .map_err(|error| {
+                // Only this load re-queries Cargo. Match Build's exact label
+                // before adding source context, leaving Cargo's stderr opaque.
+                if let Some(("cargo metadata failed", _)) = error.split_once(": ") {
+                    explain(error, WORKSPACE_NOTE)
+                } else {
+                    source_error(error)
+                }
+            })
         }
         .map_err(|error| {
             if multiple {
@@ -1785,12 +1891,14 @@ fn stage(
         }
         let graph = root.ok_or("expected one Mizar source closure")?;
         let (source, symbols) = graph.source(graph.entry()).ok_or("missing entry")?;
-        let checked = mizar_checker::source_sequent::check_source_sequent(source, symbols)?;
+        let checked = mizar_checker::source_sequent::check_source_sequent(source, symbols)
+            .map_err(source_error)?;
         let target = mizar_proof::claim::source_claim_identity(checked.symbols().1);
         let policy = policy.with_effective_context(inputs, vec![target.clone()], false, None);
         current_inputs()?;
         let claim =
-            mizar_proof::claim::evaluate_source_sequent_claim(&checked, snapshot.id, &policy)?;
+            mizar_proof::claim::evaluate_source_sequent_claim(&checked, snapshot.id, &policy)
+                .map_err(verification_error)?;
         if !matches!(claim.record().decisions.as_slice(), [decision]
             if decision.target == target && decision.disposition == "development")
         {
@@ -1887,7 +1995,9 @@ fn stage(
                 continue;
             }
             let describe = |e: String| format!("{}: {e}", id.path().as_str());
-            mizar_checker::source_sequent::check_module_references(module).map_err(describe)?;
+            mizar_checker::source_sequent::check_module_references(module)
+                .map_err(source_error)
+                .map_err(describe)?;
         }
         current_inputs()?;
         for module in &order {
@@ -1934,6 +2044,14 @@ fn stage(
                     &policy,
                     &available,
                 )
+                .map_err(|error| {
+                    // This check also collects definitions and registrations.
+                    if error == "kernel.theorem.unproved" {
+                        verification_error(error)
+                    } else {
+                        error
+                    }
+                })
                 .map_err(describe)?;
                 // Project only after checking the entire current module. Raw
                 // Core with assertions stays inadmissible to transfer Codegen.

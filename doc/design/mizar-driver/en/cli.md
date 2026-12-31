@@ -37,7 +37,10 @@ When implementing citation edits, preserve computed steps with validated executa
 ## Source documentation
 
 Run `mizar doc [--workspace PATH] [--locked] [--offline]` at a Cargo root with a Mizar 2026 package. Every other Mizar package must be a local 2026 package under that root, reachable through the locked Cargo dependency graph. Capture their files in the same snapshot and check imported source hashes before rendering the root package. Both lock and offline constraints always apply. With both binaries installed together, `cargo mizar doc --locked --offline` selects the current root.
-Driver captures a disk snapshot and dispatches the [source index](../../mizar-doc/en/render.md#source-declaration-index) through a request-local registry. After staging it rechecks Cargo membership, the exact original bytes of every source, [destination](../../mizar-build/en/planner.md#cargo-package-identity) and every resolved interface. A successful directory rename installs `index.html` and prints its path. Move existing output aside before regenerating. Invalid options exit 2 and generation errors exit 1. The build-only batch API has no Doc owner.
+
+Driver captures a disk snapshot and dispatches the [source index](../../mizar-doc/en/render.md#source-declaration-index) through a request-local registry. After staging it rechecks Cargo membership, the exact original bytes of every source, [destination](../../mizar-build/en/planner.md#cargo-package-identity) and every resolved interface. It installs the site by renaming the staged directory. The build-only batch API has no Doc owner.
+
+On success, open `index.html` at the printed path. If the command reports that the destination already exists (exit 1), inspect the named path and move it aside yourself before retrying. The command leaves it untouched. For other generation failures (exit 1), fix the reported error even if an older site exists. Invalid options exit 2.
 
 ## Cargo staging prototype
 
@@ -54,6 +57,21 @@ Diagnostics runs the same checks. Report the first failure with available
 package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
 Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
+
+The current directory must be the workspace root, even with `--workspace`.
+Cargo's `default-members` does not limit Mizar selection. On success, human
+output on stderr identifies the selector and selected package names and
+versions, including for stable `watch` results, `fmt --check` and `clean`.
+The sequent summary reports proof decisions separately.
+
+In human mode, `cargo mizar build` can append a `note:` pointing to workspace
+inputs, the selected package, source and imports, or a claim under verification.
+Choose the note at the failing operation and discard it with a stale result.
+For staged definitions, give claim advice only when the check returns exactly
+`kernel.theorem.unproved`, before adding module or package context.
+Never infer a cause from error text or recommend changing the lock or proof policy.
+If workspace loading fails, print the root reminder once after the error
+and any applicable note. Omit the reminder after loading succeeds.
 
 `cargo mizar --help` lists the commands. Each analysis or refinement tool
 accepts `--help` alone and the options in [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)

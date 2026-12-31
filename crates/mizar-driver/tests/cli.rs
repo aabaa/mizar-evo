@@ -1727,6 +1727,51 @@ fn cargo_semver_mixed_public_changes_report_each_required_bump() {
 }
 
 #[test]
+fn cargo_semver_human_bump_reasons() {
+    let f = locked_lemma_versions();
+    let compare = |flags: &[&str], code, reasons: &str| {
+        let out = std::process::Command::new("timeout")
+            .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+            .args(["mizar", "semver-check", "--baseline", "HEAD"])
+            .args(flags)
+            .current_dir(f.root())
+            .env("CARGO_TARGET_DIR", f.root().join("target"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), reasons);
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    f.write("src/units.miz", "private type Scale = set;");
+    assert_eq!(
+        compare(&["--check"], 0, ""),
+        "1.0.0 -> 1.0.0: no MAJOR/MINOR bump required\n"
+    );
+    f.write("src/units.miz", "type Scale = set;");
+    compare(
+        &["--check"],
+        1,
+        "Changes requiring the MINOR bump:\n  W0302: client.units type-alias Scale was added\n",
+    );
+
+    write_lemma(&f, "v1", "object", LOCKED_LEMMA);
+    write_lemma(&f, "v2", "object", "");
+    let reasons = "Changes requiring the MAJOR bump:
+  W0301: client.api export algebra@1.0.0#v1.laws lemma Same was changed
+  W0301: client.api export algebra@2.0.0#v2.laws lemma Same was removed\n";
+    let report = compare(&[], 0, reasons);
+    assert_eq!(compare(&["--check"], 1, reasons), report);
+    assert!(report.contains("W0302 added client.units type-alias Scale (requires MINOR)"));
+    assert!(report.contains("W0304 insufficient Cargo.toml (requires MAJOR)"));
+    let json: serde_json::Value =
+        serde_json::from_str(&compare(&["--check", "--json"], 1, "")).unwrap();
+    assert_eq!(json["required_bump"], "MAJOR");
+    assert_eq!(json["success"], false);
+    assert_eq!(json["changes"].as_array().unwrap().len(), 4);
+}
+
+#[test]
 fn cargo_semver_compares_resolved_origins() {
     let f = SourcePathFixture::new();
     let git = |args: &[&str]| {
@@ -2410,6 +2455,410 @@ fn cargo_rejects_invalid_tool_options() {
 }
 
 #[test]
+fn cargo_build_guidance_tracks_the_failing_stage() {
+    use serde_json::{Value, json};
+
+    let f = SourcePathFixture::new();
+    let manifest = "[workspace]\n[package]\nname='trail'\nversion='0.1.0'\nedition='2024'\n\
+                    [package.metadata.mizar]\nedition='2026'\n";
+    f.write("Cargo.toml", manifest);
+    f.write("src/lib.rs", "");
+    f.write("build.rs", "compile_error!(\"unexpected native build\");");
+    f.write(
+        "src/basis.miz",
+        "definition func Origin: vacant -> set equals {}; end;",
+    );
+    let path = f.root().join("src/law.miz");
+    fs::write(&path, [0xff]).unwrap();
+
+    let run = |command: &str, args: &[&str], code| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .args(["mizar", command, "--locked", "--offline"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        output
+    };
+    let root = "cargo mizar: run from the workspace root with Cargo.toml and Cargo.lock\n";
+    let failure = |args: &[&str], error: &str, note: &str, reminder: &str| {
+        let machine = run("build", &[args, &["--message-format", "json"]].concat(), 1);
+        assert!(machine.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&machine.stdout).unwrap();
+        assert_eq!(
+            report,
+            json!({
+                "schema_version": 1, "kind": "command_finished", "command": "build",
+                "success": false, "error": error
+            })
+        );
+        let human = run("build", &[args, &["--message-format", "human"]].concat(), 1);
+        assert!(human.stdout.is_empty());
+        assert_eq!(
+            human.stderr,
+            format!("cargo mizar: {error}\nnote: {note}\n{reminder}").as_bytes()
+        );
+    };
+    let usage = run("build", &["--workspace", "--package", "trail"], 2);
+    assert!(usage.stdout.is_empty());
+    assert!(usage.stderr.starts_with(b"usage: cargo mizar "));
+    assert!(!String::from_utf8_lossy(&usage.stderr).contains("note:"));
+    failure(
+        &[],
+        "expected Cargo.toml and Cargo.lock",
+        "Check that the workspace root contains readable, regular Cargo.toml and Cargo.lock files.",
+        root,
+    );
+    assert!(!f.root().join("Cargo.lock").exists());
+    let lock = "version = 4\n\n[[package]]\nname = \"trail\"\nversion = \"0.1.0\"\n";
+    f.write("Cargo.lock", lock);
+    // Cargo quotes this misleading path in its metadata error.
+    f.write(
+        "Cargo.toml",
+        &format!("{manifest}[dependencies]\nhelper={{path='kernel.theorem.unproved'}}\n"),
+    );
+    let metadata = std::process::Command::new(env!("CARGO"))
+        .current_dir(f.root())
+        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+        .arg("--manifest-path")
+        .arg(f.root().join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert!(!metadata.status.success());
+    let diagnostic = String::from_utf8(metadata.stderr).unwrap();
+    let missing = f.root().join("kernel.theorem.unproved/Cargo.toml");
+    assert!(diagnostic.split('`').any(|part| Path::new(part) == missing));
+    failure(
+        &[],
+        &format!("cargo metadata failed: {diagnostic}"),
+        "Workspace loading is locked and offline. Check the manifest, lockfile and local dependency availability.",
+        root,
+    );
+    f.write("Cargo.toml", manifest);
+    failure(
+        &["--package", "absent"],
+        "expected a matching Mizar workspace member",
+        "Check the Mizar workspace members in Cargo.toml and the exact package name if specified.",
+        "",
+    );
+    let error = fs::read_to_string(&path).unwrap_err();
+    failure(
+        &[],
+        &format!("trail src/law.miz: {error}"),
+        "Check that the named source file is readable as UTF-8.",
+        "",
+    );
+    assert_eq!(fs::read(path).unwrap(), [0xff]);
+    let claim = "import .basis; theorem Clear: for y being set holds y in vacant by Origin;";
+    f.write("src/law.miz", &claim.replace(".basis", ".missing"));
+    failure(
+        &[],
+        "trail: src/law.miz: path.UnknownModule",
+        "Check the module source and its imports against the diagnostic above.",
+        "",
+    );
+    f.write("src/law.miz", claim);
+    // A policy refusal precedes verification even with an unproved theorem.
+    f.write("Cargo.toml", &format!("{manifest}proof_evidence=true\n"));
+    let policy = run("build", &[], 1);
+    assert_eq!(
+        policy.stderr,
+        b"cargo mizar: trail: unsupported definition policy\n"
+    );
+    f.write("Cargo.toml", manifest);
+    let reason = "trail: law: kernel.theorem.unproved";
+    failure(
+        &[],
+        reason,
+        "Verification is incomplete. Check the reported reason against the claim and its justification.",
+        "",
+    );
+    f.cargo(
+        &["mizar", "build", "--locked", "--offline"],
+        1,
+        "note: Verification is incomplete.",
+    );
+    for command in ["check", "verify", "diagnostics"] {
+        let output = run(command, &[], 1);
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, format!("cargo mizar: {reason}\n").as_bytes());
+    }
+    f.write("src/law.miz", &claim.replace("y in", "not y in"));
+    let success = run("build", &[], 0);
+    assert!(success.stdout.is_empty());
+    assert_eq!(
+        success.stderr,
+        b"cargo mizar: selected (default): trail@0.1.0\n"
+    );
+    assert_eq!(
+        fs::read_to_string(f.root().join("Cargo.lock")).unwrap(),
+        lock
+    );
+}
+
+#[test]
+fn cargo_build_definition_failure_omits_claim_advice() {
+    let f = linked_library();
+    f.write(
+        "src/claim.miz",
+        "definition func Impossible: phantom -> set means it <> it; end;",
+    );
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let reason = "linked src/claim.miz: claim: kernel.definition.existence";
+    for format in ["human", "json"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .args(["mizar", "build", "--locked", "--offline"])
+            .args(["--message-format", format])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        if format == "human" {
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.stderr, format!("cargo mizar: {reason}\n").as_bytes());
+        } else {
+            assert!(output.stderr.is_empty());
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+                serde_json::json!({
+                    "schema_version": 1, "kind": "command_finished", "command": "build",
+                    "success": false, "error": reason
+                })
+            );
+        }
+    }
+    assert!(!f.root().join("built").exists());
+}
+
+#[test]
+fn cargo_build_reports_transient_metadata_failure_during_module_load() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+
+    let f = linked_library();
+    f.write(
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"linked\"\nversion = \"0.1.0\"\n",
+    );
+    // Two sources force a locked workspace read during module resolution.
+    f.write("src/client.miz", "import .producer;");
+    f.write("src/producer.miz", "type Gauge = set;");
+    f.write(
+        "query-cargo",
+        r#"#!/bin/sh
+set -eu
+test "$1 $2 $3 $4 $5" = "metadata --format-version 1 --locked --offline"
+if [ "$(wc -l < queries)" -eq 1 ]; then
+    echo failed >> queries
+    printf 'path.UnknownModule' >&2
+    exit 1
+fi
+"$REAL_CARGO" "$@"
+echo ok >> queries
+"#,
+    );
+    let query = f.root().join("query-cargo");
+    fs::set_permissions(&query, fs::Permissions::from_mode(0o700)).unwrap();
+    let reason = "linked: src/client.miz: cargo metadata failed: path.UnknownModule";
+    for mode in ["human", "json"] {
+        f.write("queries", "");
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .env("CARGO", &query)
+            .env("REAL_CARGO", env!("CARGO"))
+            .env("CARGO_TARGET_DIR", f.root().join("target"))
+            .args(["mizar", "build", "--locked", "--offline"])
+            .args(["--message-format", mode])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(
+            fs::read(f.root().join("queries")).unwrap(),
+            b"ok\nfailed\nok\n"
+        );
+        if mode == "human" {
+            assert!(output.stdout.is_empty());
+            assert_eq!(
+                output.stderr,
+                format!(
+                    "cargo mizar: {reason}\nnote: Workspace loading is locked and offline. \
+                     Check the manifest, lockfile and local dependency availability.\n"
+                )
+                .as_bytes()
+            );
+        } else {
+            assert!(output.stderr.is_empty());
+            let status = serde_json::json!({
+                "schema_version": 1, "kind": "command_finished", "command": "build",
+                "success": false, "error": reason
+            });
+            assert_eq!(output.stdout, format!("{status}\n").as_bytes());
+        }
+    }
+}
+
+#[test]
+fn cargo_build_selection_and_recovery_across_repairs() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers=['lake','ridge']\ndefault-members=['lake']\nresolver='3'\n",
+    );
+    let manifest = "[package]\nname='ridge'\nversion='0.4.0'\nedition='2024'\n\
+                    [package.metadata.mizar]\nedition='2026'\n";
+    for member in ["lake", "ridge"] {
+        f.write(
+            &format!("{member}/Cargo.toml"),
+            &manifest.replace("ridge", member),
+        );
+        f.write(&format!("{member}/src/lib.rs"), "");
+        f.write(&format!("{member}/src/claim.miz"), "import .missing;");
+    }
+    let source = "ridge/src/claim.miz";
+    let edit = f.root().join("edit-cargo");
+    let run = |command: &str, package: &str, error: Option<&str>, suffix: &str| {
+        let stale = edit.exists();
+        for mode in ["human", "json"] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-mizar"));
+            if stale {
+                f.write(source, "import .missing;");
+                cmd.env("CARGO", &edit).env("REAL_CARGO", env!("CARGO"));
+            }
+            let output = cmd
+                .current_dir(f.root())
+                .args(["mizar", command, "--locked", "--offline"])
+                .args(["--package", package, "--message-format", mode])
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(error.is_some())),
+                "{output:?}"
+            );
+            if mode == "human" {
+                let expected = match error {
+                    Some(reason) => format!("cargo mizar: {reason}\n{suffix}"),
+                    None => "cargo mizar: selected (--package): ridge@0.4.0\n".to_owned(),
+                };
+                assert!(output.stdout.is_empty());
+                assert_eq!(output.stderr, expected.as_bytes());
+            } else {
+                let status = serde_json::json!({
+                    "schema_version": 1, "kind": "command_finished", "command": command,
+                    "success": error.is_none(), "error": error
+                });
+                assert!(output.stderr.is_empty());
+                assert_eq!(output.stdout, format!("{status}\n").as_bytes());
+            }
+            if stale {
+                assert_eq!(fs::read(f.root().join(source)).unwrap(), b":: drift\n");
+                fs::remove_file(f.root().join("loaded")).unwrap();
+            }
+        }
+    };
+    run(
+        "build",
+        "ridge",
+        Some("expected Cargo.toml and Cargo.lock"),
+        "note: Check that the workspace root contains readable, regular Cargo.toml and Cargo.lock files.\n\
+         cargo mizar: run from the workspace root with Cargo.toml and Cargo.lock\n",
+    );
+    run(
+        "check",
+        "ridge",
+        Some("expected Cargo.toml and Cargo.lock"),
+        "cargo mizar: run from the workspace root with Cargo.toml and Cargo.lock\n",
+    );
+    assert!(!f.root().join("Cargo.lock").exists());
+    let lock = "version = 4\n\n[[package]]\nname = \"lake\"\nversion = \"0.4.0\"\n\n\
+                [[package]]\nname = \"ridge\"\nversion = \"0.4.0\"\n";
+    f.write("Cargo.lock", lock);
+    f.write(
+        "ridge/Cargo.toml",
+        &format!("{manifest}[dependencies]\nhelper={{path='kernel.theorem.unproved'}}\n"),
+    );
+    let metadata = Command::new(env!("CARGO"))
+        .current_dir(f.root())
+        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+        .arg("--manifest-path")
+        .arg(f.root().join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert!(!metadata.status.success());
+    let diagnostic = String::from_utf8(metadata.stderr).unwrap();
+    let missing = f.root().join("ridge/kernel.theorem.unproved/Cargo.toml");
+    assert!(diagnostic.split('`').any(|part| Path::new(part) == missing));
+    run(
+        "build",
+        "ridge",
+        Some(&format!("cargo metadata failed: {diagnostic}")),
+        "note: Workspace loading is locked and offline. Check the manifest, lockfile and local dependency availability.\n\
+         cargo mizar: run from the workspace root with Cargo.toml and Cargo.lock\n",
+    );
+    f.write("ridge/Cargo.toml", manifest);
+    run(
+        "build",
+        "absent",
+        Some("expected a matching Mizar workspace member"),
+        "note: Check the Mizar workspace members in Cargo.toml and the exact package name if specified.\n",
+    );
+    run(
+        "build",
+        "ridge",
+        Some("ridge src/claim.miz: path.UnknownModule"),
+        "note: Check the module source and its imports against the diagnostic above.\n",
+    );
+
+    // With a single local source the next metadata query checks freshness
+    // after the failed import. Discard its diagnostic and note together.
+    f.write(
+        "edit-cargo",
+        r#"#!/bin/sh
+set -eu
+if test -f loaded; then echo ':: drift' > ridge/src/claim.miz; else touch loaded; fi
+exec "$REAL_CARGO" "$@"
+"#,
+    );
+    fs::set_permissions(&edit, fs::Permissions::from_mode(0o700)).unwrap();
+    run("build", "ridge", Some("stale staging inputs"), "");
+    fs::remove_file(&edit).unwrap();
+
+    f.write(
+        source,
+        "definition func Impossible: phantom -> set means it <> it; end;",
+    );
+    run(
+        "build",
+        "ridge",
+        Some("ridge src/claim.miz: claim: kernel.definition.existence"),
+        "",
+    );
+    f.write(
+        "ridge/src/base.miz",
+        "definition func Zero: void -> set equals {}; end;",
+    );
+    let claim = "import .base; theorem Empty: for x being set holds x in void by Zero;";
+    f.write(source, claim);
+    let unproved = Some("ridge: claim: kernel.theorem.unproved");
+    run(
+        "build",
+        "ridge",
+        unproved,
+        "note: Verification is incomplete. Check the reported reason against the claim and its justification.\n",
+    );
+    run("check", "ridge", unproved, "");
+    // The unselected default member still has a broken import.
+    f.write(source, &claim.replace("x in", "not x in"));
+    run("build", "ridge", None, "");
+    assert_eq!(
+        fs::read_to_string(f.root().join("Cargo.lock")).unwrap(),
+        lock
+    );
+}
+
+#[test]
 fn cargo_checks_local_theorem_without_native_build() {
     let fixture = SourcePathFixture::new();
     let root = fixture.root();
@@ -3005,9 +3454,12 @@ fn cargo_fmt_check_reports_first_source_reasons_without_writing() {
                 );
             } else {
                 assert!(output.stdout.is_empty());
-                let expected = failure.map_or_else(String::new, |(file, reason)| {
-                    format!("cargo mizar: {file}: formatting required ({reason})\n")
-                });
+                let expected = failure.map_or_else(
+                    || "cargo mizar: selected (default): amber@0.1.0, blue@0.1.0\n".to_owned(),
+                    |(file, reason)| {
+                        format!("cargo mizar: {file}: formatting required ({reason})\n")
+                    },
+                );
                 assert_eq!(output.stderr, expected.as_bytes());
             }
         }
@@ -3036,6 +3488,120 @@ fn cargo_fmt_check_reports_first_source_reasons_without_writing() {
         )),
     );
     check("", ":: blue\n", &[], None);
+}
+
+#[test]
+fn cargo_reports_locked_workspace_selection_from_root_and_member() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers=['north','south','tools']\ndefault-members=['south']\nresolver='3'\n",
+    );
+    for (dir, name) in [("north", "pine"), ("south", "elm"), ("tools", "tools")] {
+        let metadata = if dir == "tools" {
+            ""
+        } else {
+            "[package.metadata.mizar]\nedition='2026'\n"
+        };
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            &format!("[package]\nname='{name}'\nversion='0.3.0'\nedition='2024'\n{metadata}"),
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        if dir != "tools" {
+            f.write(
+                &format!("{dir}/src/grove.miz"),
+                "definition\n  let S, T be set;\n  pred Within: S c= T means\n    for z being object st z in S holds z in T;\nend;\n",
+            );
+        }
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    let help = String::from_utf8(f.cargo(&["mizar", "--help"], 0, "")).unwrap();
+    assert!(help.contains("current directory must be the workspace root"));
+    assert!(help.contains("all Mizar members by default"));
+    assert!(help.contains("--package NAME selects one Mizar member by exact name"));
+    assert!(help.contains("root package only"));
+
+    let run = |dir: &str, args: &[&str], code| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root().join(dir))
+            .env("CARGO_TARGET_DIR", f.root().join("target"))
+            .arg("mizar")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{dir} {args:?} {output:?}"
+        );
+        output
+    };
+    let human = |dir, args: &[&str], code| {
+        let output = run(dir, args, code);
+        assert!(output.stdout.is_empty());
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let all = "cargo mizar: selected (default): elm@0.3.0, pine@0.3.0\n";
+    let one = "cargo mizar: selected (--package): pine@0.3.0\n";
+    for command in ["check", "verify", "diagnostics", "build"] {
+        assert_eq!(human(".", &[command, "--locked", "--offline"], 0), all);
+        assert_eq!(human(".", &[command, "--package", "pine"], 0), one);
+    }
+    assert_eq!(
+        human(".", &["check", "--workspace"], 0),
+        "cargo mizar: selected (--workspace): elm@0.3.0, pine@0.3.0\n"
+    );
+    assert_eq!(human(".", &["clean", "--package", "pine"], 0), one);
+    assert_eq!(human(".", &["fmt", "--check"], 0), all);
+    assert_eq!(
+        human(".", &["watch", "--package", "pine", "--count", "1"], 0),
+        format!("{one}cargo mizar: check passed\n")
+    );
+    let json = ["check", "--message-format", "json"];
+    for (dir, code) in [(".", 0), ("north", 1)] {
+        let output = run(dir, &json, code);
+        assert!(output.stderr.is_empty());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = (code == 1).then(|| {
+            let reason = report["error"].as_str().unwrap();
+            assert!(reason.contains("north/Cargo.lock") && !reason.contains("workspace root"));
+            reason
+        });
+        assert_eq!(
+            report,
+            serde_json::json!({
+                "schema_version": 1, "kind": "command_finished", "command": "check",
+                "success": code == 0, "error": error,
+            })
+        );
+    }
+    for (args, code) in [
+        (&["check"][..], 1),
+        (&["check", "--workspace"], 1),
+        (&["check", "--package", "pine"], 1),
+        (&["deps", "--all"], 3),
+    ] {
+        let error = human("north", args, code);
+        assert!(error.contains("workspace root"), "{error}");
+        assert!(!error.contains("selected") && !error.contains("passed"));
+    }
+    let error = human(".", &["check", "--package", "tools"], 1);
+    assert_eq!(
+        error,
+        "cargo mizar: expected a matching Mizar workspace member\n"
+    );
+    // Only the sibling's copy needs formatting. The package selector must
+    // match the actual operation even when the relative file names coincide.
+    f.write("south/src/grove.miz", ":: elm");
+    assert_eq!(human(".", &["fmt", "--check", "--package", "pine"], 0), one);
+    assert_eq!(
+        human(".", &["fmt", "--check"], 1),
+        "cargo mizar: elm src/grove.miz: formatting required (missing final newline)\n"
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+    assert!(!f.root().join("north/Cargo.lock").exists());
 }
 
 #[test]
@@ -3488,10 +4054,22 @@ exec "$REAL_CARGO" "$@"
                 if let Some(reason) = reason {
                     assert_eq!(next(), format!("cargo mizar: rechecking ({reason})"));
                 }
+                if error.is_none() {
+                    assert_eq!(
+                        next(),
+                        "cargo mizar: selected (--workspace): beacon@1.0.0, harbor@1.0.0"
+                    );
+                }
                 assert_eq!(
                     next(),
                     format!("cargo mizar: {}", error.unwrap_or("check passed"))
                 );
+                if error.is_some() {
+                    assert_eq!(
+                        next(),
+                        "cargo mizar: run from the workspace root with Cargo.toml and Cargo.lock"
+                    );
+                }
             } else {
                 assert_eq!(
                     serde_json::from_str::<serde_json::Value>(&next()).unwrap(),
