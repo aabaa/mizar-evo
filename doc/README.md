@@ -7,6 +7,7 @@
 | Goal | Start here |
 | --- | --- |
 | Read a short proof | [Subset transitivity](tutorial/en/README.md) |
+| Trace variable uses to their binders before proof checking | [Inspect a local definition and theorem](../examples/local-sequent/README.md) |
 | Check a language rule | [English specification](spec/en/00.index.md) · [日本語版](spec/ja/00.index.md) |
 | Build the development version | [Development setup](../README.md#restore-a-development-environment) |
 | Investigate consumer imports after a public API change | [Follow direct imports and re-exports offline](../examples/analysis_routes.md) |
