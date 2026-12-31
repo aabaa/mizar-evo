@@ -6284,21 +6284,8 @@ impl SourceVariableScopeResolver {
             return Err(SourceVariableScopeError::ModuleMismatch);
         }
 
-        let mut state = VariableResolveState::new(input.ast, input.module_id, scopes, true, false);
-        state.collect_declarations()?;
-        state.validate_declarations()?;
-        state.validate_application_shapes()?;
-        state.collect_references()?;
-        state.resolve_references()?;
-        Ok(ResolvedVariableScope {
-            source_id: input.ast.source_id,
-            module_id: input.module_id.clone(),
-            bindings: state.bindings,
-            function_binders: state.function_binders,
-            references: state.resolved_references,
-            thesis: None,
-            statements: Vec::new(),
-        })
+        let state = VariableResolveState::new(input.ast, input.module_id, scopes, true, false);
+        state.finish_occurrences()
     }
 
     /// Resolves proof-local occurrences, including Given/Consider witnesses.
@@ -6313,21 +6300,8 @@ impl SourceVariableScopeResolver {
             return Err(SourceVariableScopeError::ModuleMismatch);
         }
 
-        let mut state = VariableResolveState::new(input.ast, input.module_id, scopes, true, true);
-        state.collect_declarations()?;
-        state.validate_declarations()?;
-        state.validate_application_shapes()?;
-        state.collect_references()?;
-        state.resolve_references()?;
-        Ok(ResolvedVariableScope {
-            source_id: input.ast.source_id,
-            module_id: input.module_id.clone(),
-            bindings: state.bindings,
-            function_binders: state.function_binders,
-            references: state.resolved_references,
-            thesis: None,
-            statements: Vec::new(),
-        })
+        let state = VariableResolveState::new(input.ast, input.module_id, scopes, true, true);
+        state.finish_occurrences()
     }
 
     /// Resolves proof binding declarations, including named Take witnesses, without proof payloads.
@@ -6340,20 +6314,7 @@ impl SourceVariableScopeResolver {
         }
         let mut state = VariableResolveState::new(input.ast, input.module_id, scopes, true, true);
         state.proof_bindings = true;
-        state.collect_declarations()?;
-        state.validate_declarations()?;
-        state.validate_application_shapes()?;
-        state.collect_references()?;
-        state.resolve_references()?;
-        Ok(ResolvedVariableScope {
-            source_id: input.ast.source_id,
-            module_id: input.module_id.clone(),
-            bindings: state.bindings,
-            function_binders: state.function_binders,
-            references: state.resolved_references,
-            thesis: None,
-            statements: Vec::new(),
-        })
+        state.finish_occurrences()
     }
 }
 
@@ -7688,6 +7649,23 @@ impl<'a> VariableResolveState<'a> {
                     && binding.range.start <= position
             })
             .min_by_key(|binding| binding.id.index())
+    }
+
+    fn finish_occurrences(mut self) -> Result<ResolvedVariableScope, SourceVariableScopeError> {
+        self.collect_declarations()?;
+        self.validate_declarations()?;
+        self.validate_application_shapes()?;
+        self.collect_references()?;
+        self.resolve_references()?;
+        Ok(ResolvedVariableScope {
+            source_id: self.ast.source_id,
+            module_id: self.module.clone(),
+            bindings: self.bindings,
+            function_binders: self.function_binders,
+            references: self.resolved_references,
+            thesis: None,
+            statements: Vec::new(),
+        })
     }
 
     fn build_output(self) -> Result<ResolvedVariableScope, SourceVariableScopeError> {

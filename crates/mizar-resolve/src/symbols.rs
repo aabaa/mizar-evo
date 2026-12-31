@@ -3779,8 +3779,7 @@ impl SymbolCollectionResult {
         identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
     ) -> Result<Option<mizar_artifact::module_summary::ModuleSummary>, String> {
         use mizar_artifact::module_summary::{
-            ExportedSymbolSummary, ModuleLexicalSummary, ModuleSummary, SourceRangeSummary,
-            current_schema_version, module_summary_json,
+            ExportedSymbolSummary, SourceRangeSummary, current_schema_version,
         };
         let Some(contributions) = self.export_frontend_lexical_contributions(frontend, identity)
         else {
@@ -3885,26 +3884,14 @@ impl SymbolCollectionResult {
                 .map_err(|error| error.to_string())?;
             exported_symbols.push(row);
         }
-        let mut summary = ModuleSummary {
-            schema_version: current_schema_version(),
-            module: identity.clone(),
-            source_hash: frontend.source.source_hash,
-            interface_hash: frontend.source.source_hash,
+        finish_source_summary(
+            identity,
+            frontend.source.source_hash,
             exported_symbols,
-            exported_labels: Vec::new(),
-            lexical_summary: ModuleLexicalSummary {
-                schema_version: "mizar-resolve/exported-lexical/v1".to_owned(),
-                fingerprint: None,
-                contributions,
-            },
-            reexports: Vec::new(),
-            dependency_interfaces: Vec::new(),
-        };
-        summary
-            .refresh_interface_hash()
-            .map_err(|error| error.to_string())?;
-        module_summary_json(&summary).map_err(|error| error.to_string())?;
-        Ok(Some(summary))
+            Vec::new(),
+            contributions,
+        )
+        .map(Some)
     }
 
     /// Produces direct source lexical payloads, not a complete module summary.
@@ -3989,9 +3976,6 @@ impl SymbolCollectionResult {
         frontend: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
         identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
     ) -> Result<Option<mizar_artifact::module_summary::ModuleSummary>, String> {
-        use mizar_artifact::module_summary::{
-            ModuleLexicalSummary, ModuleSummary, current_schema_version, module_summary_json,
-        };
         if !self.diagnostics.is_empty() {
             return Ok(None);
         }
@@ -4014,26 +3998,14 @@ impl SymbolCollectionResult {
         else {
             return Ok(None);
         };
-        let mut summary = ModuleSummary {
-            schema_version: current_schema_version(),
-            module: identity.clone(),
-            source_hash: frontend.source.source_hash,
-            interface_hash: frontend.source.source_hash,
+        finish_source_summary(
+            identity,
+            frontend.source.source_hash,
             exported_symbols,
-            exported_labels: Vec::new(),
-            lexical_summary: ModuleLexicalSummary {
-                schema_version: "mizar-resolve/exported-lexical/v1".to_owned(),
-                fingerprint: None,
-                contributions,
-            },
-            reexports: Vec::new(),
-            dependency_interfaces: Vec::new(),
-        };
-        summary
-            .refresh_interface_hash()
-            .map_err(|error| error.to_string())?;
-        module_summary_json(&summary).map_err(|error| error.to_string())?;
-        Ok(Some(summary))
+            Vec::new(),
+            contributions,
+        )
+        .map(Some)
     }
 
     /// Composes an unpublished summary from a genuine unchanged source frontend.
@@ -4043,9 +4015,6 @@ impl SymbolCollectionResult {
         frontend: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
         identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
     ) -> Result<Option<mizar_artifact::module_summary::ModuleSummary>, String> {
-        use mizar_artifact::module_summary::{
-            ModuleLexicalSummary, ModuleSummary, current_schema_version, module_summary_json,
-        };
         if !self.diagnostics.is_empty() {
             return Ok(None);
         }
@@ -4094,26 +4063,14 @@ impl SymbolCollectionResult {
         else {
             return Ok(None);
         };
-        let mut summary = ModuleSummary {
-            schema_version: current_schema_version(),
-            module: identity.clone(),
-            source_hash: frontend.source.source_hash,
-            interface_hash: frontend.source.source_hash,
+        finish_source_summary(
+            identity,
+            frontend.source.source_hash,
             exported_symbols,
             exported_labels,
-            lexical_summary: ModuleLexicalSummary {
-                schema_version: "mizar-resolve/exported-lexical/v1".to_owned(),
-                fingerprint: None,
-                contributions,
-            },
-            reexports: Vec::new(),
-            dependency_interfaces: Vec::new(),
-        };
-        summary
-            .refresh_interface_hash()
-            .map_err(|error| error.to_string())?;
-        module_summary_json(&summary).map_err(|error| error.to_string())?;
-        Ok(Some(summary))
+            contributions,
+        )
+        .map(Some)
     }
 
     /// Consumes this result and returns its symbol environment.
@@ -4121,6 +4078,38 @@ impl SymbolCollectionResult {
     pub fn into_env(self) -> SymbolEnv {
         self.env
     }
+}
+
+fn finish_source_summary(
+    identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
+    source_hash: mizar_session::Hash,
+    exported_symbols: Vec<mizar_artifact::module_summary::ExportedSymbolSummary>,
+    exported_labels: Vec<mizar_artifact::module_summary::ExportedLabelSummary>,
+    contributions: Vec<mizar_artifact::module_summary::LexicalContributionSummary>,
+) -> Result<mizar_artifact::module_summary::ModuleSummary, String> {
+    use mizar_artifact::module_summary::{
+        ModuleLexicalSummary, ModuleSummary, current_schema_version, module_summary_json,
+    };
+    let mut summary = ModuleSummary {
+        schema_version: current_schema_version(),
+        module: identity.clone(),
+        source_hash,
+        interface_hash: source_hash,
+        exported_symbols,
+        exported_labels,
+        lexical_summary: ModuleLexicalSummary {
+            schema_version: "mizar-resolve/exported-lexical/v1".to_owned(),
+            fingerprint: None,
+            contributions,
+        },
+        reexports: Vec::new(),
+        dependency_interfaces: Vec::new(),
+    };
+    summary
+        .refresh_interface_hash()
+        .map_err(|error| error.to_string())?;
+    module_summary_json(&summary).map_err(|error| error.to_string())?;
+    Ok(summary)
 }
 
 const SOURCE_NESTED_FRAENKEL_FUNCTOR_OWNER_VERSION: &str =
