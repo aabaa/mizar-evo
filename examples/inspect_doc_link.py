@@ -26,9 +26,15 @@ from html.parser import HTMLParser
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import stat
 import sys
-from urllib.parse import quote, unquote
+
+# Load the fixed sibling even under python3 -I.
+try:
+    classify_url = run_path(str(Path(__file__).resolve().with_name("_doc_url.py")))["classify_url"]
+except OSError:
+    sys.exit("Doc link inspection failed: unavailable URL helper")
 
 
 @contextmanager
@@ -62,33 +68,10 @@ class Index(HTMLParser):
 
 
 def classify(href, ids, root, docs, nested):
-    if not href or re.search(r"[\s\\\x00-\x1f\x7f]", href):
-        return "broken"
-    if re.match(r"(?:(?:https?:)?//[^/?#]+|mailto:[^?#]+)", href, re.I):
-        return "external (unopened)"
-    path, marker, fragment = href.partition("#")
-    if marker:
-        if path not in ("", "index.html", "./index.html") or not fragment:
-            return "broken"
-        target = unquote(fragment, errors="strict")
-        if quote(target, safe="") != fragment or not ids[target]:
-            return "broken"
-        if ids[target] != 1 or (target != fragment and ids[fragment]):
-            return "ambiguous"
-        return "unique page target"
-
-    # Only the one-level Doc directory can step up to the export root.
-    parent = nested and path.startswith("../")
-    relative = path[3:] if parent else path
-    decoded = unquote(relative, errors="strict")
-    parts = decoded.split("/")
-    # A dependency root can contain dot-prefixed directories above src/.
-    source_path = decoded.rpartition("/src/")[2] if parent else decoded
-    if (quote(decoded) != relative or not decoded.endswith(".miz")
-            or any(part in ("", ".", "..") for part in parts)
-            or any(part.startswith(".") for part in source_path.split("/"))
-            or re.search(r"[\\:%\x00-\x1f\x7f]", decoded)):
-        return "broken"
+    result, source = classify_url(href, ids, nested=nested)
+    if source is None:
+        return result
+    parent, parts = source
     try:
         with directory(parts[:-1], root if parent else docs) as fd:
             info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
@@ -96,7 +79,7 @@ def classify(href, ids, root, docs, nested):
                 return "broken"
     except FileNotFoundError:
         pass  # A portable page need not come with any source files.
-    return "source required"
+    return result
 
 
 def inspect(args):

@@ -12,9 +12,17 @@ heuristics for generated HTML, not a guarantee of secrecy or portability.
 from collections import Counter
 from html import unescape
 from html.parser import HTMLParser
+from pathlib import Path
 import re
+from runpy import run_path
 import sys
-from urllib.parse import quote, unquote
+from urllib.parse import unquote
+
+# Load the fixed sibling even under python3 -I.
+try:
+    classify_url = run_path(str(Path(__file__).resolve().with_name("_doc_url.py")))["classify_url"]
+except OSError:
+    sys.exit("HOLD - unsupported or unreadable source index")
 
 
 # Only fixed vocabulary and occurrence numbers may reach the report.
@@ -34,29 +42,12 @@ ENV = re.compile(
 
 
 def destination(href, ids):
-    if not href or re.search(r"[\s\\\x00-\x1f\x7f]", href):
-        return "broken"
-    if re.match(r"(?:(?:https?:)?//[^/?#]+|mailto:[^?#]+)", href, re.I):
-        return "external (unopened)"
-    path, marker, fragment = href.partition("#")
-    if marker:
-        target = unquote(fragment, errors="strict")
-        if (path not in ("", "index.html", "./index.html") or not target
-                or quote(target, safe="") != fragment or not ids[target]):
-            return "broken"
-        if ids[target] != 1 or (target != fragment and ids[fragment]):
-            return "ambiguous"
+    result, _ = classify_url(href, ids, nested=True)
+    if result == "unique page target":
         return "same-page fragment, unique page target"
-
-    relative = path.removeprefix("../")
-    decoded = unquote(relative, errors="strict")
-    source = decoded.rpartition("/src/")[2] if path.startswith("../") else decoded
-    if (quote(decoded) != relative or not decoded.endswith(".miz")
-            or any(part in ("", ".", "..") for part in decoded.split("/"))
-            or any(part.startswith(".") for part in source.split("/"))
-            or re.search(r"[\\:%\x00-\x1f\x7f]", decoded)):
-        return "broken"
-    return "relative link, source required"
+    if result == "source required":
+        return "relative link, source required"
+    return result
 
 
 def inspect_value(where, value, key=""):
@@ -138,10 +129,6 @@ if __name__ == "__main__":
         if page.stack or not page.links:
             raise ValueError
         for element, href in page.links:
-            try:
-                result = destination(href, page.ids)
-            except UnicodeError:
-                result = "broken"
-            print(element, "@href", result)
+            print(element, "@href", destination(href, page.ids))
     except (AssertionError, ValueError, OSError):
         sys.exit("HOLD - unsupported or unreadable source index")
