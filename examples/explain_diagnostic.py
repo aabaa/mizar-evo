@@ -24,9 +24,13 @@ True
 from hashlib import sha256
 import json
 from pathlib import Path
-import re
+from runpy import run_path
 import sys
 
+
+original_range = run_path(
+    str(Path(__file__).resolve().with_name("_cove_coordinates.py"))
+)["original_range"]
 
 # Byte offset, length and SHA-256 of the source and publication records
 # in cove.jsonl at 600adbb32. Never load the other buffer or initialization.
@@ -70,22 +74,7 @@ def excerpt(text, start, end):
     ...
     KeyError: (1, 17)
     """
-    raw = text.encode("utf-8")
-    line = column = byte = 0
-    positions = {0: (0, 0)}
-    for token in re.findall(r"\r\n|[\s\S]", text):
-        byte += len(token.encode("utf-8"))
-        if token in ("\r", "\n", "\r\n"):
-            line, column = line + 1, 0
-        else:
-            column += 2 if ord(token) > 0xFFFF else 1
-        positions[byte] = (line, column)
-
-    offsets = {pos: byte for byte, pos in positions.items()}
-    left, right = offsets[start], offsets[end]
-    # A position before the stripped BOM cannot round-trip through Session.
-    if left > right or (left == 0 and text.startswith("\ufeff")):
-        raise ValueError
+    raw, positions, left, right = original_range(text, start, end)
     first = min(b for b in positions if b >= left - CONTEXT)
     last = max(b for b in positions if b <= right + CONTEXT)
 
