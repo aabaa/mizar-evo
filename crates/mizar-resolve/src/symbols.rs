@@ -4970,20 +4970,7 @@ impl<'a> SignatureProjectionExtractor<'a> {
                 {
                     return None;
                 }
-                let tokens = pattern
-                    .child_views()
-                    .map(|child| {
-                        if child.is_recovered() || !child.children().is_empty() {
-                            return None;
-                        }
-                        child
-                            .as_token()
-                            .map(|token| (token.kind, token.text.as_ref()))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                if tokens.len() != pattern.children().len() {
-                    return None;
-                }
+                let tokens = direct_pattern_tokens(pattern)?;
                 let mut count = None;
                 for (head, (kind, text)) in tokens.iter().enumerate() {
                     if !matches!(
@@ -5079,20 +5066,7 @@ impl<'a> SignatureProjectionExtractor<'a> {
                 {
                     return None;
                 }
-                let tokens = pattern
-                    .child_views()
-                    .map(|child| {
-                        if child.is_recovered() || !child.children().is_empty() {
-                            return None;
-                        }
-                        child
-                            .as_token()
-                            .map(|token| (token.kind, token.text.as_ref()))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                if tokens.len() != pattern.children().len() {
-                    return None;
-                }
+                let tokens = direct_pattern_tokens(pattern)?;
                 let [(kind, name), tail @ ..] = tokens.as_slice() else {
                     return None;
                 };
@@ -5155,20 +5129,7 @@ impl<'a> SignatureProjectionExtractor<'a> {
             if prefix.is_recovered() {
                 return None;
             }
-            let tokens = prefix
-                .child_views()
-                .map(|child| {
-                    if child.is_recovered() || !child.children().is_empty() {
-                        return None;
-                    }
-                    child
-                        .as_token()
-                        .map(|token| (token.kind, token.text.as_ref()))
-                })
-                .collect::<Option<Vec<_>>>()?;
-            if tokens.len() != prefix.children().len() {
-                return None;
-            }
+            let tokens = direct_pattern_tokens(prefix)?;
             let atoms = match tokens.as_slice() {
                 [atom, (SurfaceTokenKind::ReservedSymbol, "-")] => std::slice::from_ref(atom),
                 [
@@ -6735,6 +6696,24 @@ fn lexer_visible_pattern(view: SurfaceNodeView<'_>) -> bool {
             SurfaceTokenKind::UserSymbol | SurfaceTokenKind::LexemeRun
         )
     })
+}
+
+fn direct_pattern_tokens(view: SurfaceNodeView<'_>) -> Option<Vec<(SurfaceTokenKind, &str)>> {
+    let tokens = view
+        .child_views()
+        .map(|child| {
+            if child.is_recovered() || !child.children().is_empty() {
+                return None;
+            }
+            child
+                .as_token()
+                .map(|token| (token.kind, token.text.as_ref()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if tokens.len() != view.children().len() {
+        return None;
+    }
+    Some(tokens)
 }
 
 fn flattened_tokens(view: SurfaceNodeView<'_>) -> Vec<(SurfaceTokenKind, &str)> {

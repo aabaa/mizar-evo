@@ -10,6 +10,12 @@ use serde_json::{Value, json};
 use super::{LspSnapshotFreshness, Server};
 use crate::{LspPosition, lsp_range_from_open_buffer};
 
+enum ImportedQuery {
+    Definition,
+    Hover,
+    References(bool),
+}
+
 impl Server {
     pub(crate) fn snapshot_definition<A: SessionIdAllocator>(
         &self,
@@ -19,7 +25,10 @@ impl Server {
         position: LspPosition,
     ) -> Option<Value> {
         if self.imported_definitions.is_some() {
-            return self.imported_symbol(uri, position, false);
+            if self.shutdown || self.exit_code.is_some() {
+                return None;
+            }
+            return self.imported_symbol(uri, position, ImportedQuery::Definition);
         }
         let (snapshot, freshness) = self.lsp_snapshot(driver, snapshots)?;
         if freshness != LspSnapshotFreshness::Current {
@@ -38,9 +47,14 @@ impl Server {
             .then_some(location)
     }
 
-    fn saved_uri(&self, path: &std::path::Path) -> Option<String> {
+    fn navigation_uri(&self, origin: &SourceOriginInput) -> Option<String> {
         use std::fmt::Write;
 
+        let path = match origin {
+            SourceOriginInput::OpenBuffer { uri, .. } => return Some(uri.clone()),
+            SourceOriginInput::Disk { path } => path,
+            _ => return None,
+        };
         if self.closed_sources.contains(path) {
             return None;
         }
@@ -60,27 +74,20 @@ impl Server {
 
     fn snapshot_references(
         &self,
+        publication: &mizar_driver::request::ImportedDefinitions,
         uri: &str,
-        position: LspPosition,
-        include: bool,
+        byte: usize,
+        include_declaration: bool,
+        is_current: impl Fn(&str, i64, &str) -> bool,
     ) -> Option<Value> {
-        let publication = self.imported_definitions.as_ref()?;
-        let byte = super::completion::byte_offset(self.document(uri)?.1, position)?;
         let indexes = std::cell::RefCell::new(std::collections::HashMap::new());
         let locations = publication.references(
             uri,
             byte,
-            include,
-            |uri, version, text| {
-                self.document(uri)
-                    .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
-            },
+            include_declaration,
+            is_current,
             |origin, raw, span| {
-                let uri = match origin {
-                    SourceOriginInput::OpenBuffer { uri, .. } => uri.clone(),
-                    SourceOriginInput::Disk { path } => self.saved_uri(path)?,
-                    _ => return None,
-                };
+                let uri = self.navigation_uri(origin)?;
                 // Driver borrows the same immutable origin (including version) and
                 // raw string per SourceId throughout this one synchronous call.
                 let key = (std::ptr::from_ref(origin), std::ptr::from_ref(raw));
@@ -120,23 +127,25 @@ impl Server {
         Some(Value::Array(locations))
     }
 
-    fn imported_symbol(&self, uri: &str, position: LspPosition, hover: bool) -> Option<Value> {
+    fn imported_symbol(
+        &self,
+        uri: &str,
+        position: LspPosition,
+        query: ImportedQuery,
+    ) -> Option<Value> {
         let publication = self.imported_definitions.as_ref()?;
-        if self.shutdown || self.exit_code.is_some() {
-            return None;
-        }
         let text = self.document(uri)?.1;
         let byte = super::completion::byte_offset(text, position)?;
-        let (map, origin, target, site, access, signature, owner) =
-            publication.definition(uri, byte, |uri, version, text| {
-                self.document(uri)
-                    .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
-            })?;
-        let uri = match &origin {
-            SourceOriginInput::OpenBuffer { uri, .. } => uri.clone(),
-            SourceOriginInput::Disk { path } => self.saved_uri(path)?,
-            _ => return None,
+        let is_current = |uri: &str, version: i64, text: &str| {
+            self.document(uri)
+                .is_some_and(|(v, raw)| i64::from(v) == version && raw == text)
         };
+        if let ImportedQuery::References(include) = query {
+            return self.snapshot_references(publication, uri, byte, include, is_current);
+        }
+        let (map, origin, target, site, access, signature, owner) =
+            publication.definition(uri, byte, is_current)?;
+        let uri = self.navigation_uri(&origin)?;
         // Driver already projected both spans through their respective loading maps.
         map.validate_range(target).ok()?;
         let range = crate::range_mapper::raw_lsp_range(
@@ -147,7 +156,7 @@ impl Server {
             },
         )
         .ok()?;
-        if hover {
+        if matches!(query, ImportedQuery::Hover) {
             let range = crate::range_mapper::raw_lsp_range(
                 text,
                 mizar_session::TextRange {
@@ -183,7 +192,7 @@ impl Server {
             return Ok(None);
         }
         if self.imported_definitions.is_some() {
-            return Ok(self.imported_symbol(uri, position, true));
+            return Ok(self.imported_symbol(uri, position, ImportedQuery::Hover));
         }
         let Some((snapshot, freshness)) = self.lsp_snapshot(driver, snapshots) else {
             return Ok(None);
@@ -255,10 +264,10 @@ impl Server {
                 character: u32::try_from(params["position"]["character"].as_u64()?).ok()?,
             };
             response["result"] = if method == Some("textDocument/references") {
-                self.snapshot_references(
+                self.imported_symbol(
                     uri,
                     position,
-                    params["context"]["includeDeclaration"].as_bool()?,
+                    ImportedQuery::References(params["context"]["includeDeclaration"].as_bool()?),
                 )
             } else {
                 self.snapshot_definition(driver, snapshots, uri, position)

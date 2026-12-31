@@ -1,0 +1,379 @@
+//! Inspect the final tokens of one import-free source and their parser uses.
+use mizar_frontend::{
+    lexical_env::{
+        FrontendLexicalEnvironmentError, LexicalEnvironmentRequest, LexicalSummaryProvider,
+        ModuleId, ResolvedImports, build_active_lexical_environment,
+    },
+    lexing::{TokenKind, TokenizeRequest, tokenize},
+    parsing::{MizarParserSeam, ParseRequest, ParserInputs, ParserSeam},
+    preprocess::preprocess,
+    source::{register_source_unit, source_unit_from_loaded},
+    span_bridge::{LexerByteSpan, SpanBridge, SpanBridgeError},
+};
+use mizar_lexer::{SourcePreprocessMapSegment, module_source_name_from_path};
+use mizar_session::{
+    DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath, PackageId,
+    SessionIdAllocator, SnapshotRegistry, SourceInput, SourceOriginInput, SourceRange, TextRange,
+    ToolchainInfo, WorkspaceRoot, hash_text, normalize_path,
+};
+use mizar_syntax::SurfaceNodeKind;
+use std::{
+    error::Error,
+    io::{self, Write},
+    path::Path,
+};
+
+struct NoImports;
+
+impl LexicalSummaryProvider for NoImports {
+    fn resolve_imports(
+        &self,
+        request: &LexicalEnvironmentRequest<'_>,
+    ) -> Result<ResolvedImports, FrontendLexicalEnvironmentError> {
+        if !request.import_stubs.is_empty() {
+            return Err(FrontendLexicalEnvironmentError::ProviderUnavailable {
+                message: "this example supports only sources without imports".into(),
+            });
+        }
+        Ok(ResolvedImports {
+            imports: vec![],
+            summaries: vec![],
+            diagnostics: vec![],
+        })
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args().skip(1);
+    let package = args.next().ok_or("expected package name and source path")?;
+    let name = args.next().ok_or("expected source path under src/")?;
+    let query = args.next().unwrap_or_else(|| "*".into());
+    if args.next().is_some() {
+        return Err("expected one query, or - for interactive input".into());
+    }
+
+    let path = Path::new(&name).canonicalize()?;
+    let root = path
+        .ancestors()
+        .find(|p| p.ends_with("src"))
+        .and_then(Path::parent)
+        .ok_or("expected PACKAGE/src/MODULE.miz")?;
+    let normalized_path = normalize_path(root, &path)?;
+    let module = module_source_name_from_path(&package, &format!("{package}/{normalized_path}"))?;
+    let input = SourceInput {
+        package_id: PackageId::new(package),
+        module_path: ModulePath::new(module.namespace_components.join(".")),
+        normalized_path,
+        edition: Edition::new("2026"),
+        origin: SourceOriginInput::Disk { path: path.clone() },
+    };
+    // Standalone syntax snapshot. No dependencies, lockfile or verifier configuration.
+    let registry = SnapshotRegistry::new();
+    let (snapshot, _lease, mut loaded) = registry.load_snapshot(
+        InMemorySessionIdAllocator::new().next_request_id()?,
+        (
+            WorkspaceRoot::new(root.to_string_lossy()),
+            vec![],
+            hash_text(""),
+            ToolchainInfo::new("mizar-frontend/explain_lexing"),
+            hash_text(""),
+        ),
+        vec![(DiskSourceLoader::new(root), input)],
+    )?;
+    let source = source_unit_from_loaded(loaded.pop().ok_or("missing source")?.0, path);
+
+    let id = source.source_id;
+    let mut bridge = SpanBridge::new();
+    register_source_unit(&mut bridge, &source)?;
+    let pre = preprocess(&source, &mut bridge)?;
+    let active = build_active_lexical_environment(
+        &LexicalEnvironmentRequest {
+            source_id: id,
+            import_stubs: &pre.import_stubs,
+            edition: source.edition.clone(),
+        },
+        &NoImports,
+    )?;
+    let env = &active.environment;
+    let plan = ParserInputs::from_active_environment(source.edition.clone(), env)
+        .string_required_positions
+        .parser_lexing_plan(pre.lexical_text.as_str());
+    let stream = tokenize(
+        TokenizeRequest::with_plan(&pre, env, plan)
+            .with_current_module(ModuleId::new(source.module_path.as_str())),
+        &bridge,
+    )?;
+    let tokens = stream.tokens();
+    if tokens
+        .iter()
+        .any(|t| t.kind == TokenKind::ReservedWord && &*t.text == "import")
+    {
+        return Err("import outside a recognized prelude".into());
+    }
+    let locals = stream.local_declarations();
+    let activation = |start| {
+        bridge
+            .lexical_span(id, LexerByteSpan { start, end: start })
+            .map(|m| m.primary.start)
+    };
+    let inputs = ParserInputs::try_from_active_environment_and_local_declarations(
+        source.edition.clone(),
+        env,
+        locals,
+        activation,
+    )?;
+
+    // A disk source without a loading map was loaded byte-for-byte.
+    let original = |start, end| -> Result<TextRange, SpanBridgeError> {
+        let loaded = TextRange::new(start, end);
+        match &source.loading_map {
+            Some(map) => Ok(map.original_range_for_loaded(id, loaded)?.original),
+            None => Ok(loaded),
+        }
+    };
+    let location = |r: SourceRange| -> Result<String, SpanBridgeError> {
+        let bytes = original(r.start, r.end)?;
+        Ok(format!("{}..{}", bytes.start, bytes.end))
+    };
+    let declaration = |span| location(bridge.lexical_span(id, span)?.primary);
+    let point = |offset| original(offset, offset).map(|p| p.start);
+
+    // Consumers can close a long listing early. Propagate write failures without panicking.
+    macro_rules! emit {
+        ($($arg:tt)*) => { writeln!(io::stdout(), $($arg)*)? }
+    }
+    let text = &source.source_text;
+    let len = point(text.len())?;
+    let snapshot_id = snapshot.id.to_published_schema_string()?;
+    emit!("{} snapshot={snapshot_id}", source.module_path);
+    emit!(
+        "environment={:016x} import-stubs={} tokens={} original-bytes={len}",
+        active.fingerprint.get(),
+        pre.import_stubs.len(),
+        tokens.len()
+    );
+    for d in &locals.user_symbols {
+        let at = declaration(d.declared_at.into())?;
+        let from = point(activation(d.activation_start)?)?;
+        emit!(
+            "symbol {:?} {:?} {} at {at} active-from={from}",
+            d.spelling,
+            d.kind,
+            d.symbol_id.as_str()
+        );
+    }
+    // A collected declaration may have no active functor of the required arity.
+    let metadata = env.visible_operator_metadata_at(usize::MAX, locals);
+    for d in &locals.operator_declarations {
+        let at = declaration(d.declared_at.into())?;
+        let Some(op) = d.operator else {
+            emit!("operator {:?} at {at} missing metadata", d.spelling);
+            continue;
+        };
+        let listed = metadata.iter().any(|m| {
+            m.declared_at == d.declared_at
+                && m.operator == op
+                && m.spelling == d.spelling
+                && m.activation_start == d.activation_start
+                && m.source_module == d.source_module
+        });
+        let from = point(activation(d.activation_start)?)?;
+        emit!(
+            "operator {:?} at {at} {:?} precedence={} boundary={from} listed={listed}",
+            d.spelling,
+            op.fixity,
+            op.precedence
+        );
+    }
+    for f in &inputs.operator_fixity.entries {
+        let from = point(f.active_from)?;
+        emit!(
+            "parser input {:?} {:?} precedence={} active-from={from}",
+            f.spelling,
+            f.fixity,
+            f.precedence
+        );
+    }
+
+    let parsed = MizarParserSeam.parse(ParseRequest::new(&stream, inputs));
+    for d in &pre.diagnostics {
+        let at = location(d.primary)?;
+        emit!("preprocess {:?} {at} {:?}", d.kind, d.message);
+    }
+    for d in &stream.diagnostics {
+        emit!("lex {:?} {} {:?}", d.kind, location(d.primary)?, d.message);
+    }
+    for d in &parsed.diagnostics {
+        let at = location(d.primary)?;
+        emit!("parse {:?} {at} {:?}", d.code, d.message);
+    }
+
+    // Root also stores a flat token list. Only direct grammar edges describe a use.
+    let mut parents = vec![vec![]; parsed.ast.as_ref().map_or(0, |ast| ast.nodes().len())];
+    if let Some(ast) = &parsed.ast {
+        for node in ast.node_views().filter(|n| Some(n.id()) != ast.root()) {
+            for &child in node.children() {
+                parents[child.index()].push(node);
+            }
+        }
+    }
+    let ranges = tokens
+        .iter()
+        .map(|t| original(t.span.start, t.span.end))
+        .collect::<Result<Vec<_>, _>>()?;
+    let segments = &pre.source_map.preprocess_map.segments;
+    let explain = |i: usize| -> Result<(), Box<dyn Error>> {
+        let token = &tokens[i];
+        let span = token.span;
+        let TextRange { start, end } = ranges[i];
+        emit!("#{i} {start}..{end} {:?} {:?}", token.kind, token.text);
+
+        // Only unchanged segments support a direct inverse into lexical coordinates.
+        let offset = segments.iter().find_map(|segment| match segment {
+            SourcePreprocessMapSegment::Original { lexical, source }
+                if source.start <= span.start && span.end <= source.end =>
+            {
+                Some(lexical.start + (span.start - source.start))
+            }
+            _ => None,
+        });
+        if let Some(pos) = offset {
+            let visible = env.user_symbols_at(&token.text, pos, locals);
+            let symbols: Vec<_> = visible.iter().map(|c| c.symbol_id.as_str()).collect();
+            let mode = stream.parser_lexing_plan.context_at(pos).mode();
+            let bound = stream
+                .scope_view()
+                .binding_overrides_symbol(&token.text, span.start);
+            emit!("  lexical={pos} {mode:?} visible={symbols:?} binding={bound}");
+            for m in env.operator_metadata_at(&token.text, pos, locals) {
+                let at = declaration(m.declared_at.into())?;
+                let op = m.operator;
+                emit!(
+                    "  available {:?} precedence={} at {at}",
+                    op.fixity,
+                    op.precedence
+                );
+            }
+        } else {
+            emit!("  lexical position unavailable");
+        }
+
+        let Some(ast) = &parsed.ast else {
+            emit!("  AST unavailable");
+            return Ok(());
+        };
+        let leaf = ast.token_nodes().get(i).and_then(|&key| ast.node_view(key));
+        let Some(leaf) = leaf
+            .filter(|n| n.range() == span && n.as_token().is_some_and(|t| t.text == token.text))
+        else {
+            emit!("  parser token unavailable");
+            return Ok(());
+        };
+        let owners = &parents[leaf.id().index()];
+        if owners.is_empty() {
+            emit!("  no direct grammar parent");
+        }
+        for &parent in owners {
+            let at = location(parent.range())?;
+            let kind = parent.syntax_kind();
+            emit!("  {kind:?} {at} recovered={}", parent.is_recovered());
+            match parent.kind() {
+                SurfaceNodeKind::InfixExpression(op) => {
+                    emit!("    {:?} precedence={}", op.associativity, op.precedence);
+                }
+                SurfaceNodeKind::PrefixExpression(op) => {
+                    emit!("    precedence={}", op.precedence)
+                }
+                SurfaceNodeKind::PostfixExpression(op) => {
+                    emit!("    precedence={}", op.precedence)
+                }
+                _ => continue,
+            };
+            for &key in parent.children() {
+                if let Some(n) = ast.node_view(key) {
+                    let r = n.range();
+                    let text = &text[r.start..r.end];
+                    emit!("    {:?} {} {text:?}", n.syntax_kind(), location(r)?);
+                }
+            }
+        }
+        Ok(())
+    };
+
+    // Normal tokens have ordered ends. Keep overlap searches valid during recovery.
+    let ordered_ends = ranges.is_sorted_by_key(|r| r.end);
+    let show_range = |a, b| -> Result<(), Box<dyn Error>> {
+        if a >= b || b > len {
+            return Err("invalid original byte range".into());
+        }
+        emit!("bytes {a}..{b}");
+        let first = if ordered_ends {
+            ranges.partition_point(|r| r.end <= a)
+        } else {
+            0
+        };
+        let end = ranges.partition_point(|r| r.start < b);
+        let mut hits = (first..end).filter(|&i| a < ranges[i].end).peekable();
+        if hits.peek().is_none() {
+            emit!("  no final token");
+        }
+        for i in hits {
+            explain(i)?;
+        }
+        Ok(())
+    };
+    const QUERIES: &str = "*, #INDEX, START..END, ?SOURCE or =SPELLING";
+    let show = |q: &str| -> Result<(), Box<dyn Error>> {
+        if q == "*" {
+            for i in 0..tokens.len() {
+                explain(i)?;
+            }
+        } else if let Some(index) = q.strip_prefix('#') {
+            let i = index.parse::<usize>()?;
+            let t = tokens.get(i).ok_or("unknown token index")?;
+            let starts = source.line_map.line_starts();
+            let line = starts.partition_point(|&s| s <= t.span.start);
+            let excerpt = text[starts[line - 1]..].lines().next().unwrap_or_default();
+            emit!("line {line} {excerpt:?}");
+            explain(i)?;
+        } else if let Some(needle) = q.strip_prefix('?').filter(|s| !s.is_empty()) {
+            let mut matches = text.match_indices(needle).peekable();
+            if matches.peek().is_none() {
+                emit!("no source match");
+            }
+            for (start, _) in matches {
+                let r = original(start, start + needle.len())?;
+                show_range(r.start, r.end)?;
+            }
+        } else if let Some(spelling) = q.strip_prefix('=') {
+            let mut hits = (0..tokens.len())
+                .filter(|&i| &*tokens[i].text == spelling)
+                .peekable();
+            if hits.peek().is_none() {
+                emit!("no final token");
+            }
+            for i in hits {
+                explain(i)?;
+            }
+        } else if let Some((a, b)) = q.split_once("..") {
+            show_range(a.parse()?, b.parse()?)?;
+        } else {
+            return Err(format!("expected {QUERIES}").into());
+        }
+        Ok(())
+    };
+    if query == "-" {
+        emit!("Enter {QUERIES} (EOF to quit)");
+        for line in io::stdin().lines() {
+            if let Err(error) = show(&line?) {
+                if error.is::<io::Error>() {
+                    return Err(error);
+                }
+                eprintln!("{error}");
+            }
+        }
+    } else {
+        show(&query)?;
+    }
+    Ok(())
+}

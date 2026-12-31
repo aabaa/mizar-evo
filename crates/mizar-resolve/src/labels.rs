@@ -1452,16 +1452,7 @@ fn exact_compact_statement_label(statement: SurfaceNodeView<'_>) -> Option<Surfa
     if propositions.len() != 1 || propositions[0].is_recovered() {
         return None;
     }
-    let children = propositions[0].child_views().collect::<Vec<_>>();
-    if children.len() < 2
-        || children[0].is_recovered()
-        || children[1].is_recovered()
-        || !token_has_kind(&children[0], SurfaceTokenKind::Identifier)
-        || !token_is(&children[1], SurfaceTokenKind::ReservedSymbol, ":")
-    {
-        return None;
-    }
-    Some(children[0])
+    exact_statement_label(propositions[0])
 }
 
 fn exact_simple_reference_identifier(

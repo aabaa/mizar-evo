@@ -884,6 +884,48 @@ fn source_bound_frontend_resolves_real_paths_and_preserves_import_provenance() {
 }
 
 #[test]
+fn parent_branch_miss_keeps_local_provenance_and_later_targets() {
+    let output = parsed_import_output(
+        "import ..dep.{absent, logic}, dep.logic as External, .sibling;",
+        "dir.main",
+    );
+    let provider = fixture_provider();
+    let result = ImportPathResolver::new(ModuleIndexInput::new(&provider))
+        .resolve_frontend(&output, &output.source)
+        .unwrap();
+    let text = |range: SourceRange| {
+        assert_eq!(range.source_id, output.source.source_id);
+        &output.source.source_text[range.start..range.end]
+    };
+
+    assert_eq!(
+        unresolved_classes(&result),
+        [ImportPathFailureClass::UnknownModule]
+    );
+    let miss = &result.unresolved()[0];
+    assert_eq!(miss.ordinal(), 0);
+    assert_eq!(miss.spelling(), "..dep.absent");
+    assert_eq!(text(miss.branch_base_range().unwrap()), "..dep");
+    assert_eq!(text(miss.branch_member_range().unwrap()), "absent");
+    assert!(miss.candidate_target().is_none());
+    let partial = miss.partial().unwrap();
+    assert_eq!(partial.package(), Some(&output.source.package_id));
+    assert_eq!(partial.namespace_root(), None);
+    assert!(partial.matched_prefix().is_empty());
+    assert_eq!(partial.remaining_components(), ["dep", "absent"]);
+
+    assert_eq!(
+        resolved_targets(&result),
+        ["app:dep.logic", "dep:logic", "app:dir.sibling"]
+    );
+    let resolved = result.resolved();
+    assert_eq!(resolved[0].ordinal(), 1);
+    assert_eq!(resolved[0].range(), miss.range());
+    assert_eq!(text(resolved[0].branch_member_range().unwrap()), "logic");
+    assert_eq!(resolved[1].alias(), "External");
+}
+
+#[test]
 fn source_bound_frontend_keeps_empty_and_typed_unresolved_imports_distinct() {
     let provider = fixture_provider();
     let resolver = ImportPathResolver::new(ModuleIndexInput::new(&provider));
