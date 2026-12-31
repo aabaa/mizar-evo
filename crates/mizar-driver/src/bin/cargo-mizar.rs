@@ -110,6 +110,10 @@ fn main() -> ExitCode {
         if list {
             println!("{USAGE}");
             println!("  cargo mizar doc [--locked] [--offline]");
+            println!("    Run from a Mizar package root with Cargo.lock.");
+            println!("    On success, open index.html at the printed path.");
+            println!("    If told the path already exists, inspect it and move it aside.");
+            println!("    For other failures, fix the reported error.");
             println!("\nWorkspace selection");
             println!("  The current directory must be the workspace root with Cargo.toml");
             println!("  and Cargo.lock. From a member, change to the root first.");
@@ -278,7 +282,9 @@ fn main() -> ExitCode {
                 report["baseline"].as_str().unwrap(),
                 report["candidate"].as_str().unwrap()
             );
-            if report["required_bump"] == "none" {
+            let required = report["required_bump"].as_str().unwrap();
+            let changes = report["changes"].as_array().unwrap();
+            if required == "none" {
                 println!("no MAJOR/MINOR bump required");
             } else {
                 let status = if report["sufficient"] == true {
@@ -287,12 +293,11 @@ fn main() -> ExitCode {
                     "insufficient"
                 };
                 println!(
-                    "required {}, minimum {} (declared bump {status})",
-                    report["required_bump"].as_str().unwrap(),
+                    "required {required}, minimum {} (declared bump {status})",
                     report["minimum_version"].as_str().unwrap()
                 );
             }
-            for change in report["changes"].as_array().unwrap() {
+            for change in changes {
                 println!(
                     "{} {} {} (requires {})",
                     change["code"].as_str().unwrap(),
@@ -300,6 +305,20 @@ fn main() -> ExitCode {
                     change["element"].as_str().unwrap(),
                     change["bump"].as_str().unwrap()
                 );
+            }
+            if required != "none" {
+                eprintln!("Changes requiring the {required} bump:");
+                for change in changes {
+                    // W0304 reports a shortfall against the requirement it repeats.
+                    if change["bump"] == required && change["code"] != "W0304" {
+                        eprintln!(
+                            "  {}: {} was {}",
+                            change["code"].as_str().unwrap(),
+                            change["element"].as_str().unwrap(),
+                            change["change"].as_str().unwrap()
+                        );
+                    }
+                }
             }
         } else {
             if report["policy_active"] == false {
