@@ -483,6 +483,7 @@ impl Server {
             for fix in record
                 .fixes()
                 .iter()
+                .filter(|fix| fix.command().is_some())
                 .filter(|fix| mizar_driver::native_export_semicolon_command(record, fix, loaded))
             {
                 let bytes = payload.text().as_bytes().to_vec();

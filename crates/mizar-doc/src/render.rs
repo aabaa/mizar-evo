@@ -62,10 +62,17 @@ pub fn source_documentation(
         "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
     );
     let mut body = String::new();
+    let mut module_ids = BTreeSet::new();
     let mut pending_links = Vec::new();
     let mut declarations = BTreeMap::new();
     let mut by_kind = BTreeMap::<_, String>::new();
+    let mut by_file = BTreeMap::new();
     let mut external_modules = BTreeMap::new();
+    let description_summary = |[present, empty, missing, unknown]: [usize; 4]| {
+        format!(
+            "<p>Source descriptions · Present: {present} · Empty: {empty} · Missing: {missing} · Unknown: {unknown}</p>"
+        )
+    };
     let mut paths: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     let mut filters = BTreeMap::new();
     for graph in modules {
@@ -85,6 +92,9 @@ pub fn source_documentation(
         {
             return Err("unsupported source documentation binding".into());
         }
+        if !module_ids.insert(&owner.module_path) {
+            return Err("duplicate documentation module destination".into());
+        }
         let module = escape(&owner.module_path, true);
         let href = encode_doc_href("", Some(&owner.module_path));
         writeln!(page, "<li><a href=\"{href}\">{module}</a></li>").unwrap();
@@ -92,6 +102,7 @@ pub fn source_documentation(
         let api_start = body.len();
         let first_link = pending_links.len();
         let mut module_kinds = BTreeMap::<_, String>::new();
+        let mut module_counts = [0; 4];
         let exports = graph
             .public_inventory()
             .ok_or("incomplete public source inventory")?;
@@ -297,6 +308,12 @@ pub fn source_documentation(
             let heading = escape(&heading, true);
             let signature = escape(&item.rendered_signature, true);
             let path = escape(path, true);
+            let (comments, attached) = match item.declaration_kind.as_str() {
+                "theorem" | "lemma" => crate::comments::source_lines(graph, &id, loaded),
+                _ => None,
+            }
+            .unwrap_or_default();
+            let block = (!comments.is_empty()).then(|| MarkdownBlock::from_source_lines(comments));
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
@@ -313,6 +330,19 @@ pub fn source_documentation(
                     writeln!(body, "<div id=\"{anchor}\">").unwrap();
                     let kind = escape(&item.declaration_kind, true);
                     let label = escape(&name, true);
+                    // Count only the original detail, never another path to it.
+                    let describe = |[present, empty, missing, unknown]: &mut [usize; 4]| {
+                        let (count, status) = match (attached, &block) {
+                            (Some(true), Some(block)) if block.text.trim().is_empty() => {
+                                (empty, "Empty")
+                            }
+                            (Some(true), Some(_)) => (present, "Present"),
+                            (Some(false), _) => (missing, "Missing"),
+                            _ => (unknown, "Unknown"),
+                        };
+                        *count += 1;
+                        status
+                    };
                     write!(
                         navigation,
                         "<nav><a\n  aria-label=\"Declaration index for {label} · {display}\"\n  href=\"#index-{anchor}\">Declaration index</a>"
@@ -320,9 +350,10 @@ pub fn source_documentation(
                     .unwrap();
                     // Only the root package has module sections on this page.
                     if from.is_none() {
+                        let status = describe(&mut module_counts);
                         writeln!(
                             module_kinds.entry(kind.clone()).or_default(),
-                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a></li>"
+                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a> · {status}</li>"
                         )
                         .unwrap();
                         write!(
@@ -331,11 +362,15 @@ pub fn source_documentation(
                         )
                         .unwrap();
                     } else {
-                        let (_, items) = external_modules
+                        let (_, items, counts) = external_modules
                             .entry(target.clone())
-                            .or_insert_with(|| (display.clone(), String::new()));
-                        writeln!(items, "<li><a href=\"#{anchor}\">{kind} {label}</a></li>")
-                            .unwrap();
+                            .or_insert_with(|| (display.clone(), String::new(), [0; 4]));
+                        let status = describe(counts);
+                        writeln!(
+                            items,
+                            "<li><a href=\"#{anchor}\">{kind} {label}</a> · {status}</li>"
+                        )
+                        .unwrap();
                         external_anchor = Some(anchor.clone());
                     }
                     navigation.push_str("</nav>");
@@ -380,10 +415,25 @@ pub fn source_documentation(
                         }
                         lines.source().get(start..stop)
                     };
+                    // Each locked module owns one source. Order its unique rows by
+                    // original bytes, even for imports visited in access path order.
+                    let (_, items) = by_file
+                        .entry(target.clone())
+                        .or_insert_with(|| (format!("{display} · {path}"), BTreeMap::new()));
+                    let coordinate = format!("{line}:{}", position.column);
+                    items.insert(
+                        (start, end),
+                        format!("<li><a href=\"#{anchor}\">{kind} {label}</a> · <a href=\"#location-{anchor}\">{coordinate}</a></li>"),
+                    );
                     if let Some(raw) = original_heading() {
-                        let column = position.column;
                         let raw = escape(raw, false);
-                        write!(navigation, "<details><summary>Original declaration · {display} · {path}:{line}:{column}</summary><pre><code>{raw}</code></pre></details>").unwrap();
+                        write!(navigation, "<details id=\"location-{anchor}\"><summary>Original declaration · {display} · {path}:{coordinate}</summary><pre><code>{raw}</code></pre></details>").unwrap();
+                    } else {
+                        write!(
+                            navigation,
+                            "<p id=\"location-{anchor}\">{display} · {path}:{coordinate}</p>"
+                        )
+                        .unwrap();
                     }
                     let description = format!("{kind} · {display} · {path}:{line}");
                     let scope = if from.is_none() { "Local" } else { "External" };
@@ -401,10 +451,7 @@ pub fn source_documentation(
             } else {
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
-            if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
-                && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
-            {
-                let block = MarkdownBlock::from_source_lines(lines);
+            if let Some(block) = block {
                 let mut targets = Vec::new();
                 let html = block
                     .source_preview(|name| {
@@ -428,6 +475,8 @@ pub fn source_documentation(
         let mut api = format!("<nav aria-label=\"Public API of {module}\"><h3>Public API</h3>\n");
         if module_kinds.is_empty() {
             api.push_str("<p>No public declarations in this module.</p>\n");
+        } else {
+            writeln!(api, "{}", description_summary(module_counts)).unwrap();
         }
         for (kind, links) in module_kinds {
             writeln!(api, "<h4>{kind}</h4>\n<ul>\n{links}</ul>").unwrap();
@@ -441,14 +490,26 @@ pub fn source_documentation(
         body.push_str("</section>\n");
     }
     page.push_str("</ul></nav>\n");
+    if !by_file.is_empty() {
+        page.push_str("<nav aria-label=\"Declarations by source file\">\n<h2>Declarations by source file</h2>\n<p>Source order · line:column</p>\n");
+        for (file, items) in by_file.values() {
+            writeln!(page, "<details><summary>{file}</summary>\n<ol>").unwrap();
+            for item in items.values() {
+                writeln!(page, "{item}").unwrap();
+            }
+            page.push_str("</ol>\n</details>\n");
+        }
+        page.push_str("</nav>\n");
+    }
     if !external_modules.is_empty() {
         page.push_str(
             "<nav aria-label=\"External declarations\">\n<h2>External declarations</h2>\n",
         );
-        for (display, items) in external_modules.values() {
+        for (display, items, counts) in external_modules.values() {
+            let summary = description_summary(*counts);
             writeln!(
                 page,
-                "<details><summary>{display}</summary>\n<ul>\n{items}</ul>\n</details>"
+                "<details><summary>{display}</summary>\n{summary}\n<ul>\n{items}</ul>\n</details>"
             )
             .unwrap();
         }
@@ -2344,6 +2405,15 @@ fn comment_view(
         if !overlaps(range) {
             continue;
         }
+        // A partially consumed tab leaves spaces at a zero-width offset.
+        // The byte clipping loop below cannot emit those parser events.
+        if range.is_empty()
+            && !inside_math
+            && let Event::Text(indent) = event
+        {
+            html.push_str(&escape(indent, true));
+            continue;
+        }
         let mut overlays: Vec<(Range<usize>, String, bool)> = block
             .math
             .iter()
@@ -2910,6 +2980,67 @@ pub fn validate_search_assets(assets: &[(&str, &[u8])]) -> Result<(), DocBuildEr
 #[cfg(test)]
 mod source_tests {
     use super::*;
+
+    #[test]
+    fn source_index_refuses_duplicate_module_destinations() {
+        use mizar_resolve::{imports::LockedWorkspace, resolved_ast::ModuleId};
+        use mizar_session::{
+            DiskSourceLoader, InMemorySessionIdAllocator, ModulePath, SourceInput,
+            SourceOriginInput, ToolchainInfo, hash_text, normalize_source_path,
+        };
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("mizar-doc-meridian-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
+        fs::write(root.join("Cargo.toml"), "[workspace]\n[package]\nname='sundial'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n").unwrap();
+        let lock = "version = 4\n[[package]]\nname='sundial'\nversion='0.1.0'\n";
+        fs::write(root.join("Cargo.lock"), lock).unwrap();
+        let path = root.join("src/noon.miz");
+        fs::write(&path, "public theorem Zenith: 8 = 8 proof thus 8 = 8; end;").unwrap();
+        let workspace = WorkspaceRoot::new(root.to_str().unwrap());
+        let locked = LockedWorkspace::read(&workspace, None).unwrap();
+        let (key, package, manifest) = locked.members().next().unwrap();
+        let input = SourceInput {
+            package_id: package.package_id.clone(),
+            module_path: ModulePath::new("noon"),
+            normalized_path: normalize_source_path(&root, &path).unwrap(),
+            edition: package.edition.clone(),
+            origin: SourceOriginInput::Disk { path },
+        };
+        let entry = ModuleId::new(input.package_id.clone(), input.module_path.clone());
+        let ids = InMemorySessionIdAllocator::new();
+        let registry = SnapshotRegistry::new();
+        let (snapshot, _lease, loaded) = registry
+            .load_snapshot(
+                ids.next_request_id().unwrap(),
+                (
+                    workspace,
+                    vec![],
+                    hash_text(lock),
+                    ToolchainInfo::new(env!("CARGO_PKG_VERSION")),
+                    manifest,
+                ),
+                vec![(DiskSourceLoader::new(&root), input)],
+            )
+            .unwrap();
+        let load = || {
+            locked
+                .load_local(key, &entry, loaded[0].0.source_hash, snapshot.id, &ids)
+                .unwrap()
+        };
+        let graphs = [load(), load()];
+        let page = source_documentation(&key.name, &graphs[..1]).unwrap();
+        assert_eq!(page.matches("id=\"noon\"").count(), 1);
+        assert!(page.contains("href=\"#noon\""));
+        assert!(page.contains("href=\"../src/noon.miz\""));
+        assert_eq!(
+            source_documentation(&key.name, &graphs).unwrap_err(),
+            "duplicate documentation module destination"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn opaque_display_suppresses_only_enclosed_breaks_and_rules() {
