@@ -807,6 +807,59 @@ fn parsed_import_output_with_provider(
 }
 
 #[test]
+fn local_type_alias_visibility_uses_the_reference_position() {
+    let original = "definition type Pool = set; type First = Pool; end;
+                    definition type Pool = object; type Second = Pool; end;";
+    let output = parsed_import_output(original, "pools");
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.as_ref().unwrap();
+    assert!(ast.node_views().all(|node| !node.is_recovered()));
+    let source =
+        crate::resolved_ast::SurfaceResolvedArena::lower(ast, &module_id("app", "pools")).unwrap();
+    let aliases = crate::symbols::source_type_aliases(&source).unwrap();
+    let [first, second] = aliases["Pool"].as_slice() else {
+        panic!("expected one Pool per definition block");
+    };
+    let text = |range: SourceRange| {
+        assert_eq!(range.source_id, output.source.source_id);
+        &original[range.start..range.end]
+    };
+    assert_eq!(text(first.range), "type Pool = set;");
+    assert_eq!(text(second.range), "type Pool = object;");
+
+    for (name, local, other, radix) in [
+        ("First", first, second, "set"),
+        ("Second", second, first, "object"),
+    ] {
+        let usage = &aliases[name][0];
+        assert_eq!(text(usage.range), format!("type {name} = Pool;"));
+        let site = source
+            .arena()
+            .iter()
+            .find_map(|(_, node)| match (node.kind(), node.origin().anchor()) {
+                (SurfaceNodeKind::TypeHead, SourceAnchor::Range(site))
+                    if usage.range.start <= site.start && site.end <= usage.range.end =>
+                {
+                    Some(*site)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(text(site), "Pool");
+        assert!(!local.public);
+        assert!(local.visible_at(site));
+        assert!(!other.visible_at(site));
+        assert_eq!(usage.expansion, local.expansion);
+        let token = source.arena().node(usage.expansion).unwrap();
+        let SourceAnchor::Range(origin) = token.origin().anchor() else {
+            panic!("expected the original builtin");
+        };
+        assert!(local.range.start <= origin.start && origin.end <= local.range.end);
+        assert_eq!(text(*origin), radix);
+    }
+}
+
+#[test]
 fn parsed_import_candidates_preserve_real_prelude_order_and_provenance() {
     let ast = parsed_import_ast(
         "import dep.logic as L, .sibling, ..common;\nimport app.{alpha, beta};\ndefinition\nend;",
