@@ -57,6 +57,15 @@ Each edge lists distinct saved paths by witness ID. Its entry_witnesses
 are the subset that start with that edge. Multiple rules can cite the same
 path. Limits have no path. Null footprint values mean UNKNOWN. Only a
 fresh check can assess an edit. The captures cannot establish policy identity.
+
+    python3 /path/to/examples/analysis_consumers.py graph.json --dominators policy.json
+
+For each violation, check each intermediate module independently.
+avoiding_path gives one shortest bypass from the same source to the same
+target, including both ends. A tie means some shortest route avoids the
+module. A longer bypass means every shortest route needs it, but a longer
+route avoids it. Null means every route needs it. Direct witnesses and
+count limits have no intermediates. Results cover the recorded graph only.
 """
 
 from collections import Counter
@@ -222,10 +231,12 @@ def read_graph(filename, target):
     return report, selected, *shortest_steps(report, order, target)
 
 
-def shortest_steps(report, order, target):
+def shortest_steps(report, order, target, *, avoid=None):
     nodes, edges = report["nodes"], report["edges"]
     distance = {target: 0}
     for source in order:
+        if source == avoid:
+            continue
         direct = edges.get(source, {})
         hops = [distance[n] + 1 for n in direct if n in distance]
         if hops:
@@ -355,7 +366,7 @@ def show_entries(filename, entries):
     }, sort_keys=True, indent=2))
 
 
-def policy_index(filename, check):
+def policy_index(filename, check, *, dominators=False):
     graph, selected, order, _ = read_capture(filename, "policy")
     policy = read_report(check)
     rows = policy["violations"]
@@ -406,6 +417,33 @@ def policy_index(filename, check):
             if any(steps.get(a, [])[:1] != [b] for a, b in zip(path, path[1:])):
                 raise ValueError("inconsistent saved witness")
 
+    if dominators:
+        violations = []
+        for row in rows:
+            path = row["witness"] or []
+            intermediates = []
+            for module in path[1:-1]:
+                # Omitting the module from the full DAG cuts every way into it.
+                # Follow just the first shortest suffix, even after a longer detour.
+                distance, steps = shortest_steps(graph, order, path[-1], avoid=module)
+                bypass = None
+                if path[0] in distance:
+                    bypass = [path[0]]
+                    while bypass[-1] != path[-1]:
+                        bypass.append(steps[bypass[-1]][0])
+                intermediates.append({
+                    "module": module,
+                    "mandatory_on_all_shortest": bypass is None or len(bypass) > len(path),
+                    "mandatory_on_all_routes": bypass is None,
+                    "avoiding_path": bypass,
+                })
+            violations.append({**row, "intermediates": intermediates})
+        return {
+            "graph_id": graph["graph_id"], "scope": graph["scope"],
+            "violations": violations,
+            "note": "Recorded closure only. Effects of edits and routes outside it are unknown.",
+        }
+
     witnesses = []
     inverse = {}
     for number, path in enumerate(sorted(paths, key=canonical), 1):
@@ -440,12 +478,13 @@ if __name__ == "__main__":
         if len(args) >= 4 and args[0] == "--entries":
             show_entries(args[1], args[2:])
             sys.exit(0)
-        if len(args) == 3 and args[1] == "--policy":
-            print(json.dumps(policy_index(args[0], args[2]), indent=2, allow_nan=False))
+        if len(args) == 3 and args[1] in ("--policy", "--dominators"):
+            result = policy_index(args[0], args[2], dominators=args[1] == "--dominators")
+            print(json.dumps(result, indent=2, allow_nan=False))
             sys.exit(0)
-        if len(args) != 2 or args[0] in ("--layers", "--entries"):
+        if len(args) != 2 or args[0] in ("--layers", "--entries") or args[1] == "--dominators":
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
-                     "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
+                     "--entries REPORT ID ID [ID ...] | REPORT (--policy | --dominators) CHECK")
         filename, target = args
         report, selected, distance, steps = read_graph(filename, target)
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
