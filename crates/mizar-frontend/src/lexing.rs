@@ -2436,13 +2436,7 @@ mod tests {
     fn disambiguation_preserves_final_token_spans() {
         let text = "alpha \t\n:= beta";
         let (source, preprocessed, bridge) = preprocessed_source(text);
-        let environment = empty_environment();
-
-        let stream = tokenize(
-            TokenizeRequest::new(&preprocessed, &environment, ParserLexContext::general()),
-            &bridge,
-        )
-        .unwrap();
+        let stream = tokenize_general(&preprocessed, &bridge);
 
         assert_eq!(
             stream
@@ -2529,13 +2523,7 @@ mod tests {
     fn raw_scan_token_spans_map_through_preprocess_bridge() {
         let text = "alpha::=hidden=::beta";
         let (source, preprocessed, bridge) = preprocessed_source(text);
-        let environment = empty_environment();
-
-        let stream = tokenize(
-            TokenizeRequest::new(&preprocessed, &environment, ParserLexContext::general()),
-            &bridge,
-        )
-        .unwrap();
+        let stream = tokenize_general(&preprocessed, &bridge);
 
         assert_eq!(preprocessed.lexical_text.as_str(), "alpha beta");
         assert_eq!(
@@ -2638,13 +2626,7 @@ mod tests {
     fn disambiguation_emits_compound_reserved_symbols_as_single_tokens() {
         let text = ".{.*.=.....";
         let (source, preprocessed, bridge) = preprocessed_source(text);
-        let environment = empty_environment();
-
-        let stream = tokenize(
-            TokenizeRequest::new(&preprocessed, &environment, ParserLexContext::general()),
-            &bridge,
-        )
-        .unwrap();
+        let stream = tokenize_general(&preprocessed, &bridge);
 
         assert_eq!(
             token_kinds_texts_and_spans(&stream),
@@ -3731,6 +3713,18 @@ x;";
         register_source_unit(&mut bridge, &source).unwrap();
         let preprocessed = preprocess(&source, &mut bridge).unwrap();
         (source, preprocessed, bridge)
+    }
+
+    fn tokenize_general(
+        preprocessed: &crate::preprocess::PreprocessedSource,
+        bridge: &SpanBridge,
+    ) -> super::TokenStream {
+        let environment = empty_environment();
+        tokenize(
+            TokenizeRequest::new(preprocessed, &environment, ParserLexContext::general()),
+            bridge,
+        )
+        .unwrap()
     }
 
     fn empty_environment() -> mizar_lexer::ActiveLexicalEnvironment {
