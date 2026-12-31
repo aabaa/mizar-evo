@@ -12,7 +12,8 @@
 | Investigate consumer imports after a public API change | [Follow direct imports and re-exports offline](../examples/analysis_routes.md) |
 | Read saved SemVer and dependency reports offline | [jq example for Cargo Mizar](../examples/analysis.jq) |
 | Compare saved reports before and after a repair | [Offline Python example](../examples/analysis_before_after.py) |
-| Find direct and indirect consumers of a versioned module | [Query a saved deps graph offline](../examples/analysis_consumers.py) |
+| Choose where to start reading a module's dependencies | [Find independent entries and tied longest chains with `--layers`](../examples/analysis_consumers.py) |
+| Find module consumers or edges shared by policy witnesses | [Query saved deps and deps-check reports offline](../examples/analysis_consumers.py) |
 | Locate an owned module by its full key | [Check a saved deps report against local source](../crates/mizar-build/examples/module_source.rs) |
 | Find selected modules an edit might affect | [Look up an original file URI in a saved graph](../examples/uri_impact.py) |
 | Locate imports and re-exports for a saved direct edge | [Check occurrences with the local Resolver](../crates/mizar-driver/examples/import_occurrences.rs) |
