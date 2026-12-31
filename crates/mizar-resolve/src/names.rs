@@ -731,6 +731,60 @@ impl<'a> TemplateTypeParameterSourceCollector<'a> {
         })
     }
 
+    /// Selects a parameter by its binder or a linked generator identifier.
+    /// Returns the collection's binding ID, declaration token and source-ordered
+    /// uses. The cursor and half-open ranges use original bytes of the bound snapshot.
+    #[must_use]
+    pub fn navigation_at(
+        &self,
+        source_id: SourceId,
+        byte: usize,
+    ) -> Option<(
+        TemplateTypeParameterBindingId,
+        SourceRange,
+        Vec<SourceRange>,
+    )> {
+        use mizar_session::{LoadedToOriginalRangeKind, SourceAnchor, TextRange};
+
+        let source = self.resolved.source_context()?;
+        if source_id != source.source_id {
+            return None;
+        }
+        let original = |id| {
+            let node = self.resolved.arena().node(id)?;
+            let SourceAnchor::Range(range) = node.origin().anchor() else {
+                return None;
+            };
+            let Some(map) = &source.loading_map else {
+                return Some(*range);
+            };
+            let span = map
+                .original_range_for_loaded(source_id, TextRange::try_new(range.start, range.end)?)
+                .ok()?;
+            (span.kind == LoadedToOriginalRangeKind::Exact).then_some(SourceRange {
+                source_id,
+                start: span.original.start,
+                end: span.original.end,
+            })
+        };
+
+        let rows = self.collect().ok()?;
+        let mut groups = Vec::with_capacity(rows.bindings().len());
+        for (id, binding) in rows.bindings().iter() {
+            groups.push((id, original(binding.binder())?, Vec::new()));
+        }
+        for link in rows.generator_links().iter() {
+            let (_, _, uses) = groups.get_mut(link.binding().index())?;
+            uses.push(original(link.identifier())?);
+        }
+        let contains = |span: &SourceRange| (span.start..span.end).contains(&byte);
+        let mut hits = groups
+            .into_iter()
+            .filter(|(_, binder, uses)| contains(binder) || uses.iter().any(contains));
+        let hit = hits.next()?;
+        hits.next().is_none().then_some(hit)
+    }
+
     fn collect_owner(
         &self,
         owner: SurfaceNodeView<'a>,

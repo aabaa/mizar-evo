@@ -577,6 +577,117 @@ fn publication_validates_public_closure_without_rehoming_lexical_payloads() {
 }
 
 #[test]
+fn exported_lexical_pair_keeps_only_the_public_owner_of_shared_local_notation() {
+    use crate::declarations::DeclarationShellCollector;
+    use crate::env::{ContributionKind, ExportStatus, NamespacePath, Visibility};
+    use crate::symbols::SignatureProjectionExtractor;
+    use mizar_frontend::{
+        orchestration::Frontend, parsing::MizarParserSeam, source::FrontendSourceLoader,
+    };
+    use mizar_session::{DiskSourceLoader, SourceInput, SourceOriginInput, normalize_path};
+
+    let original = ":: removed before lexing\r\ndefinition\r\n\
+        let x, y be set;\r\n\
+        private func Hidden: x combine y -> set equals x;\r\n\
+        let a, b be object;\r\n\
+        public func Visible: a combine b -> set equals a;\r\nend;\r\n";
+    let root = std::env::temp_dir().join(format!("resolve-lexical-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/main.miz");
+    std::fs::write(&path, original).unwrap();
+    let module = module_id("app", "main");
+    let output = Frontend::new(
+        FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
+        NoImportedSummaries,
+        MizarParserSeam,
+    )
+    .run(
+        mizar_frontend::source::SourceUnitRequest {
+            snapshot: BuildSnapshotId::from_published_schema_str(&format!(
+                "mizar-session-build-snapshot-v1:{:064x}",
+                17
+            ))
+            .unwrap(),
+            input: SourceInput {
+                package_id: module.package().clone(),
+                module_path: module.path().clone(),
+                normalized_path: normalize_path(&root, &path).unwrap(),
+                edition: Edition::new("2026"),
+                origin: SourceOriginInput::Disk { path },
+            },
+        },
+        &InMemorySessionIdAllocator::new(),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let ast = output.ast.as_ref().unwrap();
+    let root = ast.root_view().unwrap();
+    assert_eq!(root.kind(), &SurfaceNodeKind::Root);
+    assert_eq!(root.range().source_id, output.source.source_id);
+    let shells = DeclarationShellCollector::new(ast, &module).collect();
+    let [block, hidden, visible] = shells.declarations() else {
+        panic!("expected a definition block with two functors")
+    };
+    assert_eq!(block.parent(), None);
+    let collection = SignatureProjectionExtractor::new(ast, &shells, NamespacePath::new("main"))
+        .collect(&module);
+    assert!(collection.diagnostics().is_empty());
+    let env = collection.env();
+    let source_id = output.source.source_id;
+    let contributions = env.contributions().by_source(source_id);
+    let [local] = contributions.as_slice() else {
+        panic!("expected one local source contribution")
+    };
+    assert_eq!(local.kind(), &ContributionKind::LocalSource { source_id });
+    assert_eq!(local.module(), &module);
+    assert_eq!(local.anchor(), &SourceAnchor::Range(block.range()));
+    assert_eq!(local.effects().symbols().len(), 2);
+
+    let view = collection.source_notation_view(&output).unwrap();
+    let [private, public] = view.declarations() else {
+        panic!("both notation declarations must remain local")
+    };
+    assert_ne!(private.owner().symbol(), public.owner().symbol());
+    assert_eq!(private.owner().visibility(), Visibility::Private);
+    assert_eq!(private.owner().export_status(), ExportStatus::LocalOnly);
+    assert_eq!(public.owner().visibility(), Visibility::Public);
+    assert_eq!(public.owner().export_status(), ExportStatus::Exported);
+    for (piece, shell, offset) in [
+        (private, hidden, original.find("combine").unwrap()),
+        (public, visible, original.rfind("combine").unwrap()),
+    ] {
+        let owner = piece.owner();
+        assert_eq!(shell.parent(), Some(block.id()));
+        let node = ast.node_view(shell.node_id()).unwrap();
+        assert_eq!(node.kind(), &SurfaceNodeKind::FunctorDefinition);
+        assert_eq!(owner.origin().module_id(), &module);
+        assert_eq!(owner.origin().source_id(), source_id);
+        assert_eq!(owner.origin().anchor(), &SourceAnchor::Range(node.range()));
+        assert_eq!(owner.contribution(), local.id());
+        assert!(local.effects().symbols().contains(owner.symbol()));
+        let span = piece.declared_at();
+        assert!(node.range().start <= span.primary.start && span.primary.end <= node.range().end);
+        let input = span.original_input.unwrap();
+        assert_eq!(input.start, offset);
+        assert_eq!(&original[input.start..input.end], "combine");
+    }
+
+    let locals = &output.tokens.local_declarations().user_symbols;
+    assert_eq!(locals.len(), 2);
+    assert!(locals.iter().all(|local| local.spelling == "combine"));
+    let pairs = collection
+        .pair_frontend_lexical_declarations(&output)
+        .unwrap();
+    let [(owner, declaration)] = pairs.as_slice() else {
+        panic!("only the public notation may be exported")
+    };
+    assert_eq!(*owner, public.owner());
+    assert!(std::ptr::eq(*declaration, &locals[1]));
+}
+
+#[test]
 fn source_notation_candidate_passes_typed_reader_for_synonym_and_antonym_rows() {
     use crate::declarations::DeclarationShellCollector;
     use crate::module_summary_reuse::{ModuleSummaryReuse, ModuleSummaryReuseRequest};
@@ -804,6 +915,114 @@ fn parsed_import_output_with_provider(
     std::fs::remove_dir_all(root).unwrap();
     assert_eq!(output.source.source_text.as_ref(), text);
     output
+}
+
+#[test]
+fn template_parameter_navigation_tracks_original_generator_identifiers_by_scope() {
+    use crate::names::TemplateTypeParameterSourceCollector;
+    use crate::resolved_ast::SurfaceResolvedArena;
+    use mizar_frontend::{
+        orchestration::Frontend,
+        parsing::MizarParserSeam,
+        source::{FrontendSourceLoader, SourceUnitLoader, SourceUnitRequest},
+    };
+    use mizar_session::{DiskSourceLoader, SourceInput, SourceOriginInput, normalize_path};
+
+    let text = concat!(
+        "\u{feff}definition\r\n  let Ty be type;\r\n",
+        "  func First: first[Ty] -> set equals { x where x is Ty : not x in x };\r\n",
+        "  func Second: second[Ty] -> set equals { y where y is Ty : not y in y };\r\nend;\r\n",
+        "definition\r\n  let Ty be type;\r\n",
+        "  func Last: last[Ty] -> set equals { z where z is Ty : not z in z };\r\nend;\r\n",
+    );
+    let root = std::env::temp_dir().join(format!("mizar-template-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/templates.miz");
+    std::fs::write(&path, text).unwrap();
+    let loader = FrontendSourceLoader::new(DiskSourceLoader::new(&root));
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshot = BuildSnapshotId::from_published_schema_str(&format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "07".repeat(Hash::BYTE_LEN)
+    ))
+    .unwrap();
+    let source = loader
+        .load_source_unit(
+            SourceUnitRequest {
+                snapshot,
+                input: SourceInput {
+                    package_id: PackageId::new("app"),
+                    module_path: ModulePath::new("templates"),
+                    normalized_path: normalize_path(&root, &path).unwrap(),
+                    edition: Edition::new("2026"),
+                    origin: SourceOriginInput::Disk { path: path.clone() },
+                },
+            },
+            &ids,
+        )
+        .unwrap();
+    let (output, witness) = Frontend::new(loader, NoImportedSummaries, MizarParserSeam)
+        .run_loaded_with_comment_metadata(source.clone(), text)
+        .unwrap();
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let resolved = SurfaceResolvedArena::lower_edition_bound_frontend(
+        &output,
+        Some(&source),
+        witness.as_ref(),
+    )
+    .unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(root.join("src")).unwrap();
+    std::fs::remove_dir(root).unwrap();
+
+    let collector = TemplateTypeParameterSourceCollector::new(
+        output.ast.as_ref().unwrap(),
+        resolved.module(),
+        &resolved,
+    )
+    .unwrap();
+    let rows = collector.collect().unwrap();
+    let owners = rows.bindings().iter().collect::<Vec<_>>();
+    assert_eq!(owners.len(), 2);
+    assert_ne!(
+        owners[0].1.definition_block(),
+        owners[1].1.definition_block()
+    );
+    let [first, arg1, x, arg2, y, second, arg3, z]: [SourceRange; 8] = text
+        .match_indices("Ty")
+        .map(|(start, name)| SourceRange {
+            source_id: source.source_id,
+            start,
+            end: start + name.len(),
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let at = |byte| collector.navigation_at(source.source_id, byte);
+    for (owner, declaration, uses) in [
+        (owners[0].0, first, vec![x, y]),
+        (owners[1].0, second, vec![z]),
+    ] {
+        for site in std::iter::once(&declaration).chain(&uses) {
+            for byte in site.start..site.end {
+                assert_eq!(at(byte), Some((owner, declaration, uses.clone())));
+            }
+            assert_eq!(at(site.end), None);
+        }
+    }
+    for byte in [
+        text.find("let").unwrap(),
+        arg1.start,
+        arg2.start,
+        arg3.start,
+    ] {
+        assert_eq!(at(byte), None);
+    }
+    assert_eq!(
+        collector.navigation_at(ids.next_source_id(snapshot).unwrap(), first.start),
+        None
+    );
 }
 
 #[test]
