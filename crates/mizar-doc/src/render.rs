@@ -2912,6 +2912,99 @@ mod source_tests {
     use super::*;
 
     #[test]
+    fn source_preview_distinguishes_markdown_links_at_original_offsets() {
+        use mizar_driver::cli::{CliInvocation, run_source_doc};
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!("mizar-doc-ford-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname='rivers'\nversion='1.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Cargo.lock"),
+            "version = 4\n[[package]]\nname='rivers'\nversion='1.0.0'\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/river.miz"),
+            "\u{feff}public theorem Brook: 0 = 0;\r\n\
+             ::: Brook `[ford](Brook)`\r\n\
+             ::: λ [ford](Brook) [dry](Missing)\r\n\
+             public theorem Crossing: 0 = 0;\r\n",
+        )
+        .unwrap();
+        let invocation = CliInvocation::parse([
+            "doc",
+            "--locked",
+            "--offline",
+            "--workspace",
+            root.to_str().unwrap(),
+        ])
+        .unwrap();
+        let index = run_source_doc(&invocation, |package, graphs| {
+            let graph = &graphs[0];
+            let witness = graph.source_comments(graph.entry()).unwrap();
+            let (arena, _) = graph.source(graph.entry()).unwrap();
+            let source = arena.source_context().unwrap();
+            let map = source.loading_map.as_ref().unwrap();
+            let block = MarkdownBlock::from_source_lines(witness.comments());
+            assert!(!block.fallback);
+            let original = |range: &Range<usize>| {
+                let (logical, loaded) = block
+                    .source_map
+                    .iter()
+                    .find(|(span, _)| span.start <= range.start && range.end <= span.end)
+                    .unwrap();
+                let start = loaded.start + (range.start - logical.start);
+                let loaded = TextRange::new(start, start + range.len());
+                let projected = map
+                    .original_range_for_loaded(source.source_id, loaded)
+                    .unwrap();
+                assert_eq!(
+                    projected.kind,
+                    mizar_session::LoadedToOriginalRangeKind::Exact
+                );
+                let TextRange { start, end } = projected.original;
+                &witness.original_text()[start..end]
+            };
+            assert!(block.events.iter().any(|(event, range)| {
+                matches!(event, Event::Text(_)) && original(range) == "Brook "
+            }));
+            assert!(block.events.iter().any(|(event, range)| {
+                matches!(event, Event::Code(_)) && original(range) == "`[ford](Brook)`"
+            }));
+            let links = block
+                .destinations
+                .iter()
+                .map(|(index, destination)| {
+                    let (event, range) = &block.events[*index];
+                    assert!(matches!(event, Event::Start(Tag::Link { .. })));
+                    // The first line contains the same spelling inside code.
+                    assert!(block.source_map[1].0.contains(&range.start));
+                    assert!(range.start <= destination.start && destination.end <= range.end);
+                    (original(range), original(destination))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                links,
+                [("[ford](Brook)", "Brook"), ("[dry](Missing)", "Missing")]
+            );
+            source_documentation(package, graphs)
+        })
+        .unwrap();
+        let page = fs::read_to_string(index).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert!(page.contains(
+            "<blockquote><p>Brook <code>[ford](Brook)</code>\nλ <a href=\"../src/river.miz\">ford</a> dry</p>\n</blockquote>"
+        ));
+    }
+
+    #[test]
     fn opaque_display_suppresses_only_enclosed_breaks_and_rules() {
         let prefix = "a  \nb\n\n***\n\n";
         let payload = "x  \ny\n***\n";
