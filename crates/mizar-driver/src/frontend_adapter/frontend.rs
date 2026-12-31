@@ -1567,6 +1567,7 @@ fn computation_scope_diagnostics(
             }
             let use_site = record.use_site().1;
             let insertion = record.insertion().1;
+            let argument = record.argument().1;
             let declaration = record.unavailable_declaration().1;
             let name = source.source_text.get(use_site.start..use_site.end)?;
             DiagnosticDraft::new(DiagnosticDraftInput {
@@ -1592,13 +1593,20 @@ fn computation_scope_diagnostics(
                     )
                     .ok()?,
                 ],
-                notes: Vec::new(),
+                notes: vec![DiagnosticNote::new(
+                    DiagnosticNoteKind::Note,
+                    format!(
+                        "The quantified declaration of `{name}` is not visible at the computation insertion point."
+                    ),
+                    Some(DiagnosticSpan::secondary(argument, Some("actual argument".to_owned())).ok()?),
+                )],
                 details: DiagnosticDetails::from_entries([
                     (
                         "resolve.name",
                         DiagnosticDetailValue::String(name.to_owned()),
                     ),
                     ("resolve.use_site", DiagnosticDetailValue::Source(use_site)),
+                    ("resolve.argument", DiagnosticDetailValue::Source(argument)),
                     (
                         "resolve.insertion",
                         DiagnosticDetailValue::Source(insertion),

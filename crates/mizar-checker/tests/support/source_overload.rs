@@ -9,7 +9,7 @@ use mizar_frontend::{
     },
     orchestration::Frontend,
     parsing::MizarParserSeam,
-    source::{FrontendSourceLoader, SourceUnitRequest},
+    source::{FrontendSourceLoader, SourceUnitLoader, SourceUnitRequest},
 };
 use mizar_resolve::{
     declarations::DeclarationShellCollector,
@@ -53,6 +53,10 @@ impl LexicalSummaryProvider for NoImports {
 
 impl SourceFixture {
     pub fn parse(source_text: &str, module_name: &str) -> Self {
+        Self::parse_with_context(source_text, module_name, false)
+    }
+
+    pub fn parse_with_context(source_text: &str, module_name: &str, bind_disk: bool) -> Self {
         let id = FIXTURE_ID.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("checker278-{id}"));
         std::fs::create_dir_all(root.join("src")).expect("create parser fixture directory");
@@ -66,26 +70,35 @@ impl SourceFixture {
             "mizar-session-build-snapshot-v1:{id:064x}"
         ))
         .expect("fixture snapshot");
-        let output = Frontend::new(
-            FrontendSourceLoader::new(DiskSourceLoader::new(&root)),
-            NoImports,
-            MizarParserSeam,
-        )
-        .run(
-            SourceUnitRequest {
-                snapshot,
-                input: SourceInput {
-                    package_id: module.package().clone(),
-                    module_path: module.path().clone(),
-                    normalized_path: mizar_session::normalize_path(&root, &path)
-                        .expect("normalize fixture path"),
-                    edition: Edition::new("2026"),
-                    origin: SourceOriginInput::Disk { path: path.clone() },
-                },
+        let loader = FrontendSourceLoader::new(DiskSourceLoader::new(&root));
+        let request = SourceUnitRequest {
+            snapshot,
+            input: SourceInput {
+                package_id: module.package().clone(),
+                module_path: module.path().clone(),
+                normalized_path: mizar_session::normalize_path(&root, &path)
+                    .expect("normalize fixture path"),
+                edition: Edition::new("2026"),
+                origin: SourceOriginInput::Disk { path: path.clone() },
             },
-            IDS.get_or_init(InMemorySessionIdAllocator::new),
-        )
-        .expect("parse fixture");
+        };
+        let ids = IDS.get_or_init(InMemorySessionIdAllocator::new);
+        let frontend = Frontend::new(loader.clone(), NoImports, MizarParserSeam);
+        let (output, bound) = if bind_disk {
+            let source = loader.load_source_unit(request, ids).unwrap();
+            let (output, witness) = frontend
+                .run_loaded_with_comment_metadata(source, source_text)
+                .unwrap();
+            let native = SurfaceResolvedArena::lower_edition_bound_frontend(
+                &output,
+                Some(&output.source),
+                witness.as_ref(),
+            )
+            .unwrap();
+            (output, Some(native))
+        } else {
+            (frontend.run(request, ids).expect("parse fixture"), None)
+        };
         std::fs::remove_dir_all(&root).expect("remove parser fixture directory");
         assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
         let ast = output.ast.expect("fixture AST");
@@ -94,7 +107,9 @@ impl SourceFixture {
             SignatureProjectionExtractor::new(&ast, &shells, NamespacePath::new(module_name))
                 .collect(&module);
         // Keep real resolver refusals for the conflicting-return negative case.
-        let native = SurfaceResolvedArena::lower(&ast, &module).expect("resolved fixture AST");
+        let native = bound.unwrap_or_else(|| {
+            SurfaceResolvedArena::lower(&ast, &module).expect("resolved fixture AST")
+        });
         let nodes = TypedArena::try_new(
             Some(TypedNodeId::new(native.arena().root().index())),
             native

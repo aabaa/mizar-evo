@@ -157,6 +157,74 @@ fn scheduled_frontend_computation_scope_reports_current_sites_and_blocks_depende
 }
 
 #[test]
+fn frontend_computation_scope_locates_actual_argument_and_only_unavailable_use() {
+    let text = format!(":: scope α\n{COMPUTATION_SCOPE_SOURCE}")
+        .replace("inspect(x = x)", "inspect(y = x)");
+    let fixture = Fixture::new(text.as_bytes());
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let submission = fixture.submit(&ids, &snapshots);
+    let snapshot = submission.session.captured().snapshot().id;
+    let (source, publisher) = execute(&submission, &ids, usize::MAX);
+    let result = execute_frontend(
+        &submission,
+        &ids,
+        &publisher,
+        source.output_refs,
+        (source_key(&fixture.version), Vec::new()),
+        Vec::new(),
+        None,
+    );
+    assert_eq!(result.status, PhaseStatus::Recoverable);
+    assert!(result.output_refs.is_empty());
+    let index = BuildDiagnosticIndex::from_batches(snapshot, result.diagnostics).unwrap();
+    let [record] = index.records() else {
+        panic!("only the quantified x is unavailable, y is unknown")
+    };
+    assert_eq!(record.code().number(), 206);
+    let DiagnosticPrimaryLocation::Span(primary) = record.primary_location() else {
+        panic!("expected the use of x")
+    };
+    let [note] = record.notes() else {
+        panic!("expected an argument note")
+    };
+    let [insertion, declaration] = record.secondary_spans() else {
+        panic!("expected insertion and declaration")
+    };
+    let range = |start, fragment: &str| mizar_session::SourceRange {
+        source_id: fixture.version.source_id,
+        start,
+        end: start + fragment.len(),
+    };
+    let clause = "by computation(inspect(y = x))";
+    let by = range(text.find(clause).unwrap(), clause);
+    let binder = range(text.find("for x").unwrap() + "for ".len(), "x");
+    let argument = range(text.find("y = x").unwrap(), "y = x");
+    let use_site = range(text.rfind('x').unwrap(), "x");
+    for (key, span, expected) in [
+        ("resolve.use_site", primary, use_site),
+        ("resolve.argument", note.span().unwrap(), argument),
+        ("resolve.insertion", insertion, by),
+        ("resolve.unavailable_declaration", declaration, binder),
+    ] {
+        assert_eq!(span.range(), expected);
+        assert_eq!(
+            record.details().entries().get(key),
+            Some(&DiagnosticDetailValue::Source(expected))
+        );
+    }
+    let rendered = render_diagnostics(DiagnosticRenderInput::new(
+        index.records(),
+        &fixture,
+        RenderOptions::plain(),
+    ));
+    assert!(rendered.contains("actual argument"));
+    assert!(rendered.contains(
+        "The quantified declaration of `x` is not visible at the computation insertion point."
+    ));
+}
+
+#[test]
 fn frontend_computation_scope_repeated_acquisition_preserves_distinct_uses_and_declarations() {
     let text = format!(
         "{COMPUTATION_SCOPE_SOURCE} theorem Other: for x being object holds x = x by computation(inspect(x = x));"

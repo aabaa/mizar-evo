@@ -23,7 +23,7 @@ use crate::{
 };
 pub(crate) use mizar_resolve::env::{ExportStatus, Visibility};
 use mizar_resolve::{
-    env::{ContributionKind, DefinitionKind, SymbolEnv, SymbolKind},
+    env::{ContributionKind, DefinitionKind, SymbolEntry, SymbolEnv, SymbolKind},
     names::{
         LocalTermBinding, LocalTermScope, NameReferenceCandidate, NameSymbolProjection,
         ResolvedVariableScope, SourceVariableBindingId, SourceVariableBindingKind,
@@ -35,7 +35,7 @@ use mizar_resolve::{
         SurfaceResolvedArena, SymbolId,
     },
 };
-use mizar_session::{SourceAnchor, SourceId, SourceRange};
+use mizar_session::{SourceAnchor, SourceId, SourceRange, TextRange};
 use mizar_syntax::ast::{
     SurfaceAstBuilder, SurfaceFormulaConnective, SurfaceFormulaPrefixOperator, SurfaceNodeId,
     SurfaceNodeKind as K, SurfaceOperatorAssociativity, SurfaceQuantifierKind, SurfaceTokenKind,
@@ -296,6 +296,76 @@ pub fn check_source_algorithm_call_targets(
         &mut originals,
     )?;
     Ok((definiens, body, originals))
+}
+
+/// Returns direct dependencies followed by direct dependents for a local definition.
+/// Each symbol maps to its declaration and all use sites in original input bytes.
+/// Only selected definiens occurrences in the captured snapshot are represented.
+// reason: Keep both directions in existing symbol and range types.
+#[allow(clippy::type_complexity)]
+pub fn source_definiens_navigation<'a>(
+    source: &SurfaceResolvedArena,
+    symbols: &'a SymbolEnv,
+    typed: &crate::typed_ast::TypedAst,
+    definition: &SymbolEntry,
+) -> Result<[BTreeMap<&'a SymbolId, (TextRange, Vec<TextRange>)>; 2], String> {
+    use mizar_resolve::env::DependencyEndpoint;
+
+    let invalid = || "invalid local definition navigation".to_owned();
+    let context = source.source_context().ok_or_else(invalid)?;
+    if symbols.symbols().get(definition.symbol()) != Some(definition)
+        || !matches!(
+            definition.kind(),
+            SymbolKind::Functor | SymbolKind::Algorithm
+        )
+    {
+        return Err(invalid());
+    }
+    let original = |anchor: &SourceAnchor| {
+        let SourceAnchor::Range(range) = anchor else {
+            return Err(invalid());
+        };
+        context
+            .line_map
+            .validate_range(*range)
+            .map_err(|_| invalid())?;
+        let span = TextRange::new(range.start, range.end);
+        match &context.loading_map {
+            None => Ok(span),
+            Some(map) => map
+                .original_range_for_loaded(range.source_id, span)
+                .map(|mapped| mapped.original)
+                .map_err(|_| invalid()),
+        }
+    };
+    let (references, _, originals) = check_source_algorithm_call_targets(source, symbols, typed)?;
+    let edges = mizar_resolve::symbols::source_definiens_dependencies(
+        source,
+        symbols,
+        &references,
+        &originals,
+    )?;
+    let mut direct = BTreeMap::new();
+    let mut dependents = BTreeMap::new();
+    for edge in edges.iter() {
+        let (DependencyEndpoint::Symbol(from), DependencyEndpoint::Symbol(to)) =
+            (edge.source(), edge.target())
+        else {
+            return Err(invalid());
+        };
+        for (owner, other, links) in [(from, to, &mut direct), (to, from, &mut dependents)] {
+            if owner == definition.symbol() {
+                let entry = symbols.symbols().get(other).ok_or_else(invalid)?;
+                let declaration = original(entry.origin().anchor())?;
+                links
+                    .entry(entry.symbol())
+                    .or_insert_with(|| (declaration, Vec::new()))
+                    .1
+                    .push(original(edge.anchor())?);
+            }
+        }
+    }
+    Ok([direct, dependents])
 }
 
 pub(crate) fn source_ground_numeral(source: &SurfaceResolvedArena, mut id: ResolvedNodeId) -> bool {
