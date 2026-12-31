@@ -24,7 +24,7 @@ use crate::resolved_ast::{
     FullyQualifiedName, LocalSymbolId, ModuleId, ResolvedNodeId, SemanticOrigin,
     SurfaceResolvedArena, SymbolId, SymbolRef,
 };
-use mizar_session::{SourceAnchor, SourceId, SourceRange};
+use mizar_session::{LoadedToOriginalRange, SourceAnchor, SourceId, SourceRange};
 use mizar_syntax::{SurfaceAst, SurfaceNodeId, SurfaceNodeKind, SurfaceNodeView, SurfaceTokenKind};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1670,6 +1670,71 @@ pub fn source_algorithm_call_inventory<'a>(
         return Err(invalid());
     }
     Ok(inventory)
+}
+
+/// Applications in inventory order, with the caller, direct region kind,
+/// application, callee and written arguments in original snapshot bytes.
+/// The caller's origin identifies the source. A bracket callee is its opening token.
+/// Unresolved means no target was selected, even for a known spelling.
+// Rationale: keep the projection local to this query without a second public inventory.
+#[allow(clippy::type_complexity)]
+pub fn source_algorithm_call_navigation<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &'a SymbolEnv,
+) -> Result<
+    Vec<(
+        &'a SymbolEntry,
+        &'a SurfaceNodeKind,
+        LoadedToOriginalRange,
+        LoadedToOriginalRange,
+        Vec<LoadedToOriginalRange>,
+        crate::resolved_ast::NodeResolutionState,
+    )>,
+    String,
+> {
+    let context = source.source_context().ok_or("missing source context")?;
+    let node = |id| {
+        source
+            .resolved_node_for(id)
+            .and_then(|id| source.arena().node(id))
+            .ok_or("missing algorithm call node")
+    };
+    let original = |id| {
+        let SourceAnchor::Range(range) = node(id)?.origin().anchor() else {
+            return Err("missing algorithm call range".to_owned());
+        };
+        let loaded = mizar_session::TextRange {
+            start: range.start,
+            end: range.end,
+        };
+        match &context.loading_map {
+            Some(map) => map
+                .original_range_for_loaded(range.source_id, loaded)
+                .map_err(|error| format!("{error:?}")),
+            None => Ok(LoadedToOriginalRange {
+                original: loaded,
+                kind: mizar_session::LoadedToOriginalRangeKind::Exact,
+            }),
+        }
+    };
+    let mut rows = Vec::new();
+    for algorithm in source_algorithm_call_inventory(source, symbols)? {
+        for call in algorithm.calls() {
+            rows.push((
+                algorithm.owner(),
+                node(call.region())?.kind(),
+                original(call.application())?,
+                original(call.callee())?,
+                call.arguments()
+                    .iter()
+                    .copied()
+                    .map(original)
+                    .collect::<Result<_, _>>()?,
+                crate::resolved_ast::NodeResolutionState::Unresolved,
+            ));
+        }
+    }
+    Ok(rows)
 }
 
 /// Returns complete same-block recursive groups from explicitly selected body calls.
