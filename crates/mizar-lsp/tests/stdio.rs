@@ -4088,6 +4088,61 @@ fn reference_location(uri: &str, line: u32, start: u32, end: u32) -> Value {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn imported_navigation_keeps_reference_completeness_separate() {
+    let (mut editor, client, owner, _) = navigation_workspace();
+    let hover = |editor: &mut Process, character: u32| {
+        editor.send(&frame(
+            json!({"jsonrpc":"2.0","id":31,"method":"textDocument/hover","params":{
+                "textDocument":{"uri":client},"position":{"line":1,"character":character}
+            }}),
+        ));
+        let response = editor.response();
+        assert_eq!(response["id"], 31);
+        response.get("result").unwrap().clone()
+    };
+    // Trace is an unused declaration, not a citation.
+    assert_eq!(
+        reference_result(&mut editor, &client, 1, 8, false),
+        json!([])
+    );
+    assert_eq!(imported_location(&mut editor, &client, 8), Value::Null);
+    assert_eq!(hover(&mut editor, 8), Value::Null);
+    assert_eq!(
+        reference_result(&mut editor, &client, 1, 30, true),
+        json!([
+            reference_location(&owner, 2, 6, 13),
+            reference_location(&client, 1, 24, 37)
+        ])
+    );
+
+    let root = editor.root.join("atlas");
+    fs::write(
+        root.join("src/new.miz"),
+        "import past.pole as P; theorem New: 0 = 0 by P.Bearing;",
+    )
+    .unwrap();
+    assert_eq!(
+        reference_result(&mut editor, &client, 1, 30, true),
+        Value::Null
+    );
+    assert_eq!(
+        reference_result(&mut editor, &client, 1, 8, false),
+        Value::Null
+    );
+    assert_eq!(imported_location(&mut editor, &client, 30)["uri"], owner);
+    assert_eq!(
+        hover(&mut editor, 30)["range"],
+        reference_location(&client, 1, 24, 37)["range"]
+    );
+
+    fs::write(root.join("one/src/relay.miz"), "").unwrap();
+    assert_eq!(imported_location(&mut editor, &client, 30), Value::Null);
+    assert_eq!(hover(&mut editor, 30), Value::Null);
+    editor.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn td_lsp_range_batches_distinct_originals() {
     let (mut editor, chart, owner, _) = navigation_workspace();
     let src = editor.root.join("atlas/src");
