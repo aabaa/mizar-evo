@@ -68,13 +68,14 @@ def rows(value):
     return value
 
 
-if sys.argv[1:2] == ["--by-element"]:
-    if len(sys.argv) < 3:
-        sys.exit("usage: analysis_before_after.py --by-element API_JSON ...")
+def group_by_element(inputs):
+    """Group ordered (file label, report) pairs from read(path, "semver-check").
+
+    Labels are for display only. Returned entries retain the original rows.
+    """
     reports, groups, display_only = [], {}, []
-    try:
-        for number, path in enumerate(map(Path, sys.argv[2:])):
-            api = read(path, "semver-check")
+    for number, (path, api) in enumerate(inputs):
+        try:
             commit, baseline = api["commit"], text(api["baseline"])
             if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit):
                 raise ValueError("expected full Git commit")
@@ -118,11 +119,17 @@ if sys.argv[1:2] == ["--by-element"]:
                 group["rows"].append(entry)
                 if bump == "MAJOR":
                     group["required_bump"] = bump
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        sys.exit(f"cannot group changes in {path}: {error}")
-    print(json.dumps(dict(reports=reports, groups=list(groups.values()),
-                          display_only=display_only), indent=2))
-    sys.exit(0)
+        except (ValueError, KeyError, TypeError) as error:
+            raise ValueError(f"{path}: {error}") from error
+    return dict(reports=reports, groups=list(groups.values()), display_only=display_only)
+
+
+def read_semver_reports(paths):
+    for path in paths:
+        try:
+            yield path, read(path, "semver-check")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise ValueError(f"{path}: {error}") from error
 
 
 def capture(directory):
@@ -174,30 +181,41 @@ def capture(directory):
     return baseline, api, {**policy, "selected": selected}
 
 
-if len(sys.argv) != 3:
-    sys.exit("usage: analysis_before_after.py BEFORE_DIR AFTER_DIR")
-try:
-    before, after = map(Path, sys.argv[1:])
-    if before.samefile(after):
-        raise ValueError("expected two capture directories")
-    baseline, api1, policy1 = capture(before)
-    other, api2, policy2 = capture(after)
-    if baseline != other:
-        raise ValueError("different Git baseline commit or version")
-except (OSError, ValueError, KeyError, TypeError) as error:
-    sys.exit(f"cannot compare reports: {error}")
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--by-element"]:
+        if len(sys.argv) < 3:
+            sys.exit("usage: analysis_before_after.py --by-element API_JSON ...")
+        try:
+            result = group_by_element(read_semver_reports(map(Path, sys.argv[2:])))
+        except ValueError as error:
+            sys.exit(f"cannot group changes in {error}")
+        print(json.dumps(result, indent=2))
+        sys.exit(0)
 
-print(json.dumps({
-    "git_baseline": baseline,
-    "view": "Parallel reports. Element labels can hide distinct declarations. "
-            "Schema v1 lacks policy identity even for the same scope. "
-            "Each graph_id identifies a snapshot and graph, separate from Git.",
-    "semver-check": {
-        k: {"before": api1[k], "after": api2[k]}
-        for k in ("candidate", "required_bump", "minimum_version", "sufficient", "success", "changes")
-    },
-    "deps-check": {
-        k: {"before": policy1[k], "after": policy2[k]}
-        for k in ("scope", "graph_id", "policy_active", "success", "selected", "violations")
-    },
-}, indent=2))
+    if len(sys.argv) != 3:
+        sys.exit("usage: analysis_before_after.py BEFORE_DIR AFTER_DIR")
+    try:
+        before, after = map(Path, sys.argv[1:])
+        if before.samefile(after):
+            raise ValueError("expected two capture directories")
+        baseline, api1, policy1 = capture(before)
+        other, api2, policy2 = capture(after)
+        if baseline != other:
+            raise ValueError("different Git baseline commit or version")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"cannot compare reports: {error}")
+
+    print(json.dumps({
+        "git_baseline": baseline,
+        "view": "Parallel reports. Element labels can hide distinct declarations. "
+                "Schema v1 lacks policy identity even for the same scope. "
+                "Each graph_id identifies a snapshot and graph, separate from Git.",
+        "semver-check": {
+            k: {"before": api1[k], "after": api2[k]}
+            for k in ("candidate", "required_bump", "minimum_version", "sufficient", "success", "changes")
+        },
+        "deps-check": {
+            k: {"before": policy1[k], "after": policy2[k]}
+            for k in ("scope", "graph_id", "policy_active", "success", "selected", "violations")
+        },
+    }, indent=2))
