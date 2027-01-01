@@ -4973,6 +4973,60 @@ fn cargo_check_identifies_failing_dependency_behind_same_named_reexports() {
 }
 
 #[test]
+fn cargo_check_distinguishes_vendored_dependency_at_same_name_and_version() {
+    let f = SourcePathFixture::new();
+    f.write(
+        ".cargo/config.toml",
+        "[registries.fixture]\nindex='https://fixture.invalid/index'\n\
+         [source.fixture]\nregistry='https://fixture.invalid/index'\nreplace-with='vendored'\n\
+         [source.vendored]\ndirectory='vendor'\n",
+    );
+    let manifest = "[package]\nname='series'\nversion='1.0.0'\nedition='2024'\n\
+                    [package.metadata.mizar]\nedition='2026'\n";
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[workspace]\n[dependencies]\n\
+             upstream={{package='series',version='=1.0.0',registry='fixture'}}\n"
+        ),
+    );
+    f.write("src/lib.rs", "");
+    f.write(
+        "src/sums.miz",
+        "import upstream.sums; definition func Zero: blank -> set equals {}; end;",
+    );
+    f.write("vendor/series-1.0.0/Cargo.toml", manifest);
+    f.write("vendor/series-1.0.0/src/lib.rs", "");
+    f.write(
+        "vendor/series-1.0.0/.cargo-checksum.json",
+        r#"{"files":{},"package":null}"#,
+    );
+    f.write(
+        "vendor/series-1.0.0/src/sums.miz",
+        "definition func Wrong: no_value -> set means it <> it; end;",
+    );
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+        .current_dir(f.root())
+        .args([
+            "mizar",
+            "check",
+            "--package",
+            "series",
+            "--locked",
+            "--offline",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "cargo mizar: series src/sums.miz: dependency series@1.0.0 sums (from \"vendor/series-1.0.0\", selected series@1.0.0): kernel.definition.existence\n"
+    );
+}
+
+#[test]
 fn cargo_checks_every_body_and_policy_before_standalone_transfer() {
     let f = linked_library();
     f.cargo(&["generate-lockfile", "--offline"], 0, "");
