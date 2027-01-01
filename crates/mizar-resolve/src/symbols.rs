@@ -765,10 +765,9 @@ pub fn source_computation_scope_evidence(
         .validate_against(ast, source.module())
         .map_err(|_| invalid())?;
     validated_source_symbol_ast(source, symbols)?;
-    let (scopes, parents) =
-        crate::names::validate_variable_surface_with_mode(ast, true).map_err(|_| invalid())?;
-    let bindings = crate::names::computation_scope_declarations(ast, source.module())
-        .map_err(|_| invalid())?;
+    let (bindings, (scopes, parents)) =
+        crate::names::computation_scope_declarations(ast, source.module())
+            .map_err(|_| invalid())?;
     // Outside this bounded local profile an omitted term declaration/import
     // could win a spelling. Refuse that context instead of inferring absence.
     for node in ast.node_views() {
