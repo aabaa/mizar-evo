@@ -2006,6 +2006,86 @@ lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
 }
 
 #[test]
+fn offline_doc_distinguishes_public_entries_for_one_original() {
+    let (root, lock, _) = comment_workspace();
+    let manifest = root.join("Cargo.toml");
+    let client = fs::read_to_string(&manifest).unwrap();
+    let client = client.replace("[workspace]", "[workspace]\nexclude=['bridge','second']")
+        + "next={package='relay',path='second'}\ncharts={package='atlas',path='leaf #1'}\n";
+    fs::write(manifest, client).unwrap();
+    let relay = fs::read_to_string(root.join("bridge/Cargo.toml")).unwrap();
+    fs::create_dir_all(root.join("second/src")).unwrap();
+    fs::write(
+        root.join("second/Cargo.toml"),
+        relay.replace("1.4.0", "2.0.0"),
+    )
+    .unwrap();
+    fs::write(root.join("second/src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("bridge/src/other.miz"),
+        "theorem Omitted: 0 = 0 proof thus 0 = 0; end;",
+    )
+    .unwrap();
+    fs::copy(
+        root.join("bridge/src/front.miz"),
+        root.join("second/src/front.miz"),
+    )
+    .unwrap();
+    let lock = lock.replace("['relay']", "['atlas','relay 1.4.0','relay 2.0.0']")
+        + "[[package]]\nname='relay'\nversion='2.0.0'\ndependencies=['atlas']\n";
+    fs::write(root.join("Cargo.lock"), &lock).unwrap();
+    fs::write(
+        root.join("src/main.miz"),
+        "import charts.bay, charts.bay as Direct, shelf.{front}, next.front as Map;\n\
+         theorem Route: 0 = 0 by Map.North;",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(root.join("bridge"))
+        .args(["doc", "--workspace", "..", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, imports) = page
+        .split_once("<summary>Imports in main</summary>")
+        .unwrap();
+    let (imports, _) = imports.split_once("</details>").unwrap();
+    assert_eq!(imports.matches("<dd>").count(), 2);
+    assert!(!imports.contains("ambiguous"));
+    for (name, kind, line) in [("North", "theorem", 6), ("South", "lemma", 9)] {
+        let (_, row) = imports.split_once(&format!("<dt>{name}</dt>")).unwrap();
+        let (row, _) = row.split_once("</dd>").unwrap();
+        assert!(row.ends_with(&format!(
+            "{kind} · atlas 3.2.1 · bay · leaf #1/src/bay.miz:{line}"
+        )));
+        assert_eq!(row.matches("Entry package:").count(), 2);
+        for (alias, via) in [
+            ("bay", ""),
+            ("Direct", ""),
+            (
+                "front",
+                " (re-export via front) · Entry package: relay 1.4.0",
+            ),
+            ("Map", " (re-export via front) · Entry package: relay 2.0.0"),
+        ] {
+            assert!(
+                row.contains(&format!(">{alias}.{name}</a>{via} · ")),
+                "{row}"
+            );
+            assert!(page.contains(&format!(
+                "href=\"../leaf%20%231/src/bay.miz\">{alias}.{name}</a> from atlas 3.2.1 · bay<br>"
+            )));
+        }
+    }
+    for hidden in ["Secret", "Omitted", "front.miz", root.to_str().unwrap()] {
+        assert!(!page.contains(hidden));
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_filters_import_names_by_consumer_and_distinct_owner() {
     let (root, _, _) = comment_workspace();
     let src = root.join("src");

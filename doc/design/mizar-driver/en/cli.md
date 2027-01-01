@@ -54,6 +54,10 @@ Diagnostics runs the same checks. Report the first failure with available
 package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
 Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
+On a missing local lock, human errors identify the current member and enclosing
+root only when the locked Cargo graph confirms membership. If `--package`
+matches only non-members, list their names and versions in Build key order.
+Neither hint changes selection or appears in Watch or JSON.
 
 `cargo mizar --help` lists the commands. Each analysis or refinement tool
 accepts `--help` alone and the options in [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)
@@ -63,6 +67,11 @@ integers. Refinement commands still exit 3 before workspace access. The three an
 commands retain that refusal without a lock. Otherwise run at a locked package
 root. Reject incomplete required inputs with exit 1. Report on stdout, with
 one schema-versioned record for `--json`. No client compilation or proof search.
+
+In human mode, successful dependency reports identify the requested file or
+explicit/default `--all` on stderr and distinguish display only, inactive policy
+and a check with no violations. Completed version comparisons identify the
+requested baseline, resolved commit and advisory or `--check` mode on stderr.
 
 `deps` and `deps-check` use the selected sources and their resolved closure.
 List canonical import and re-export edges, shortest witnesses in path order,

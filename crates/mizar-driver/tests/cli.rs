@@ -1466,6 +1466,80 @@ fn lemma_gate(f: &SourcePathFixture, code: i32) -> serde_json::Value {
 }
 
 #[test]
+fn cargo_analysis_distinguishes_reports_from_checks() {
+    let mut f = locked_lemma_versions();
+    let root = f.base.join("星 図");
+    fs::rename(f.root(), &root).unwrap();
+    f.root = root;
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    assert_eq!(
+        f.cargo(
+            &["mizar", "deps-check"],
+            0,
+            "--all (default), no active policy"
+        ),
+        f.cargo(
+            &["mizar", "deps-check", "--all"],
+            0,
+            "--all, no active policy"
+        )
+    );
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]\nlimit=[{{from='client.api',max_direct_modules=3}}]\n"
+        ),
+    );
+    let source = f.root().join("src/api.miz");
+    let file = source.to_str().unwrap();
+    let direct = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let deps = ["mizar", "deps", "--file", file];
+    let message = format!("cargo mizar deps: --file {file:?}, report only (policy not checked)");
+    let graph = f.cargo(&deps, 0, &message);
+    let output = direct(&deps);
+    assert!(output.status.success());
+    assert_eq!(output.stderr, format!("{message}\n").as_bytes());
+    assert_eq!(output.stdout, graph);
+    let check = ["mizar", "deps-check", "--file", file];
+    let checked = format!("cargo mizar deps-check: --file {file:?}, no policy violations");
+    assert_eq!(f.cargo(&check, 0, &checked), graph);
+    let json = direct(&["mizar", "deps-check", "--json", "--file", file]);
+    assert!(json.status.success() && json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["scope"], file);
+    assert_eq!(report["policy_active"], true);
+    let empty = ["mizar", "deps", "--file", ""];
+    assert!(
+        f.cargo(&empty, 2, "expected a non-empty value for --file")
+            .is_empty()
+    );
+    assert_eq!(direct(&empty).status.code(), Some(2));
+    let space = f.cargo(&["mizar", "deps", "--file", " ", "--json"], 1, "");
+    let error: serde_json::Value = serde_json::from_slice(&space).unwrap();
+    assert_eq!(error["scope"], " ");
+    assert_eq!(error["success"], false);
+
+    f.write("src/api.miz", "import older.laws as A; export A;");
+    let report = lemma_gate(&f, 1);
+    let commit = report["commit"].as_str().unwrap();
+    let baseline = format!("--baseline \"HEAD\" ({commit})");
+    let advisory = ["mizar", "semver-check", "--baseline", "HEAD"];
+    let gate = ["mizar", "semver-check", "--check", "--baseline", "HEAD"];
+    assert_eq!(
+        f.cargo(&advisory, 0, &format!("{baseline}, advisory only")),
+        f.cargo(&gate, 1, &format!("{baseline}, --check enabled"))
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+}
+
+#[test]
 fn cargo_semver_public_lemma_locked_owners() {
     use serde_json::json;
 
@@ -3036,6 +3110,117 @@ fn cargo_fmt_check_reports_first_source_reasons_without_writing() {
         )),
     );
     check("", ":: blue\n", &[], None);
+}
+
+#[test]
+fn cargo_check_distinguishes_member_start_and_dependency_only_names() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers=['tools/front','map']\nexclude=['v1','v2','old']\nresolver='3'\n",
+    );
+    for (dir, name, version) in [
+        ("tools/front", "pilot", 1),
+        ("map", "route", 3),
+        ("old", "route", 1),
+        ("v2", "chart", 2),
+        ("v1", "chart", 1),
+    ] {
+        let deps = if name == "pilot" {
+            "[dependencies]
+             legacy={package='route',path='../../old'}
+             newer={package='chart',path='../../v2'}
+             older={package='chart',path='../../v1'}"
+        } else {
+            ""
+        };
+        // Only the member named route has an edition that check rejects.
+        let edition = if dir == "map" { 2025 } else { 2026 };
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            &format!(
+                "[package]\nname='{name}'\nversion='{version}.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='{edition}'\n{deps}\n"
+            ),
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        f.write(&format!("{dir}/src/local.miz"), "type Scalar = set;\n");
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let root = f.root();
+    let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    let member = root.join("tools/front");
+    let args = [
+        "metadata",
+        "--locked",
+        "--offline",
+        "--format-version=1",
+        "--manifest-path=map/Cargo.toml",
+    ];
+    let metadata: serde_json::Value = serde_json::from_slice(&f.cargo(&args, 0, "")).unwrap();
+    assert_eq!(metadata["workspace_root"], root.to_str().unwrap());
+    let target = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == metadata["resolve"]["root"])
+        .unwrap();
+    assert_eq!(target["name"], "route");
+    assert_eq!(target["version"], "3.0.0");
+    let check = |cwd: &Path, name: &str, format: &str| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(cwd)
+            .args(["mizar", "check", "--package", name])
+            .args(["--message-format", format])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        if format == "json" {
+            assert!(output.stderr.is_empty(), "{output:?}");
+            let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            status["error"].as_str().unwrap().to_owned()
+        } else {
+            assert!(output.stdout.is_empty(), "{output:?}");
+            String::from_utf8(output.stderr).unwrap()
+        }
+    };
+    let route = ["mizar", "check", "--package", "route"];
+    f.cargo(
+        &route,
+        1,
+        "route src/local.miz: expected a top-level 2026 module",
+    );
+    f.cargo(
+        &["mizar", "check", "--package", "route", "--package", "route"],
+        2,
+        "usage",
+    );
+    assert_eq!(
+        check(&member, "route", "human"),
+        format!("cargo mizar: started in member pilot@1.0.0. Run from workspace root {root:?}\n")
+    );
+    // An excluded package below the same root is not a member.
+    let old = root.join("old");
+    assert!(
+        check(&old, "route", "human")
+            .starts_with(&format!("cargo mizar: {}/Cargo.lock:", old.display()))
+    );
+    assert!(
+        check(&member, "route", "json").starts_with(member.join("Cargo.lock").to_str().unwrap())
+    );
+
+    let mismatch = "expected a matching Mizar workspace member";
+    assert_eq!(
+        check(root, "chart", "human"),
+        format!("cargo mizar: {mismatch} (non-member packages: chart@1.0.0, chart@2.0.0)\n")
+    );
+    assert_eq!(check(root, "chart", "json"), mismatch);
+    assert_eq!(
+        check(root, "older", "human"),
+        format!("cargo mizar: {mismatch}\n")
+    );
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!member.join("Cargo.lock").exists());
+    assert!(!old.join("Cargo.lock").exists());
 }
 
 #[test]

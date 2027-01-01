@@ -103,6 +103,8 @@ fn main() -> ExitCode {
         return ExitCode::from(CliExitCode::UnavailableOwner.process_code() as u8);
     }
     let tool = TOOLS.iter().find(|(name, _)| *name == command);
+    let deps = matches!(command, "deps" | "deps-check");
+    let analysis = deps || command == "semver-check";
     let list = command == "--help" && args.len() == 0;
     if list || tool.is_some() && args.clone().eq([Some("--help")]) {
         if list {
@@ -130,8 +132,6 @@ fn main() -> ExitCode {
             }
             println!();
         }
-        let deps = matches!(command, "deps" | "deps-check");
-        let analysis = deps || command == "semver-check";
         if list || analysis {
             println!("\nRead-only analysis");
             println!("  Run at the workspace root with a Mizar package and Cargo.lock.");
@@ -193,6 +193,11 @@ fn main() -> ExitCode {
                 _ => true,
             };
             if !valid {
+                if analysis {
+                    eprintln!(
+                        "cargo mizar {command}: expected a non-empty value for {flag} that does not start with '-'"
+                    );
+                }
                 return usage();
             }
             continue;
@@ -238,8 +243,7 @@ fn main() -> ExitCode {
         return usage();
     }
 
-    if matches!(command, "deps" | "deps-check" | "semver-check") && Path::new("Cargo.lock").exists()
-    {
+    if analysis && Path::new("Cargo.lock").exists() {
         let result = (|| -> AnalysisResult<Value> {
             let root = env::current_dir()?;
             let graph =
@@ -264,6 +268,16 @@ fn main() -> ExitCode {
         } else if let Some(error) = report["error"].as_str() {
             eprintln!("cargo mizar: {error}");
         } else if command == "semver-check" {
+            let mode = if seen.contains("--check") {
+                "--check enabled"
+            } else {
+                "advisory only"
+            };
+            eprintln!(
+                "cargo mizar {command}: --baseline {:?} ({}), {mode}",
+                selector.unwrap(),
+                report["commit"].as_str().unwrap()
+            );
             print!(
                 "{} -> {}: ",
                 report["baseline"].as_str().unwrap(),
@@ -293,6 +307,21 @@ fn main() -> ExitCode {
                 );
             }
         } else {
+            if report["success"] == true {
+                let scope = match selector {
+                    Some(file) => format!("--file {file:?}"),
+                    None if seen.contains("--all") => "--all".to_owned(),
+                    None => "--all (default)".to_owned(),
+                };
+                let mode = if command == "deps" {
+                    "report only (policy not checked)"
+                } else if report["policy_active"] == true {
+                    "no policy violations"
+                } else {
+                    "no active policy"
+                };
+                eprintln!("cargo mizar {command}: {scope}, {mode}");
+            }
             if report["policy_active"] == false {
                 println!("No active dependency policy.");
             }
@@ -421,7 +450,7 @@ fn main() -> ExitCode {
         let result = match &before {
             _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
             Some(Err(error) | Ok((_, Err(error)))) => Err(error.clone().into()),
-            _ => dispatch(if watch { "check" } else { command }, package, json),
+            _ => dispatch(command, package, json),
         };
         if watch && before != Some(observe()) {
             continue;
@@ -1344,11 +1373,52 @@ fn dispatch(
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
     let toolchain = env!("CARGO_PKG_VERSION").parse()?;
     let inputs = default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
-    let selection = LockedWorkspace::read(&workspace, package)?;
+    let explain = !json && command != "watch";
+    let selection = LockedWorkspace::read(&workspace, package).map_err(|error| {
+        // The enclosing manifest/lock pair is only a hint. Require Cargo to
+        // confirm this directory is a member before suggesting a different root.
+        if explain
+            && root
+                .join("Cargo.lock")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            && let Some(parent) = root
+                .ancestors()
+                .skip(1)
+                .find(|dir| dir.join("Cargo.toml").is_file() && dir.join("Cargo.lock").is_file())
+            && let Some(path) = parent.to_str()
+            && let Ok(graph) = read_cargo_workspace(&WorkspaceRoot::new(path), &toolchain)
+            && let Some((key, _)) = graph
+                .iter()
+                .find(|(_, p)| p.workspace_member && p.root == root)
+        {
+            return format!(
+                "started in member {}@{}. Run from workspace root {path:?}",
+                key.name, key.version
+            );
+        }
+        error
+    })?;
     let packages = selection.packages();
     let members = selection.members().collect::<Vec<_>>();
     if members.is_empty() || package.is_some() && members.len() != 1 {
-        return Err("expected a matching Mizar workspace member".into());
+        let message = "expected a matching Mizar workspace member";
+        if explain
+            && members.is_empty()
+            && let Some(name) = package
+        {
+            let excluded = packages
+                .iter()
+                .filter(|(key, p)| key.name == name && !p.workspace_member)
+                .map(|(key, _)| format!("{}@{}", key.name, key.version))
+                .collect::<Vec<_>>();
+            if !excluded.is_empty() {
+                return Err(
+                    format!("{message} (non-member packages: {})", excluded.join(", ")).into(),
+                );
+            }
+        }
+        return Err(message.into());
     }
 
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
