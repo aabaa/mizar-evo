@@ -10,18 +10,26 @@ use mizar_session::{
 use std::{env, error::Error, fs, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
+    enum Query<'a> {
+        At(usize),
+        Boundaries(usize, usize),
+        Selection(&'a str, &'a [String]),
+    }
+
     let args = env::args().skip(1).collect::<Vec<_>>();
     let (root, query) = match args.as_slice() {
         [root] => (root, None),
-        [root, flag, byte] if flag == "--binding-at" => {
-            (root, Some((byte.parse::<usize>()?, None)))
-        }
+        [root, flag, byte] if flag == "--binding-at" => (root, Some(Query::At(byte.parse()?))),
         [root, flag, start, end] if flag == "--binding-boundaries" => {
-            (root, Some((start.parse()?, Some(end.parse::<usize>()?))))
+            (root, Some(Query::Boundaries(start.parse()?, end.parse()?)))
+        }
+        [root, flag, selected, candidates @ ..] if flag == "--binding-selection" => {
+            (root, Some(Query::Selection(selected, candidates)))
         }
         _ => {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
-                        [--binding-at BYTE | --binding-boundaries START END]"
+                        [--binding-at BYTE | --binding-boundaries START END | \
+                        --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
                 .into());
         }
     };
@@ -87,10 +95,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let checked =
         check_source_sequent(arena, symbols).map_err(|e| format!("check_source_sequent: {e}"))?;
 
-    if let Some((byte, end)) = query {
-        if byte >= original.len() || !original.is_char_boundary(byte) {
-            return Err("expected a UTF-8 character start in the original file".into());
-        }
+    if let Some(query) = query {
         let project = |range: SourceRange| {
             if range.source_id != source.source_id
                 || source.source_text.get(range.start..range.end).is_none()
@@ -117,6 +122,99 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(span)
         };
         let span = |r: &TextRange| format!("[{}, {})", r.start, r.end);
+        let (byte, end) = match query {
+            Query::At(byte) => (byte, None),
+            Query::Boundaries(start, end) => (start, Some(end)),
+            Query::Selection(start, candidates) => {
+                let mut sites = Vec::new();
+                let mut guards = Vec::new();
+                for (id, name, _, binder) in checked.bindings() {
+                    let origin = project(binder)?;
+                    sites.push((origin, id, name, "declaration"));
+                    for (_, range, binding) in checked.terms() {
+                        if binding != id {
+                            continue;
+                        }
+                        if range == binder {
+                            guards.push((id, origin));
+                        } else {
+                            sites.push((project(range)?, id, name, "written use"));
+                        }
+                    }
+                }
+                sites.sort_by_key(|(r, ..)| (r.start, r.end));
+                let mut selected = Vec::new();
+                let mut proposed = vec![false; sites.len()];
+                let mut separate = Vec::new();
+                let anchors = start.split(',').map(|s| (true, s));
+                let inputs = candidates.iter().map(|s| (false, s.as_str()));
+                for (anchor, input) in anchors.chain(inputs) {
+                    let kind = if anchor { "selection" } else { "candidate" };
+                    let (first, last) = match input.split_once("..") {
+                        Some((a, b)) if !anchor => (a.parse()?, Some(b.parse::<usize>()?)),
+                        _ => (input.parse::<usize>()?, None),
+                    };
+                    if first >= original.len()
+                        || !original.is_char_boundary(first)
+                        || last.is_some_and(|b| b <= first || !original.is_char_boundary(b))
+                    {
+                        return Err(format!("invalid original UTF-8 {kind} {input}").into());
+                    }
+                    let hits = sites
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (r, ..))| {
+                            first < r.end && last.map_or(r.start <= first, |b| r.start < b)
+                        })
+                        .collect::<Vec<_>>();
+                    match hits.as_slice() {
+                        [] => separate.push(format!("{kind} {input} has no recorded site")),
+                        [(_, (_, id, ..))] if anchor => selected.push((first, *id)),
+                        [(i, (r, ..))] if last.is_none_or(|b| *r == TextRange::new(first, b)) => {
+                            proposed[*i] = true;
+                        }
+                        _ => {
+                            let reason = if hits.len() > 1 {
+                                "ambiguous"
+                            } else {
+                                "partial"
+                            };
+                            for (_, (r, id, name, role)) in hits {
+                                separate.push(format!(
+                                    "{reason} {kind} {input} overlaps #{id} {name} {role} {}",
+                                    span(r)
+                                ));
+                            }
+                        }
+                    }
+                }
+                println!("{display} (exact original bytes, no proof checked)");
+                for row in separate {
+                    println!("{row}");
+                }
+                for (byte, binding) in selected {
+                    println!("selection at {byte} for binding #{binding}");
+                    for ((r, id, name, role), &included) in sites.iter().zip(&proposed) {
+                        let status = match (*id == binding, included) {
+                            (true, true) => "included",
+                            (true, false) => "missing",
+                            (false, true) => "mixed",
+                            (false, false) => continue,
+                        };
+                        println!("  {status} #{id} {name} {role} {}", span(r));
+                    }
+                    for (id, r) in &guards {
+                        if *id == binding {
+                            println!("  excluded guard #{id} {}", span(r));
+                        }
+                    }
+                }
+                return Ok(());
+            }
+        };
+        if byte >= original.len() || !original.is_char_boundary(byte) {
+            return Err("expected a UTF-8 character start in the original file".into());
+        }
         if let Some(end) = end {
             if end <= byte || original.get(byte..end).is_none() {
                 return Err("expected a nonempty original UTF-8 range".into());
