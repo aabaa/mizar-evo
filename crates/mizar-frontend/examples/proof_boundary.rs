@@ -15,6 +15,13 @@
 //! third cuts both inner keywords. Partial keywords are reported separately
 //! and never trigger expansion on their own.
 //!
+//! To read the innermost proof at a byte with only its direct subproofs folded, run
+//!
+//!     cargo run --locked -q -p mizar-frontend --example proof_boundary -- examples/proof-boundary/src/Steps.miz --fold 142
+//!
+//! The outer proof at 21..168 hides 111..138, leaving the following semicolon
+//! visible. The second view expands the marked ranges in memory.
+//!
 //! Use an import-free edition 2026 file under src/. All positions are
 //! zero-based UTF-8 bytes in the saved file, counting BOM and CRLF. Ranges
 //! exclude the end. This standalone syntax example does not check proofs.
@@ -61,27 +68,40 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("expected a file under src/")?;
     let mut args = args.peekable();
+    if args.next_if(|arg| arg == "--fold").is_some() {
+        let byte = args.next().ok_or("expected --fold BYTE")?.parse()?;
+        if args.next().is_some() {
+            return Err("expected --fold BYTE".into());
+        }
+        print!("{}", inspect(Path::new(&path), &[], &[], Some(byte))?);
+        return Ok(());
+    }
     if args.next_if(|arg| arg == "--select").is_some() {
         let ranges = args.collect::<Vec<_>>();
         if ranges.is_empty() {
             return Err("expected --select START..END [START..END ...]".into());
         }
-        print!("{}", inspect(Path::new(&path), &[], &ranges)?);
+        print!("{}", inspect(Path::new(&path), &[], &ranges, None)?);
         return Ok(());
     }
     let bytes = args.map(|arg| arg.parse()).collect::<Result<Vec<_>, _>>()?;
     if bytes.is_empty() {
-        return Err("expected BYTE [BYTE ...] or --select START..END [START..END ...]".into());
+        return Err("expected BYTE [BYTE ...], --select START..END [...] or --fold BYTE".into());
     }
     print!("{}", navigate(Path::new(&path), &bytes)?);
     Ok(())
 }
 
 fn navigate(file: &Path, bytes: &[usize]) -> Result<String, Box<dyn Error>> {
-    inspect(file, bytes, &[])
+    inspect(file, bytes, &[], None)
 }
 
-fn inspect(file: &Path, bytes: &[usize], selections: &[String]) -> Result<String, Box<dyn Error>> {
+fn inspect(
+    file: &Path,
+    bytes: &[usize],
+    selections: &[String],
+    fold: Option<usize>,
+) -> Result<String, Box<dyn Error>> {
     let path = file.canonicalize()?;
     let root = path
         .ancestors()
@@ -163,6 +183,77 @@ fn inspect(file: &Path, bytes: &[usize], selections: &[String]) -> Result<String
         Ok::<_, &str>(range.start..range.end)
     };
     let mut report = String::new();
+    if let Some(byte) = fold {
+        let saved = std::fs::read_to_string(&source.file_path)?;
+        let (loaded, segments) = mizar_session::normalize_source_text(&saved);
+        if loaded != source.source_text.as_ref()
+            || segments.as_ref() != source.loading_map.as_ref().map(|map| &map.segments)
+        {
+            return Err("saved source changed during inspection".into());
+        }
+        if byte >= saved.len() || !saved.is_char_boundary(byte) {
+            return Err(format!("expected a UTF-8 character at byte {byte}").into());
+        }
+
+        // Take the forward entry of each bidirectional pair.
+        let mut proofs = Vec::new();
+        for &(open, close, block) in pairs.iter().step_by(2) {
+            let (open, close, block) = (original(open)?, original(close)?, original(block)?);
+            if block != (open.start..close.end)
+                || open.end > close.start
+                || saved.get(open) != Some("proof")
+                || saved.get(close) != Some("end")
+            {
+                return Err("incomplete proof pair".into());
+            }
+            proofs.push(block);
+        }
+        proofs.sort_by_key(|proof| proof.start);
+        let selected = proofs
+            .iter()
+            .filter(|proof| proof.contains(&byte))
+            .min_by_key(|proof| proof.len())
+            .ok_or("no enclosing proof")?;
+        let mut folded = String::new();
+        let mut ancestors = Vec::<&Range<usize>>::new();
+        let mut omissions = Vec::new();
+        let mut cursor = 0;
+        for proof in &proofs {
+            while ancestors.last().is_some_and(|p| p.end <= proof.start) {
+                ancestors.pop();
+            }
+            if let Some(&parent) = ancestors.last() {
+                if proof.start == parent.start || proof.end >= parent.end {
+                    return Err("overlapping proof boundaries".into());
+                }
+                if parent == selected {
+                    folded.push_str(&saved[cursor..proof.start]);
+                    let start = folded.len();
+                    write!(folded, "[… {proof:?}]")?;
+                    omissions.push((start..folded.len(), proof));
+                    cursor = proof.end;
+                }
+            }
+            ancestors.push(proof);
+        }
+        folded.push_str(&saved[cursor..]);
+
+        // Expand recorded slots, so marker-like text in the source is inert.
+        let mut restored = String::with_capacity(saved.len());
+        let mut cursor = 0;
+        for (slot, proof) in omissions {
+            restored.push_str(&folded[cursor..slot.start]);
+            restored.push_str(&saved[proof.clone()]);
+            cursor = slot.end;
+        }
+        restored.push_str(&folded[cursor..]);
+        if restored != saved {
+            return Err("fold expansion changed the saved bytes".into());
+        }
+        return Ok(format!(
+            "byte {byte}  ProofBlock {selected:?}\nfolded\n{folded}\nrestored\n{restored}"
+        ));
+    }
     if !selections.is_empty() {
         // Validate endpoints in the same snapshot, including EOF and bytes
         // on either side of a normalized line break.
