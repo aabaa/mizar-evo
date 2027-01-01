@@ -1,8 +1,10 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE...]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
-//! inside one declaration. Ranges are half-open. Unresolved sites imply no
-//! target, recursion, executability or contract result.
+//! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
+//! per offset, with one-based actuals in written order. Ranges are half-open.
+//! A degraded application or selected part yields only a candidate.
+//! Unresolved sites imply no target, recursion, executability or contract result.
 
 use mizar_resolve::{
     env::SymbolKind, imports::LockedWorkspace, resolved_ast::ModuleId,
@@ -22,10 +24,18 @@ fn span(range: &LoadedToOriginalRange) -> String {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    let (root, byte) = match args.as_slice() {
-        [root] => (root, None),
-        [root, byte] => (root, Some(byte.parse::<usize>()?)),
-        _ => return Err("usage: algorithm_calls ROOT [BYTE]".into()),
+    let (root, byte, positions) = match args.as_slice() {
+        [root] => (root, None, vec![]),
+        [root, byte] if byte != "--at" => (root, Some(byte.parse::<usize>()?), vec![]),
+        [root, flag, bytes @ ..] if flag == "--at" && !bytes.is_empty() => (
+            root,
+            None,
+            bytes
+                .iter()
+                .map(|b| b.parse::<usize>())
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        _ => return Err("usage: algorithm_calls ROOT [BYTE | --at BYTE...]".into()),
     };
     let workspace = WorkspaceRoot::new(root);
     let locked = LockedWorkspace::read(&workspace, None)?;
@@ -66,6 +76,48 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (arena, symbols) = graph.source(&entry).ok_or("missing local source")?;
     let source = arena.source_context().ok_or("missing source context")?;
     let calls = source_algorithm_call_navigation(arena, symbols)?;
+    let original = graph
+        .source_comments(&entry)
+        .map_or(source.source_text.as_ref(), |witness| {
+            witness.original_text()
+        });
+    if fs::read(&path)? != original.as_bytes() {
+        return Err("source changed during inspection".into());
+    }
+    if !positions.is_empty() {
+        println!("{} (original UTF-8 bytes, end exclusive)", path.display());
+        for position in positions {
+            println!("byte {position}");
+            let contains = |range: &LoadedToOriginalRange| {
+                (range.original.start..range.original.end).contains(&position)
+            };
+            for (caller, region, application, callee, args, state) in &calls {
+                if !contains(application) {
+                    continue;
+                }
+                let (role, precision) = if contains(callee) {
+                    (format!("callee {}", span(callee)), callee.kind)
+                } else if let Some(i) = args.iter().position(contains) {
+                    (format!("actual {} {}", i + 1, span(&args[i])), args[i].kind)
+                } else {
+                    ("other".to_owned(), application.kind)
+                };
+                let confidence = if application.kind == LoadedToOriginalRangeKind::Exact
+                    && precision == LoadedToOriginalRangeKind::Exact
+                {
+                    "match"
+                } else {
+                    "candidate"
+                };
+                println!(
+                    "  {confidence} {} {region:?} {state:?} application {} {role}",
+                    caller.primary_spelling(),
+                    span(application)
+                );
+            }
+        }
+        return Ok(());
+    }
     let mut callers = Vec::new();
     for caller in symbols
         .symbols()
@@ -97,14 +149,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("expected a byte inside exactly one local algorithm declaration".into());
     }
     callers.sort_by_key(|(_, declaration)| declaration.original.start);
-    let original = graph
-        .source_comments(&entry)
-        .map_or(source.source_text.as_ref(), |witness| {
-            witness.original_text()
-        });
-    if fs::read(&path)? != original.as_bytes() {
-        return Err("source changed during inspection".into());
-    }
     println!("{} (original UTF-8 bytes, end exclusive)", path.display());
     for (caller, declaration) in callers {
         println!(
