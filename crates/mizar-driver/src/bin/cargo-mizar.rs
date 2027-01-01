@@ -1848,7 +1848,7 @@ fn dispatch(
                 );
             }
         }
-        let result = stage(&workspace, &selection, key, &mut graphs);
+        let result = stage(&workspace, &selection, key, &mut graphs, explain);
         fresh(&graphs)?;
         match result.map_err(|error| match member.files.as_slice() {
             [file] => format!("{} {}: {error}", key.name, file.normalized_path),
@@ -1893,6 +1893,7 @@ fn stage(
     selection: &LockedWorkspace,
     key: &CargoPackageKey,
     graphs: &mut Vec<(ModuleResolver, BuildSnapshotId)>,
+    explain: bool,
 ) -> Result<Staged, Box<dyn std::error::Error>> {
     let packages = selection.packages();
     let client = &packages[key];
@@ -2175,6 +2176,23 @@ fn stage(
     } else {
         let mut available = Vec::new();
         let mut programs = Vec::new();
+        let describe = |id: &ModuleId, error: String| {
+            let path = id.path().as_str();
+            if explain
+                && id.package() != &client.package_id
+                && owned
+                    .keys()
+                    .any(|&other| other != id && other.path() == id.path())
+                && let Some((owner, _)) =
+                    packages.iter().find(|(_, p)| &p.package_id == id.package())
+            {
+                return format!(
+                    "dependency {}@{} {path} (selected {}@{}): {error}",
+                    owner.name, owner.version, key.name, key.version
+                );
+            }
+            format!("{path}: {error}")
+        };
         current_inputs()?;
         for module in &order {
             let id = module.entry();
@@ -2201,8 +2219,8 @@ fn stage(
                 foundation(module)?;
                 continue;
             }
-            let describe = |e: String| format!("{}: {e}", id.path().as_str());
-            mizar_checker::source_sequent::check_module_references(module).map_err(describe)?;
+            mizar_checker::source_sequent::check_module_references(module)
+                .map_err(|e| describe(id, e))?;
         }
         current_inputs()?;
         for module in &order {
@@ -2210,7 +2228,7 @@ fn stage(
             if module.is_reexport_only() || boolean == Some(id) {
                 continue;
             }
-            let describe = |e: String| format!("{}: {e}", id.path().as_str());
+            let describe = |e| describe(id, e);
             if !module.imports().exports().is_empty() {
                 return Err(describe("algorithms.unsupported_source_types".into()).into());
             }

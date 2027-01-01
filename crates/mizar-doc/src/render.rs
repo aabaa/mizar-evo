@@ -364,6 +364,12 @@ pub fn source_documentation(
                         )
                         .unwrap();
                     } else {
+                        // Every route lands here, but the displayed alias belongs to this consumer.
+                        writeln!(
+                            body,
+                            "<h3>{kind} {label} · {display} <small>(import in {module})</small></h3>"
+                        )
+                        .unwrap();
                         let (_, items) = external_modules
                             .entry(target.clone())
                             .or_insert_with(|| (display.clone(), String::new()));
