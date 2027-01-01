@@ -7,6 +7,28 @@ to that file, can you choose a module?
 From the repository root, use a local Rust toolchain with the locked
 dependencies already cached. Keep the checkout unchanged during the run.
 
+## Jump to another import of the same file
+
+Pass one or more zero-based byte positions in the loaded entry text.
+In `guide.miz`, byte 27 starts `Nearby` and byte 50 starts `Broadcast`.
+
+```sh
+CARGO_NET_OFFLINE=true cargo run --locked --offline -p mizar-resolve --example local_ownership -- \
+  --same-file 27 50 --from src/guide.miz atlas
+```
+
+| Loaded byte | Selected import | Other direct import |
+| --- | --- | --- |
+| 27 | `Nearby` at `7..33` | `Broadcast` at `35..59` |
+| 50 | `Broadcast` at `35..59` | `Nearby` at `7..33` |
+
+Each byte must fall inside exactly one half-open import range. The comma
+at byte 33 and the uses in the lemma are outside both ranges.
+The resolver records `src/relay/src/pulse.miz` for both targets. The
+query compares those disk paths exactly, without following symlinks or
+matching file contents. Read each `Pulse` origin with its own Cargo ID
+and module path. Source IDs are local to their respective loads.
+
 ## Find the imports of a shared file
 
 Pass the original path after `--owners`. Choose the entry with its path
