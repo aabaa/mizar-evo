@@ -8,7 +8,9 @@ import subprocess
 import sys
 
 COMMAND = ["cargo", "mizar", "watch", "--locked", "--offline", "--message-format", "json", "--count"]
-USAGE = "watch.py record DIR COUNT (--workspace | --package NAME)  or  watch.py (read | failure-runs) DIR"
+USAGE = ("watch.py record DIR COUNT (--workspace | --package NAME)  or  "
+         "watch.py (read | failure-runs) DIR  or  watch.py failure-context DIR ORDINAL "
+         "(one-based watch.jsonl line of a failure)")
 
 
 def selection(args):
@@ -84,7 +86,7 @@ def report_error(line, scope):
     return None
 
 
-def read(directory, *, failure_runs=False):
+def read(directory, *, failure_runs=False, failure=None):
     receipt = (directory / "run.json").read_bytes()
     run = json.loads(receipt.decode(), object_pairs_hook=unique)
     if (not receipt.endswith(b"\n") or not isinstance(run, dict)
@@ -104,8 +106,30 @@ def read(directory, *, failure_runs=False):
     reports = [report_error(line, scope) for line in lines]
     if code != int(reports[-1] is not None):
         raise ValueError("watch exit disagrees with final report")
+    if failure is not None and (failure > count or reports[failure - 1] is None):
+        raise ValueError("ordinal must identify a failed watch.jsonl report")
 
     print(*scope, f"(watch exit {code})")
+    if failure is not None:
+        # Expand the selected line to the zero-based failure interval [start, end).
+        start, end = failure - 1, failure
+        while start and reports[start - 1] is not None:
+            start -= 1
+        while end < count and reports[end] is not None:
+            end += 1
+        print(f"selected failure watch.jsonl:{failure}",
+              json.dumps(reports[failure - 1], ensure_ascii=False))
+        print("previous success", f"watch.jsonl:{start}" if start else "none")
+        print("next success", f"watch.jsonl:{end + 1}" if end < count else "none")
+        for index in range(start + 1, end):
+            if reports[index] != reports[index - 1]:
+                print(f"first error change watch.jsonl:{index + 1}",
+                      json.dumps(reports[index], ensure_ascii=False))
+                break
+        else:
+            print("first error change none")
+        return code
+
     if failure_runs:
         if all(error is None for error in reports):
             print("no failures")
@@ -155,6 +179,8 @@ try:
             sys.exit(read(Path(directory)))
         case ["failure-runs", directory]:
             sys.exit(read(Path(directory), failure_runs=True))
+        case ["failure-context", directory, ordinal] if re.fullmatch(r"[1-9][0-9]*", ordinal):
+            sys.exit(read(Path(directory), failure=int(ordinal)))
         case _:
             raise ValueError(USAGE)
 except (OSError, ValueError, TypeError, RecursionError) as exc:
