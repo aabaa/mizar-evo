@@ -1,6 +1,6 @@
 use mizar_build::{
     planner::ManifestDiagnostics,
-    scheduler::{SchedulerEventKind, TaskState},
+    scheduler::{SchedulerEventKind, TaskState, TaskStateRecord},
     task_graph::PipelinePhase,
 };
 
@@ -104,6 +104,10 @@ pub(super) fn output_from_submission(
         invocation,
         exit_code,
         driver.events(submission.session.id),
+        submission
+            .scheduler_run
+            .as_ref()
+            .map_or(&[], |run| run.task_states.as_slice()),
         None,
     )
 }
@@ -197,6 +201,7 @@ fn render_driver_error_output(
         invocation,
         exit_code,
         driver.events(session.id),
+        &[],
         Some((owner, diagnostics_count)),
     )
 }
@@ -222,13 +227,14 @@ fn render_driver_output(
     invocation: &CliInvocation,
     exit_code: CliExitCode,
     stream: BuildEventStream,
+    task_states: &[TaskStateRecord],
     diagnostics_gap: Option<(&'static str, usize)>,
 ) -> CliOutput {
     let mut stdout = String::new();
     let mut stderr = String::new();
     match invocation.message_format {
         CliMessageFormat::Human => {
-            render_human_events(invocation, &stream, &mut stderr);
+            render_human_events(invocation, &stream, task_states, &mut stderr);
             if let Some((owner, count)) = diagnostics_gap {
                 stderr.push_str(&format!(
                     "mizar build: owner_gap owner={owner} classification=external_dependency_gap diagnostics={count}\n"
@@ -251,13 +257,32 @@ fn render_driver_output(
     }
 }
 
-fn render_human_events(invocation: &CliInvocation, stream: &BuildEventStream, output: &mut String) {
+fn render_human_events(
+    invocation: &CliInvocation,
+    stream: &BuildEventStream,
+    task_states: &[TaskStateRecord],
+    output: &mut String,
+) {
+    let blockers = task_states
+        .iter()
+        .filter(|record| !record.blocked_by.is_empty())
+        .map(|record| (record.task_id.as_str(), &record.blocked_by))
+        .collect::<std::collections::BTreeMap<_, _>>();
     for event in stream.events() {
         if invocation.quiet && !matches!(event.kind, BuildEventKind::SessionFinished { .. }) {
             continue;
         }
         output.push_str("mizar build: ");
         output.push_str(&human_event(event));
+        if let BuildEventKind::TaskProgress { task } = &event.kind
+            && task.scheduler_event == SchedulerEventKind::TaskBlocked
+            && let Some(ids) = blockers.get(task.task_id.as_str())
+        {
+            for id in *ids {
+                output.push_str(" blocked_by=");
+                output.push_str(id.as_str());
+            }
+        }
         output.push('\n');
     }
 }
