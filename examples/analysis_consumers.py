@@ -40,6 +40,16 @@ order as above, or null for zero. Both use the original shortest distance.
 via_reachable includes routes of any length through the module.
 longer_via_reachable checks for one strictly longer than that distance.
 
+To partition the original shortest routes by two intermediate modules, use
+four distinct full non-core keys from a single complete graph.
+
+    python3 examples/analysis_consumers.py --shortest-waypoints graph.json "$root" "$target" "$first" "$second"
+
+The classes both (either order), first_only, second_only and neither sum
+to shortest_count. Each has a decimal count and the first canonical path
+as a sequence of saved edges, or null when empty. longer_reachable tells
+whether any strictly longer route has that same waypoint combination.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -374,6 +384,61 @@ def shortest_via(filename, root, target, via):
     }
 
 
+def shortest_waypoints(filename, root, target, first, second):
+    report, _, order, reachable = read_layer_graph(filename, [root, target, first, second])
+    distance, steps = shortest_steps(report, order, target)
+    if root not in distance:
+        raise ValueError("target unreachable from root")
+
+    # Each suffix includes its starting module. Bits record which waypoints it visits.
+    bits = {first: 1, second: 2}
+    edges = report["edges"]
+    totals = {target: 1}
+    counts = {target: Counter({0: 1})}
+    longest = {target: {0: 0}}
+    for source, children in steps.items():
+        if source == target or (source != root and source not in reachable[root]):
+            continue
+        bit = bits.get(source, 0)
+        totals[source] = sum(totals[n] for n in children)
+        counts[source] = Counter()
+        for child in children:
+            for mask, count in counts[child].items():
+                counts[source][mask | bit] += count
+
+        # Only the length check can take edges outside the shortest DAG.
+        lengths = {}
+        for child in edges[source]:
+            for mask, length in longest.get(child, {}).items():
+                state = mask | bit
+                lengths[state] = max(lengths.get(state, 0), length + 1)
+        longest[source] = lengths
+
+    if sum(counts[root].values()) != totals[root]:
+        raise ValueError("inconsistent shortest route partition")
+
+    # Take the first matching suffix and clear each waypoint as we enter it.
+    classes = {}
+    for mask, name in enumerate(("neither", "first_only", "second_only", "both")):
+        count = counts[root][mask]
+        path = []
+        source, remaining = root, mask
+        while count and source != target:
+            child = next(n for n in steps[source] if counts[n][remaining])
+            path.append({"from": source, "to": child, "kinds": edges[source][child]})
+            remaining ^= bits.get(child, 0)
+            source = child
+        classes[name] = {
+            "count": str(count), "path": path or None,
+            "longer_reachable": longest[root].get(mask, 0) > distance[root],
+        }
+    return {
+        "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
+        "target": target, "first": first, "second": second, "distance": distance[root],
+        "shortest_count": str(totals[root]), "classes": classes,
+    }
+
+
 def compare_reachability(before, after, root, target):
     if posixpath.samefile(before, after):
         raise ValueError("expected two independently saved reports")
@@ -606,6 +671,11 @@ def policy_index(filename, check):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args[:1] == ["--shortest-waypoints"]:
+            if len(args) != 6:
+                sys.exit("usage: analysis_consumers.py --shortest-waypoints REPORT ROOT TARGET FIRST SECOND")
+            print(json.dumps(shortest_waypoints(*args[1:]), sort_keys=True, indent=2))
+            sys.exit(0)
         if args[:1] == ["--shortest-via"]:
             if len(args) != 5:
                 sys.exit("usage: analysis_consumers.py --shortest-via REPORT ROOT TARGET VIA")
@@ -632,6 +702,7 @@ if __name__ == "__main__":
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
                      "--shortest-routes REPORT ROOT TARGET RANK | "
                      "--shortest-via REPORT ROOT TARGET VIA | "
+                     "--shortest-waypoints REPORT ROOT TARGET FIRST SECOND | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
