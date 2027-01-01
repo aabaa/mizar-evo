@@ -2006,6 +2006,59 @@ lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
 }
 
 #[test]
+fn offline_doc_keeps_list_and_quote_with_the_adjacent_annotated_theorem() {
+    let (root, lock, _) = comment_workspace();
+    let source = "import shelf.front as Map;
+::: - Detached bearings
+::: - Old route
+@suppress(W0102)
+
+theorem Bay: 0 = 0 by Map.North;
+::: > Superseded warning
+@suppress(W0102)
+:: New survey
+lemma Inlet: 0 = 0 by Map.North;
+::: Approach from the east.
+:::
+::: - Pass the first buoy.
+::: - Keep the pier to port.
+:::
+::: > Leave room for the ferry.
+@suppress(W0102)
+theorem Landing: 0 = 0 by Map.North;
+::: Next crossing.
+public theorem Ferry: 0 = 0 by Map.North;";
+    let file = root.join("src/main.miz");
+    fs::write(&file, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    for name in ["Bay", "Inlet", "Landing", "Ferry"] {
+        assert!(page.contains(&format!(" {name} : 0 = 0</code>")), "{page}");
+    }
+    for detached in ["Detached bearings", "Old route", "Superseded warning"] {
+        assert!(!page.contains(detached), "{detached}");
+    }
+    let (_, landing) = page.split_once(" Landing : 0 = 0</code>").unwrap();
+    let (landing, next) = landing.split_once("</div>").unwrap();
+    assert!(landing.contains(concat!(
+        "</article>\n<blockquote><p>Approach from the east.</p>\n",
+        "<ul>\n<li>Pass the first buoy.</li>\n<li>Keep the pier to port.</li>\n</ul>\n",
+        "<blockquote>\n<p>Leave room for the ferry.</p>\n</blockquote>\n</blockquote>"
+    )));
+    assert_eq!(page.matches("Leave room for the ferry.").count(), 1);
+    assert!(next.contains(" Ferry : 0 = 0</code>"));
+    assert!(next.contains("</article>\n<blockquote><p>Next crossing.</p>"));
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_filters_import_names_by_consumer_and_distinct_owner() {
     let (root, _, _) = comment_workspace();
     let src = root.join("src");
