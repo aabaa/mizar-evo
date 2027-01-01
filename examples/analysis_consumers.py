@@ -9,6 +9,7 @@ key including its package suffix from the list (keys can contain spaces).
     python3 /path/to/examples/analysis_consumers.py --entries graph.json "$id1" "$id2" "$id3"
     python3 /path/to/examples/analysis_consumers.py --common graph.json "$entry1" "$entry2"
     python3 /path/to/examples/analysis_consumers.py --sources graph.json "$target1" "$target2"
+    python3 /path/to/examples/analysis_consumers.py --direct-starts graph.json "$source"
 
 For a narrower graph, capture with --file src/example.miz instead of --all.
 Use a package-relative path for all queries. The report omits the package
@@ -55,6 +56,12 @@ Each route is one example. Other routes can bypass a reading start.
 most downstream selected users reaching every target by nonempty paths.
 Follow each route backwards to an upstream selected user. A user can
 appear under several starts. Routes may cross unselected dependencies.
+
+With --direct-starts, choose one selected source. Its inclusion-minimal
+reading starts cover all ordinary dependencies, counting each start itself.
+Each other direct dependency has one example route from a start. This
+doesn't establish import necessity or removability, visibility, actual use,
+proof dependencies or policy compliance.
 
 To find shared policy witnesses, save both reports from the same unchanged
 package with the same selector. Keep the exit codes. A complete check with
@@ -375,6 +382,43 @@ def show_frontier(filename, keys, reverse):
             print("  Example path", " ".join(route))
 
 
+def show_direct_starts(filename, source):
+    report, selected, _, reachable = read_capture(filename, "entries", [source])
+    if source not in selected:
+        raise ValueError("expected a selected source")
+    nodes, edges = report["nodes"], report["edges"]
+    ordinary = sorted(reachable[source] - {"core"}, key=lambda n: (nodes[n]["path"], n))
+    direct = [n for n in ordinary if n in edges[source]]
+
+    # In this DAG, following predecessors inside the closure must end at a
+    # direct dependency. No other dependency can reach such a starting point.
+    predecessor = {}
+    for n in ordinary:
+        for dest in edges[n]:
+            if dest != "core":
+                predecessor.setdefault(dest, n)
+    starts = [n for n in direct if n not in predecessor]
+
+    print(f'graph_id={report["graph_id"]} scope={json.dumps(report["scope"])} complete=true')
+    print("Selected source", json.dumps(source))
+    print("Ordinary dependencies covered (excluding implicit core):", len(ordinary))
+    print("Inclusion-minimal reading starts:", len(starts))
+    for n in starts:
+        print("  Start", json.dumps(n), "+".join(edges[source][n]))
+    print("Other direct dependencies reachable from these starts:", len(direct) - len(starts))
+    for n in direct:
+        if n in predecessor:
+            print("  Direct", json.dumps(n), "+".join(edges[source][n]))
+            route = [json.dumps(n)]
+            while n in predecessor:
+                prev = predecessor[n]
+                route.extend((f"--{'+'.join(edges[prev][n])}-->", json.dumps(prev)))
+                n = prev
+            print("    Example path", " ".join(reversed(route)))
+    print("Reachability only. Import necessity, removal safety, visibility, use,"
+          " proof dependencies and policy compliance are unknown.")
+
+
 def show_entries(filename, entries):
     report, _, _, reachable = read_capture(filename, "entries", entries)
     modules, edges = report["modules"], report["edges"]
@@ -500,6 +544,11 @@ def policy_index(filename, check):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args and args[0] == "--direct-starts":
+            if len(args) != 3:
+                sys.exit("usage: analysis_consumers.py --direct-starts REPORT SOURCE")
+            show_direct_starts(args[1], args[2])
+            sys.exit(0)
         if len(args) == 3 and args[0] == "--layers":
             show_layers(args[1], args[2])
             sys.exit(0)
