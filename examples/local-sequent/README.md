@@ -74,6 +74,30 @@ exact ranges in the same original source. It covers only recorded written
 uses and cannot establish a complete free-variable list or whether a
 fragment can safely move. It makes no edits.
 
+## Which bindings connect two selections?
+
+Select the declaration on [line 8](src/boxes.miz#L8) and the written use
+on [line 10](src/boxes.miz#L10). Supply two nonempty, disjoint half-open
+ranges in original UTF-8 bytes, in either order.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-between 175 180 253 258
+```
+
+```text
+examples/local-sequent/src/boxes.miz [175, 180) and [253, 258) (exact original bytes, no proof checked)
+selection 1 binding #3 Inner declared at [175, 180)
+  selection 2 written uses [253, 258)
+  written uses outside both [229, 234)
+guard for #3 Inner declared at [175, 180)
+```
+
+A link requires a whole declaration in one selection and a whole written
+use of its binding ID in the other. The use on [line 9](src/boxes.miz#L9)
+falls in the gap, so it counts as outside both. The definition's `Inner`
+has ID #0 and contributes no uses to #3. The report separates partial
+sites and guards from written links. It makes no decision about moving code.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.

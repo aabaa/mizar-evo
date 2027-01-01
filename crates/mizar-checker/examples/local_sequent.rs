@@ -14,14 +14,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (root, query) = match args.as_slice() {
         [root] => (root, None),
         [root, flag, byte] if flag == "--binding-at" => {
-            (root, Some((byte.parse::<usize>()?, None)))
+            (root, Some((byte.parse::<usize>()?, None, None)))
         }
-        [root, flag, start, end] if flag == "--binding-boundaries" => {
-            (root, Some((start.parse()?, Some(end.parse::<usize>()?))))
+        [root, flag, start, end] if flag == "--binding-boundaries" => (
+            root,
+            Some((start.parse()?, Some(end.parse::<usize>()?), None)),
+        ),
+        [root, flag, start, end, other, limit] if flag == "--binding-between" => {
+            let second = (other.parse::<usize>()?, limit.parse::<usize>()?);
+            (
+                root,
+                Some((start.parse()?, Some(end.parse()?), Some(second))),
+            )
         }
         _ => {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
-                        [--binding-at BYTE | --binding-boundaries START END]"
+                        [--binding-at BYTE | --binding-boundaries START END | \
+                        --binding-between START END START END]"
                 .into());
         }
     };
@@ -87,7 +96,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let checked =
         check_source_sequent(arena, symbols).map_err(|e| format!("check_source_sequent: {e}"))?;
 
-    if let Some((byte, end)) = query {
+    if let Some((byte, end, second)) = query {
         if byte >= original.len() || !original.is_char_boundary(byte) {
             return Err("expected a UTF-8 character start in the original file".into());
         }
@@ -118,11 +127,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         let span = |r: &TextRange| format!("[{}, {})", r.start, r.end);
         if let Some(end) = end {
-            if end <= byte || original.get(byte..end).is_none() {
-                return Err("expected a nonempty original UTF-8 range".into());
+            for (start, stop) in std::iter::once((byte, end)).chain(second) {
+                if stop <= start || original.get(start..stop).is_none() {
+                    return Err("expected a nonempty original UTF-8 range".into());
+                }
             }
-            let inside = |r: TextRange| byte <= r.start && r.end <= end;
-            let outside = |r: TextRange| r.end <= byte || end <= r.start;
+            if second.is_some_and(|(start, stop)| start < end && byte < stop) {
+                return Err("expected disjoint original ranges".into());
+            }
+            let first = |r: TextRange| byte <= r.start && r.end <= end;
+            let inside = |r: TextRange| {
+                first(r) || second.is_some_and(|(start, stop)| start <= r.start && r.end <= stop)
+            };
+            let outside = |r: TextRange| {
+                (r.end <= byte || end <= r.start)
+                    && second.is_none_or(|(start, stop)| r.end <= start || stop <= r.start)
+            };
             let mut groups = Vec::new();
             let mut partial = Vec::new();
             let mut guards = Vec::new();
@@ -136,6 +156,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     ));
                 }
                 let mut uses = Vec::new();
+                let mut remaining = Vec::new();
                 for (_, range, binding) in checked.terms() {
                     if binding != id {
                         continue;
@@ -149,12 +170,33 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let site = project(range)?;
                     if !inside(site) && !outside(site) {
                         partial.push(format!("partial written use {} of {label}", span(&site)));
+                    } else if second.is_some() {
+                        if inside(origin) && inside(site) && first(origin) != first(site) {
+                            uses.push(span(&site));
+                        } else if inside(origin) && outside(site) {
+                            remaining.push(span(&site));
+                        }
                     } else if (outside(origin) && inside(site)) || (inside(origin) && outside(site))
                     {
                         uses.push(span(&site));
                     }
                 }
-                if !uses.is_empty() {
+                if uses.is_empty() {
+                    continue;
+                }
+                if second.is_some() {
+                    let (from, to) = if first(origin) { (1, 2) } else { (2, 1) };
+                    let outside_uses = if remaining.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        remaining.join(", ")
+                    };
+                    groups.push(format!(
+                        "selection {from} binding {label}\n  selection {to} written uses {}\n  \
+                         written uses outside both {outside_uses}",
+                        uses.join(", ")
+                    ));
+                } else {
                     let (kind, side) = if inside(origin) {
                         ("internal", "outside")
                     } else {
@@ -166,9 +208,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     ));
                 }
             }
-            println!("{display} [{byte}, {end}) (exact original bytes, no proof checked)");
+            let other = second.map_or_else(String::new, |(a, b)| format!(" and [{a}, {b})"));
+            println!("{display} [{byte}, {end}){other} (exact original bytes, no proof checked)");
             if groups.is_empty() {
-                println!("no recorded written uses cross the boundary");
+                if second.is_some() {
+                    println!("no recorded written uses link the two selections");
+                } else {
+                    println!("no recorded written uses cross the boundary");
+                }
             }
             for row in groups.iter().chain(&partial).chain(&guards) {
                 println!("{row}");
