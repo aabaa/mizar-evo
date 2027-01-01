@@ -2630,6 +2630,89 @@ fn offline_doc_links_original_declarations_to_consumer_access_paths() {
 }
 
 #[test]
+fn offline_doc_distinguishes_comment_link_owners_across_modules() {
+    let (root, lock, _) = comment_workspace();
+    fs::write(
+        root.join("bridge/src/back.miz"),
+        "import .front as Next; export Next;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/coast'.miz"),
+        "public theorem North: 1 = 1 proof thus 1 = 1; end;\n\
+         public theorem South: 1 = 1 proof thus 1 = 1; end;",
+    )
+    .unwrap();
+    for (module, sea, land) in [("main", "Map", "Land"), ("reader", "Sea", "Map")] {
+        let source = format!(
+            "import shelf.front as {sea}, .coast' as {land}, shelf.back as Twin;\n\
+             theorem North: 0 = 0 proof thus 0 = 0; end;\n\
+             ::: Local `North`, [compare](Map.North), ambiguous `South`.\n\
+             :::\n::: @see Twin.North\n\
+             theorem Read: 0 = 0 proof thus 0 = 0; end;"
+        );
+        fs::write(root.join(format!("src/{module}.miz")), source).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (index, body) = page
+        .split_once("<h2>Declaration index</h2>")
+        .unwrap()
+        .1
+        .split_once("</ul>")
+        .unwrap();
+    let bay = "atlas 3.2.1 · bay · leaf #1/src/bay.miz:6";
+    for (module, map) in [
+        ("main", bay),
+        ("reader", "harbor 0.1.0 · coast&#39; · src/coast&#39;.miz:1"),
+    ] {
+        let (_, section) = body
+            .split_once(&format!("<section id=\"{module}\">"))
+            .unwrap();
+        let (section, _) = section.split_once("</section>").unwrap();
+        let (_, note) = section.split_once("<h3>theorem Read</h3>").unwrap();
+        let (note, _) = note.split_once("</div>").unwrap();
+        assert!(note.contains("ambiguous <code>South</code>."));
+        let source = if module == "main" {
+            "leaf%20%231/src/bay.miz"
+        } else {
+            "src/coast%27.miz"
+        };
+        assert!(note.contains(&format!("<a href=\"../{source}\">compare</a>")));
+        assert_eq!(note.matches("aria-label=\"Declaration for ").count(), 3);
+        let local = format!("harbor 0.1.0 · {module} · src/{module}.miz:2");
+        for (name, owner) in [
+            ("North", local.as_str()),
+            ("Map.North", map),
+            ("Twin.North", bay),
+        ] {
+            let row = index.lines().find(|row| row.contains(owner)).unwrap();
+            let (_, link) = row.split_once("href=\"#").unwrap();
+            let (anchor, _) = link.split_once("\">North</a>").unwrap();
+            let (_, detail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+            let (detail, _) = detail.split_once("</div>").unwrap();
+            assert!(detail.contains(&format!("Source: {}", owner.rsplit_once(" · ").unwrap().1)));
+            // Twin always refers to the same original, even across consumers.
+            let suffix = if name == "Twin.North" {
+                String::new()
+            } else {
+                format!(" · theorem · {owner}")
+            };
+            assert!(note.contains(&format!(
+                "aria-label=\"Declaration for {name}{suffix}\"\n  href=\"#{anchor}\">{name}</a> · theorem · {owner}"
+            )), "{note}");
+        }
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_links_comment_references_to_original_details() {
     let root = std::env::temp_dir().join(format!("mizar-doc-peaks-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
