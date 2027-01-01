@@ -2938,6 +2938,83 @@ public theorem Gate: 4 = 4 proof thus 4 = 4 by Bolt; end;";
 }
 
 #[test]
+fn offline_doc_distinguishes_local_alias_headings_without_creating_labels() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-deltas-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='atlas'\nversion='1.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='atlas'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    let west = "\u{feff}:: 河\r\npublic type Delta = set;\r\n";
+    let east = format!(
+        "{west}public type Delta' = set;\r\nprivate type Hidden = object;\r\n\
+         ::: Compare `Delta` with `Fact`.\r\n\
+         public theorem  Fact: 1 = 1 proof thus 1 = 1; end;"
+    );
+    fs::write(root.join("src/west.miz"), west).unwrap();
+    fs::write(root.join("src/east.miz"), &east).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    println!("{page}");
+    assert_eq!(page.matches("<h3>type-alias").count(), 3);
+    let mut anchors = std::collections::BTreeSet::new();
+    for (module, source, name, line) in [
+        ("west", west, "Delta", 2),
+        ("east", east.as_str(), "Delta", 2),
+        ("east", east.as_str(), "Delta'", 3),
+    ] {
+        let declaration = format!("public type {name} = set;");
+        let start = source.find(&declaration).unwrap();
+        let end = start + declaration.len();
+        let name = name.replace('\'', "&#39;");
+        let marker = format!(
+            "<article data-start=\"{start}\" data-end=\"{end}\"><h3>type-alias · {name} (display only) · {module}</h3>"
+        );
+        let (before, rest) = page.split_once(&marker).unwrap();
+        let (article, _) = rest.split_once("</article>").unwrap();
+        let (_, anchor) = before.rsplit_once("<div id=\"").unwrap();
+        let anchor = anchor.strip_suffix("\">\n").unwrap();
+        assert!(anchors.insert(anchor));
+        assert!(page.contains(&format!("id=\"index-{anchor}\" href=\"#{anchor}\">{name}</a> · type-alias · atlas 1.0.0 · {module}")));
+        assert!(article.contains(&format!("href=\"#index-{anchor}\"")));
+        assert!(article.contains(&format!(
+            "href=\"../src/{module}.miz\">Source: src/{module}.miz:{line}</a>"
+        )));
+        assert!(article.contains("<code>type [] = set</code>") && !article.contains("<details>"));
+    }
+    assert!(page.contains("<h3>theorem Fact</h3><pre><code>theorem Fact : 1 = 1</code>"));
+    assert!(page.contains("</summary><pre><code>theorem  Fact: 1 = 1</code>"));
+    assert!(page.contains(
+        "Compare <code>Delta</code> with <a href=\"../src/east.miz\"><code>Fact</code></a>"
+    ));
+    assert_eq!(page.matches("aria-label=\"Declaration for ").count(), 1);
+    for hidden in [
+        "Hidden",
+        "proof",
+        "thus",
+        "type-alias/v1/",
+        "contribution=",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_shows_only_witnessed_original_headings() {
     let root = std::env::temp_dir().join(format!("mizar-doc-prism-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
