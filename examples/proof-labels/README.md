@@ -44,3 +44,25 @@ unresolved. The comparison uses resolved local identities in one theorem
 and requires a single label per owner. Repeating a citation preserves its
 sites without creating another branch. Sharing a step says nothing about
 whether either citation is redundant.
+
+## Follow citations across a selection
+
+Use `--boundary START..END [BYTE]` with zero-based byte offsets in the
+original file. The selection includes its start and excludes its end.
+It must be nonempty and fit in one theorem. Offsets must fall on character
+boundaries and cannot split a CRLF or point into a removed byte order mark.
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --boundary 89..142
+```
+
+This selects the full `Left` and `Right` lines in `Routes`. Outgoing sites
+4:18 and 5:19 lead to `Base` at 3:26. Incoming sites on the `Join` line
+at 6:18 and 6:24 lead to the declarations at 4:3 and 5:3. Supply a byte
+inside either printed endpoint to select its crossings. For example,
+byte 76 selects both uses of `Base` and byte 106 selects the first use.
+
+Only the citation and declaration spans determine a crossing. The printed
+line gives context. Partial overlaps, external targets such as `Seed`,
+ambiguous citations and unresolved names such as `Missing` appear separately
+for the enclosing theorem. The query follows no transitive paths or variables.
