@@ -56,6 +56,8 @@ with `--message-format json`. This assigns no diagnostic code or span.
 When a dependency and another module in the checked closure share a module path,
 human reference and definition errors for that dependency identify both the
 dependency and the selected member by name and version, except in Watch.
+If both names and versions match and the dependency is inside the workspace,
+include its workspace-relative package directory.
 Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
 On a missing local lock, human errors identify the current member and enclosing
 root only when the locked Cargo graph confirms membership. If `--package`
