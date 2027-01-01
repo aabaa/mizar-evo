@@ -10,6 +10,7 @@ key including its package suffix from the list (keys can contain spaces).
     python3 /path/to/examples/analysis_consumers.py --common graph.json "$entry1" "$entry2"
     python3 /path/to/examples/analysis_consumers.py --sources graph.json "$target1" "$target2"
     python3 /path/to/examples/analysis_consumers.py --direct-starts graph.json "$source"
+    python3 /path/to/examples/analysis_consumers.py --reexport-routes graph.json "$source" "$target"
 
 For a narrower graph, capture with --file src/example.miz instead of --all.
 Use a package-relative path for all queries. The report omits the package
@@ -62,6 +63,14 @@ reading starts cover all ordinary dependencies, counting each start itself.
 Each other direct dependency has one example route from a start. This
 doesn't establish import necessity or removability, visibility, actual use,
 proof dependencies or policy compliance.
+
+With --reexport-routes, choose a selected source and any ordinary target.
+Compare a shortest nonempty route with routes requiring a re-export marker
+on every edge after the first. A direct import qualifies in one step.
+Each qualifying first dependency gets one shortest example, shortest first,
+breaking ties by module path then full key. A combined import and re-export
+counts as one edge. Markers alone cannot establish declaration propagation,
+actual use, safe import removal or policy compliance.
 
 To find shared policy witnesses, save both reports from the same unchanged
 package with the same selector. Keep the exit codes. A complete check with
@@ -419,6 +428,46 @@ def show_direct_starts(filename, source):
           " proof dependencies and policy compliance are unknown.")
 
 
+def show_reexport_routes(filename, source, target):
+    report, selected, order, _ = read_capture(filename, "entries", {source, target})
+    if source not in selected:
+        raise ValueError("expected a selected source")
+    nodes, edges = report["nodes"], report["edges"]
+    distance, steps = shortest_steps(report, order, target)
+    print(f'graph_id={report["graph_id"]} scope={json.dumps(report["scope"])} complete=true')
+    print("Selected source", json.dumps(source))
+    print("Target", json.dumps(target))
+    if not distance.get(source):
+        print("No nonempty ordinary route and no qualifying route.")
+        return
+
+    # Restrict only the suffix. Its distance from the target itself is zero.
+    marked = {
+        n: {d: kinds for d, kinds in direct.items() if "re-export" in kinds}
+        for n, direct in edges.items()
+    }
+    suffix, next_steps = shortest_steps({**report, "edges": marked}, order, target)
+    firsts = sorted(
+        edges[source].keys() & suffix.keys(), key=lambda n: (suffix[n], nodes[n]["path"], n)
+    )
+    routes = [("Shortest ordinary route", steps[source][0], steps)]
+    for first in firsts:
+        label = ("Direct import (1 edge)" if first == target
+                 else f"Via re-export ({suffix[first] + 1} edges)")
+        routes.append((label, first, next_steps))
+    for label, first, choices in routes:
+        route = [json.dumps(source)]
+        n, dest = source, first
+        while True:
+            route.extend((f"--{'+'.join(edges[n][dest])}-->", json.dumps(dest)))
+            if dest == target:
+                break
+            n, dest = dest, choices[dest][0]
+        print(label, " ".join(route))
+    if not firsts:
+        print("Ordinary routes exist, but none has a re-export on every edge after the first.")
+
+
 def show_entries(filename, entries):
     report, _, _, reachable = read_capture(filename, "entries", entries)
     modules, edges = report["modules"], report["edges"]
@@ -548,6 +597,11 @@ if __name__ == "__main__":
             if len(args) != 3:
                 sys.exit("usage: analysis_consumers.py --direct-starts REPORT SOURCE")
             show_direct_starts(args[1], args[2])
+            sys.exit(0)
+        if args and args[0] == "--reexport-routes":
+            if len(args) != 4:
+                sys.exit("usage: analysis_consumers.py --reexport-routes REPORT SOURCE TARGET")
+            show_reexport_routes(args[1], args[2], args[3])
             sys.exit(0)
         if len(args) == 3 and args[0] == "--layers":
             show_layers(args[1], args[2])
