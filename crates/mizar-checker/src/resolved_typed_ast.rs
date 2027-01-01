@@ -745,6 +745,39 @@ impl ResolvedTypedAst {
         if let Some(source_statement_references) = &self.source_statement_references {
             output.push_str(&source_statement_references.debug_text());
         }
+        if let Some(handoff) = &self.source_redefinition {
+            for (symbol, root, owner, id) in handoff.targets() {
+                if let Some(request) = self.initial_obligations.get(id) {
+                    let _ = writeln!(
+                        output,
+                        "source-redefinition symbol=\"{}\" target=\"{}\" coherence=node#{} obligation#{} status={:?}",
+                        escaped_display(symbol.fqn().as_str()),
+                        escaped_display(root.fqn().as_str()),
+                        owner.node().index(),
+                        id.index(),
+                        request.status
+                    );
+                }
+            }
+        }
+        if let Some(handoff) = &self.source_registration {
+            for (validation, (site, id, _)) in
+                handoff.validations().iter().zip(handoff.correctness())
+            {
+                if let Some(request) = self.initial_obligations.get(id) {
+                    let _ = writeln!(
+                        output,
+                        "source-registration registration#{} owner=node#{} pattern={:?} correctness=node#{} obligation#{} status={:?}",
+                        validation.resolver_registration().index(),
+                        validation.owner().node().index(),
+                        validation.pattern().kind(),
+                        site.node().index(),
+                        id.index(),
+                        request.status
+                    );
+                }
+            }
+        }
         write_resolved_nodes(&mut output, &self.nodes);
         write_expression_metadata(&mut output, &self.expr_metadata);
         write_candidate_summaries(
