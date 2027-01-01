@@ -3373,6 +3373,62 @@ public lemma Seed: 8 = 8 proof thus 8 = 8; end;",
 }
 
 #[test]
+fn offline_doc_distinguishes_external_list_owners() {
+    let (root, lock, _) = comment_workspace();
+    for (file, source) in [
+        (
+            "bridge/src/pier'.miz",
+            "public theorem North: 1 = 1 proof thus 1 = 1; end;\n\
+             public theorem South: 1 = 1 proof thus 1 = 1; end;",
+        ),
+        (
+            "src/main.miz",
+            "import shelf.front as Chart, shelf.pier' as Dock;",
+        ),
+        ("src/reader.miz", "import shelf.front as Map;"),
+    ] {
+        fs::write(root.join(file), source).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, external) = page.split_once("<h2>External declarations</h2>").unwrap();
+    let (external, _) = external.split_once("</nav>").unwrap();
+    assert_eq!(external.matches("href=").count(), 4);
+    assert_eq!(external.matches("aria-label=").count(), 2);
+    for (owner, file, south) in [
+        ("atlas 3.2.1 · bay", "leaf #1/src/bay.miz", "lemma"),
+        (
+            "relay 1.4.0 · pier&#39;",
+            "bridge/src/pier&#39;.miz",
+            "theorem",
+        ),
+    ] {
+        let (_, group) = external
+            .split_once(&format!("<summary>{owner}</summary>"))
+            .unwrap();
+        let (group, _) = group.split_once("</details>").unwrap();
+        // The two South links differ in kind, even with two routes to the lemma.
+        let label = format!(" aria-label=\"theorem North · {owner}\"");
+        for (kind, name, attr) in [("theorem", "North", label.as_str()), (south, "South", "")] {
+            let (before, _) = page
+                .split_once(&format!("\">{name}</a> · {kind} · {owner} · {file}:"))
+                .unwrap();
+            let (_, anchor) = before.rsplit_once("href=\"#").unwrap();
+            assert!(group.contains(&format!("<a{attr} href=\"#{anchor}\">{kind} {name}</a>")));
+            assert_eq!(page.matches(&format!("<div id=\"{anchor}\">")).count(), 1);
+        }
+    }
+    assert!(!page.contains("Secret") && !page.contains("hidden prose"));
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_navigates_external_originals_and_workspace_paths() {
     let root = std::env::temp_dir().join(format!("mizar-doc-canal-{}", std::process::id()));
     fs::create_dir(&root).unwrap();

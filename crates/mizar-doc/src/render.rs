@@ -372,9 +372,8 @@ pub fn source_documentation(
                         .unwrap();
                         let (_, items) = external_modules
                             .entry(target.clone())
-                            .or_insert_with(|| (display.clone(), String::new()));
-                        writeln!(items, "<li><a href=\"#{anchor}\">{kind} {label}</a></li>")
-                            .unwrap();
+                            .or_insert_with(|| (display.clone(), Vec::new()));
+                        items.push((format!("{kind} {label}"), anchor.clone()));
                         external_anchor = Some(anchor.clone());
                     }
                     navigation.push_str("</nav>");
@@ -486,15 +485,27 @@ pub fn source_documentation(
     }
     page.push_str("</ul></nav>\n");
     if !external_modules.is_empty() {
+        // A list of links omits the enclosing module summaries.
+        let mut owners = BTreeMap::<_, BTreeSet<_>>::new();
+        for (target, (_, items)) in &external_modules {
+            for (label, _) in items {
+                owners.entry(label).or_default().insert(target);
+            }
+        }
         page.push_str(
             "<nav aria-label=\"External declarations\">\n<h2>External declarations</h2>\n",
         );
         for (display, items) in external_modules.values() {
-            writeln!(
-                page,
-                "<details><summary>{display}</summary>\n<ul>\n{items}</ul>\n</details>"
-            )
-            .unwrap();
+            writeln!(page, "<details><summary>{display}</summary>\n<ul>").unwrap();
+            for (label, anchor) in items {
+                let owner = if owners[label].len() > 1 {
+                    format!(" aria-label=\"{label} · {display}\"")
+                } else {
+                    String::new()
+                };
+                writeln!(page, "<li><a{owner} href=\"#{anchor}\">{label}</a></li>").unwrap();
+            }
+            page.push_str("</ul>\n</details>\n");
         }
         page.push_str("</nav>\n");
     }
