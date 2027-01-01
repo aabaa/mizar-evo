@@ -44,6 +44,36 @@ checked binding and term ranges count. Overlapping matches yield candidates
 only, and a gap means the check recorded no such range there. The query
 rejects invalid offsets and ranges it cannot map exactly to the same original.
 
+## Which bindings cross a fragment boundary?
+
+Select one nonempty range of original UTF-8 bytes. Both offsets must fall
+on character boundaries. This selection starts at the definition's first
+written `Inner` on [line 3](src/boxes.miz#L3) and ends partway through
+the theorem's `Inner` on [line 9](src/boxes.miz#L9).
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-boundaries 57 231
+```
+
+The definition's `Inner` supplies two uses inside `[57, 231)`. The theorem
+declares a different `Inner` inside the selection and uses it again outside.
+This excerpt shows how the binding IDs separate them.
+
+```text
+external binding #0 Inner declared at [17, 22)
+  inside written uses [115, 120), [57, 62)
+internal binding #3 Inner declared at [175, 180)
+  outside written uses [253, 258)
+partial written use [229, 234) of #3 Inner declared at [175, 180)
+```
+
+A crossing requires one site wholly inside and the other wholly outside.
+The report lists partially selected declarations and uses separately, then
+guard terms whose declaration ranges intersect the selection. It requires
+exact ranges in the same original source. It covers only recorded written
+uses and cannot establish a complete free-variable list or whether a
+fragment can safely move. It makes no edits.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.

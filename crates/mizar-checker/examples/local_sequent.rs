@@ -13,8 +13,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let (root, query) = match args.as_slice() {
         [root] => (root, None),
-        [root, flag, byte] if flag == "--binding-at" => (root, Some(byte.parse::<usize>()?)),
-        _ => return Err("usage: local_sequent PACKAGE_DIRECTORY [--binding-at BYTE]".into()),
+        [root, flag, byte] if flag == "--binding-at" => {
+            (root, Some((byte.parse::<usize>()?, None)))
+        }
+        [root, flag, start, end] if flag == "--binding-boundaries" => {
+            (root, Some((start.parse()?, Some(end.parse::<usize>()?))))
+        }
+        _ => {
+            return Err("usage: local_sequent PACKAGE_DIRECTORY \
+                        [--binding-at BYTE | --binding-boundaries START END]"
+                .into());
+        }
     };
     let workspace = WorkspaceRoot::new(root);
     let locked = LockedWorkspace::read(&workspace, None).map_err(|e| format!("workspace: {e}"))?;
@@ -78,7 +87,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let checked =
         check_source_sequent(arena, symbols).map_err(|e| format!("check_source_sequent: {e}"))?;
 
-    if let Some(byte) = query {
+    if let Some((byte, end)) = query {
         if byte >= original.len() || !original.is_char_boundary(byte) {
             return Err("expected a UTF-8 character start in the original file".into());
         }
@@ -107,6 +116,65 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             Ok(span)
         };
+        let span = |r: &TextRange| format!("[{}, {})", r.start, r.end);
+        if let Some(end) = end {
+            if end <= byte || original.get(byte..end).is_none() {
+                return Err("expected a nonempty original UTF-8 range".into());
+            }
+            let inside = |r: TextRange| byte <= r.start && r.end <= end;
+            let outside = |r: TextRange| r.end <= byte || end <= r.start;
+            let mut groups = Vec::new();
+            let mut partial = Vec::new();
+            let mut guards = Vec::new();
+            for (id, name, _, binder) in checked.bindings() {
+                let origin = project(binder)?;
+                let label = format!("#{id} {name} declared at {}", span(&origin));
+                if !inside(origin) && !outside(origin) {
+                    partial.push(format!(
+                        "partial declaration #{id} {name} at {}",
+                        span(&origin)
+                    ));
+                }
+                let mut uses = Vec::new();
+                for (_, range, binding) in checked.terms() {
+                    if binding != id {
+                        continue;
+                    }
+                    if range == binder {
+                        if !outside(origin) {
+                            guards.push(format!("guard for {label}"));
+                        }
+                        continue;
+                    }
+                    let site = project(range)?;
+                    if !inside(site) && !outside(site) {
+                        partial.push(format!("partial written use {} of {label}", span(&site)));
+                    } else if (outside(origin) && inside(site)) || (inside(origin) && outside(site))
+                    {
+                        uses.push(span(&site));
+                    }
+                }
+                if !uses.is_empty() {
+                    let (kind, side) = if inside(origin) {
+                        ("internal", "outside")
+                    } else {
+                        ("external", "inside")
+                    };
+                    groups.push(format!(
+                        "{kind} binding {label}\n  {side} written uses {}",
+                        uses.join(", ")
+                    ));
+                }
+            }
+            println!("{display} [{byte}, {end}) (exact original bytes, no proof checked)");
+            if groups.is_empty() {
+                println!("no recorded written uses cross the boundary");
+            }
+            for row in groups.iter().chain(&partial).chain(&guards) {
+                println!("{row}");
+            }
+            return Ok(());
+        }
         let contains = |span: TextRange| (span.start..span.end).contains(&byte);
         let mut hits = Vec::new();
         let mut uses = Vec::new();
@@ -127,7 +195,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
         }
-        let span = |r: &TextRange| format!("[{}, {})", r.start, r.end);
         println!("{display} byte {byte} (exact original bytes, no proof checked)");
         match hits.as_slice() {
             [] => println!("no recorded binding or term here"),
