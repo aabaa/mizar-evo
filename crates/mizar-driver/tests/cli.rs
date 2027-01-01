@@ -1086,8 +1086,8 @@ dependency policy violation: {rule}
   source: {source}
   target: {new}
   witness: {source} -> {} -> {new}
-  also reached transitively via {} -> {old}
-  also reached transitively via {} -> {new}\n",
+additional route for {rule} (source: {source}): {} -> {old}
+additional route for {rule} (source: {source}): {} -> {new}\n",
         id("lane"),
         id("bridge"),
         id("peer")
@@ -1171,7 +1171,78 @@ dependency policy violation: deny client.start -> algebra.laws
   witness: {source} -> {api} -> {new}
 dependency policy violation: limit client.start max_direct_modules: 3 > 2
   source: {source}
-  also reached transitively via {relay} -> {old}\n"
+additional route for deny client.start -> algebra.laws (source: {source}): {relay} -> {old}\n"
+        )
+    );
+}
+
+#[test]
+fn cargo_deps_check_extra_routes_identify_each_source_and_rule() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]
+[package]
+name='mill'
+version='1.0.0'
+edition='2024'
+[package.metadata.mizar]
+edition='2026'
+[package.metadata.mizar.dependency_policy]
+deny=[{from='mill.desk',to='mill.grain.**'},{from='mill.desk',to='mill.grain'},{from='mill.panel',to='mill.grain'}]
+limit=[{from='mill.panel',max_direct_modules=3}]\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write("src/grain.miz", "type Scalar = set;");
+    f.write("src/relay.miz", "import .grain;");
+    f.write("src/side.miz", "import .grain;");
+    f.write("src/desk.miz", "import .grain; import .relay;");
+    f.write(
+        "src/panel.miz",
+        "import .grain; import .side; import .relay;",
+    );
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let metadata: serde_json::Value = serde_json::from_slice(&f.cargo(
+        &["metadata", "--format-version", "1", "--locked", "--offline"],
+        0,
+        "",
+    ))
+    .unwrap();
+    let package = metadata["packages"][0]["id"].as_str().unwrap();
+    let desk = format!("mill.desk@1.0.0#{package}");
+    let panel = format!("mill.panel@1.0.0#{package}");
+    let grain = format!("mill.grain@1.0.0#{package}");
+    let relay = format!("mill.relay@1.0.0#{package}");
+    let side = format!("mill.side@1.0.0#{package}");
+    let human = std::process::Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+        .current_dir(f.root())
+        .env("CARGO_TARGET_DIR", f.root().join("target"))
+        .args(["mizar", "deps-check", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(human.stderr).unwrap(),
+        format!(
+            "dependency policy violation: deny mill.desk -> mill.grain
+  source: {desk}
+  target: {grain}
+  witness: {desk} -> {grain}
+dependency policy violation: deny mill.desk -> mill.grain.**
+  source: {desk}
+  target: {grain}
+  witness: {desk} -> {grain}
+dependency policy violation: deny mill.panel -> mill.grain
+  source: {panel}
+  target: {grain}
+  witness: {panel} -> {grain}
+dependency policy violation: limit mill.panel max_direct_modules: 4 > 3
+  source: {panel}
+additional route for deny mill.desk -> mill.grain (source: {desk}): {relay} -> {grain}
+additional route for deny mill.desk -> mill.grain.** (source: {desk}): {relay} -> {grain}
+additional route for deny mill.panel -> mill.grain (source: {panel}): {relay} -> {grain}
+additional route for deny mill.panel -> mill.grain (source: {panel}): {side} -> {grain}\n"
         )
     );
 }

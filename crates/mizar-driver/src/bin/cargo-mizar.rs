@@ -402,15 +402,15 @@ fn main() -> ExitCode {
                             }
                             let via = via.as_str().unwrap();
                             if report["edges"][via][target].is_array() {
-                                extra_routes.push((via, target));
+                                extra_routes.push((source, rule, via, target));
                             }
                         }
                     }
                 }
             }
             // Keep the original violation and witness lines contiguous.
-            for (via, target) in extra_routes {
-                eprintln!("  also reached transitively via {via} -> {target}");
+            for (source, rule, via, target) in extra_routes {
+                eprintln!("additional route for {rule} (source: {source}): {via} -> {target}");
             }
         }
         return ExitCode::from(u8::from(report["success"] != true));
