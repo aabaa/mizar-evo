@@ -240,16 +240,20 @@ fn main() -> ExitCode {
 
     if matches!(command, "deps" | "deps-check" | "semver-check") && Path::new("Cargo.lock").exists()
     {
+        let human_semver = command == "semver-check" && !seen.contains("--json");
         let result = (|| -> AnalysisResult<Value> {
             let root = env::current_dir()?;
             let graph =
-                Analysis::load(&root, &root, selector.filter(|_| command != "semver-check"))?;
+                Analysis::load(&root, &root, selector.filter(|_| command != "semver-check"))
+                    .map_err(|e| semver_error(human_semver, "current", e))?;
             let report = if command == "semver-check" {
-                graph.compare(&root, selector, seen.contains("--check"))?
+                graph.compare(&root, selector, seen.contains("--check"), human_semver)?
             } else {
                 graph.dependencies(command == "deps-check")?
             };
-            graph.current(&root)?;
+            graph
+                .current(&root)
+                .map_err(|e| semver_error(human_semver, "current", e))?;
             Ok(report)
         })();
         let mut report = result
@@ -536,6 +540,18 @@ fn main() -> ExitCode {
 }
 
 type AnalysisResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn semver_error(
+    human: bool,
+    side: &str,
+    error: Box<dyn std::error::Error>,
+) -> Box<dyn std::error::Error> {
+    if human {
+        format!("compatibility unknown ({side}): {error}").into()
+    } else {
+        error
+    }
+}
 
 // One locked selection. Retain the source owners through the last currentness check.
 struct Analysis {
@@ -1051,7 +1067,13 @@ impl Analysis {
         Ok(api)
     }
 
-    fn compare(&self, root: &Path, baseline: Option<&str>, check: bool) -> AnalysisResult<Value> {
+    fn compare(
+        &self,
+        root: &Path,
+        baseline: Option<&str>,
+        check: bool,
+        human: bool,
+    ) -> AnalysisResult<Value> {
         let git = |args: &[&str]| -> AnalysisResult<Vec<u8>> {
             let out = Command::new("git").args(args).output()?;
             if !out.status.success() {
@@ -1135,27 +1157,48 @@ impl Analysis {
                 )?;
             }
             let base_root = scratch.join(root.strip_prefix(&checkout)?);
-            let old = Self::load(&base_root, &base_root, None)?;
+            let baseline_error = |e| semver_error(human, "baseline", e);
+            let old = Self::load(&base_root, &base_root, None).map_err(baseline_error)?;
             if old.owner.name != self.owner.name {
                 return Err("different baseline package".into());
             }
             if requested.is_some_and(|version| old.owner.version != version) {
                 return Err("baseline version mismatch".into());
             }
-            let before = old.surface(&scratch)?;
-            let now = self.surface(&checkout)?;
-            old.current(&base_root)?;
+            let before = old.surface(&scratch).map_err(baseline_error)?;
+            let now = self
+                .surface(&checkout)
+                .map_err(|e| semver_error(human, "current", e))?;
+            old.current(&base_root).map_err(baseline_error)?;
+            // Schema 1 flattens the package location and declaring module.
+            // Equal labels are adjacent in each surface, even across a module move.
+            let element = |(label, module): &(String, &str)| {
+                let ambiguous = || {
+                    [&before, &now].into_iter().any(|surface| {
+                        surface
+                            .range((label.clone(), "")..)
+                            .take_while(|((name, _), _)| name == label)
+                            .any(|((_, other), _)| other != module)
+                    })
+                };
+                if human && ambiguous() {
+                    format!("{label} (module {module})")
+                } else {
+                    label.clone()
+                }
+            };
             let mut changes = Vec::new();
             let mut major = false;
             for (key, hash) in &before {
                 if now.get(key) != Some(hash) {
                     major = true;
-                    changes.push(json!({"code":"W0301","element":key.0,"change":if now.contains_key(key) {"changed"} else {"removed"},"bump":"MAJOR"}));
+                    changes.push(json!({"code":"W0301","element":element(key),"change":if now.contains_key(key) {"changed"} else {"removed"},"bump":"MAJOR"}));
                 }
             }
             for key in now.keys().filter(|k| !before.contains_key(*k)) {
-                changes
-                    .push(json!({"code":"W0302","element":key.0,"change":"added","bump":"MINOR"}));
+                changes.push(
+                    json!({"code":"W0302","element":element(key),"change":"added","bump":"MINOR"}),
+                );
             }
             if self.packages[&self.owner].edition.as_str()
                 > old.packages[&old.owner].edition.as_str()

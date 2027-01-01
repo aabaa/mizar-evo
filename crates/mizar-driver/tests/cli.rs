@@ -1649,6 +1649,113 @@ fn cargo_semver_forwarded_lemma_source_and_module_boundary() {
 }
 
 #[test]
+fn cargo_semver_human_distinguishes_module_boundaries_and_missing_evidence() {
+    let f = SourcePathFixture::new();
+    let route = |dir: &str, module: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "[workspace]\nexclude=['ridge','ridge.west']\n\
+                 [package]\nname='map'\nversion='1.0.0'\nedition='2024'\n\
+                 [package.metadata.mizar]\nedition='2026'\n\
+                 [dependencies]\natlas={{path='{dir}'}}\n"
+            ),
+        );
+        f.write(
+            "src/api.miz",
+            &format!(
+                "import atlas.{module} as A; import .types as T; export A; \
+                 public lemma Same: for x being T.Pool holds x = x;"
+            ),
+        );
+    };
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args(["-c", "user.name=Fixture"])
+            .args(["-c", "user.email=test@example.org"])
+            .args(["-c", "commit.gpgSign=false"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    f.write("src/lib.rs", "");
+    f.write("src/types.miz", "type Pool = set;");
+    for (dir, module) in [("ridge", "west/laws"), ("ridge.west", "laws")] {
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            "[package]\nname='atlas'\nversion='3.0.0'\nedition='2024'\n\
+             [package.metadata.mizar]\nedition='2026'\n",
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        f.write(
+            &format!("{dir}/src/{module}.miz"),
+            "public lemma Same: for x being set holds x = x;",
+        );
+    }
+    route("ridge", "west.laws");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    git(&["init", "-b", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-m", "nested module"]);
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    let check = ["mizar", "semver-check", "--baseline", "HEAD", "--check"];
+    assert_eq!(
+        f.cargo(&check, 0, ""),
+        b"1.0.0 -> 1.0.0: no MAJOR/MINOR bump required\n"
+    );
+
+    // The two forwarded identities have identical element text in schema 1.
+    route("ridge.west", "laws");
+    f.write("src/types.miz", "type Pool = object;");
+    let report = lemma_gate(&f, 1);
+    let changes = report["changes"].as_array().unwrap();
+    let element = "map.api export atlas@3.0.0#ridge.west.laws lemma Same";
+    assert_eq!(changes.len(), 7, "{report}");
+    for (index, change) in [(1, "removed"), (5, "added")] {
+        assert_eq!(changes[index]["element"], element);
+        assert_eq!(changes[index]["change"], change);
+    }
+    let mixed = String::from_utf8(f.cargo(&check, 1, "")).unwrap();
+    assert_eq!(f.cargo(&check[..4], 0, ""), mixed.as_bytes());
+
+    assert_eq!(
+        mixed,
+        format!(
+            "1.0.0 -> 1.0.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
+             W0301 removed map.api export atlas@3.0.0#ridge.west.laws (module west.laws) (requires MAJOR)\n\
+             W0301 removed {element} (module west.laws) (requires MAJOR)\n\
+             W0301 changed map.api lemma Same (requires MAJOR)\n\
+             W0301 changed map.types type-alias Pool (requires MAJOR)\n\
+             W0302 added map.api export atlas@3.0.0#ridge.west.laws (module laws) (requires MINOR)\n\
+             W0302 added {element} (module laws) (requires MINOR)\n\
+             W0304 insufficient Cargo.toml (requires MAJOR)\n"
+        )
+    );
+
+    // Reverse the same pair of inputs. Only the visibility of Pool differs.
+    route("ridge", "west.laws");
+    let refused = |side: &str| {
+        let reason = format!("compatibility unknown ({side}): checker.alias.unresolved");
+        assert!(f.cargo(&check, 1, &reason).is_empty());
+        assert!(f.cargo(&check[..4], 1, &reason).is_empty());
+        assert_eq!(
+            lemma_gate(&f, 1),
+            serde_json::json!({"schema_version":1,"command":"semver-check",
+                "complete":false,"success":false,"error":"checker.alias.unresolved"})
+        );
+    };
+    f.write("src/types.miz", "private type Pool = set;");
+    refused("current");
+    git(&["commit", "-am", "hide the qualifier"]);
+    f.write("src/types.miz", "type Pool = set;");
+    refused("baseline");
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+}
+
+#[test]
 fn cargo_semver_mixed_public_changes_report_each_required_bump() {
     let f = SourcePathFixture::new();
     fs::create_dir(f.root().join("scratch")).unwrap();

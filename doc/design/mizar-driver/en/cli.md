@@ -93,6 +93,9 @@ in the prelude summary's source hash. Authenticate the declaration against
 that digest and fingerprint its edition, digest, module and selector.
 Aliases only provide access paths. Real modules named `core` retain their locked origins.
 Report structural changes, edition increases and short bumps under §22.6.6.
+When distinct comparison keys share a label, the human report names the
+declaring module. If an input lacks checked evidence, report compatibility
+as unknown and identify the baseline or current input. Keep schema 1 unchanged.
 Only `--check` gates an insufficient increment. Exercise both output modes,
 edited versions, unresolved graphs and policy failures in CLI process tests.
 
