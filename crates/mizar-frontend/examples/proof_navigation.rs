@@ -2,6 +2,9 @@
 //!
 //! One dependency-free source. Select original UTF-8 bytes (N..N for a
 //! cursor). The innermost case/suppose containing the whole selection wins.
+//! Use FILE --compare LEFT RIGHT with two original byte offsets in the
+//! same innermost proof to jump to their shared case/suppose path and
+//! first distinct introductions. This says nothing about proof success.
 //! Select an introduction to list the written introductions through it on
 //! the enclosing path in the same proof. No premise availability is inferred.
 //! Select inside a chain, then, set or compact statement to jump to its
@@ -31,6 +34,7 @@ struct View<'a> {
     source: &'a SourceUnit,
     original: &'a str,
     selection: Option<Range<usize>>,
+    contexts: Option<[(usize, Vec<Node<'a>>); 2]>,
     current: Option<usize>,
     path: String,
     introductions: Vec<(Range<usize>, Option<Range<usize>>)>,
@@ -38,7 +42,7 @@ struct View<'a> {
     tree: String,
 }
 
-impl View<'_> {
+impl<'a> View<'a> {
     fn span(&self, node: Node<'_>) -> Result<Range<usize>, String> {
         surface::bytes(self.source, node.range())
     }
@@ -167,7 +171,66 @@ impl View<'_> {
         Ok(())
     }
 
-    fn chapter<'a>(
+    fn branch_link(&mut self, branch: Node<'_>) -> Result<String, String> {
+        let span = self.span(branch)?;
+        let start = span.start;
+        // The first direct semicolon follows the proposition or condition list.
+        let delimiter = branch
+            .child_views()
+            .nth(2)
+            .filter(|n| n.as_token().is_some_and(|t| t.text.as_ref() == ";"))
+            .ok_or("missing branch introduction boundary")?;
+        let end = self.span(delimiter)?.end;
+        self.jumps.insert((start, true, Reverse(end)));
+        self.jumps.insert((end, false, Reverse(start)));
+        let text = escape(&self.original[start..end]);
+        Ok(format!(
+            "<a href='#b{start}'>branch {span:?}</a> <a href='#s{start}..{end}'>introduction {start}..{end}</a> <code>{text}</code>"
+        ))
+    }
+
+    fn comparison(&mut self) -> Result<String, String> {
+        let Some([(a, left), (b, right)]) = self.contexts.take() else {
+            return Ok(String::new());
+        };
+        let (Some((proof, left)), Some((other, right))) = (left.split_first(), right.split_first())
+        else {
+            return Err("both positions must be inside a proof".into());
+        };
+        if proof.id() != other.id() {
+            return Err("positions are in different proofs".into());
+        }
+        let common = left
+            .iter()
+            .zip(right)
+            .take_while(|(l, r)| l.id() == r.id())
+            .count();
+        let start = self.span(*proof)?.start;
+        let mut html = format!(
+            "<h2>Positions {a} and {b} in <a href='#b{start}'>proof at {start}</a></h2><p>Shared branches: {common}</p>"
+        );
+        for &branch in &left[..common] {
+            html.push_str(&format!("<p>{}</p>", self.branch_link(branch)?));
+        }
+        match (left.get(common), right.get(common)) {
+            (Some(l), Some(r)) => html.push_str(&format!(
+                "<p>First distinct branches</p><p>{a}: {}</p><p>{b}: {}</p>",
+                self.branch_link(*l)?,
+                self.branch_link(*r)?
+            )),
+            (None, None) => html.push_str("<p>Same branch context</p>"),
+            (None, Some(child)) | (Some(child), None) => {
+                let (ancestor, descendant) = if left.len() == common { (a, b) } else { (b, a) };
+                html.push_str(&format!(
+                    "<p>The context at {ancestor} is an ancestor of the context at {descendant}.</p><p>Next {}</p>",
+                    self.branch_link(*child)?
+                ));
+            }
+        }
+        Ok(html)
+    }
+
+    fn chapter(
         &mut self,
         node: Node<'a>,
         claim: Option<Node<'a>>,
@@ -177,6 +240,20 @@ impl View<'_> {
         let span = self.span(node)?;
         let start = span.start;
         let branch = matches!(node.kind(), Kind::CaseItem | Kind::SupposeItem);
+        if let Some(contexts) = &mut self.contexts {
+            for (position, path) in contexts {
+                if !span.contains(position) {
+                    continue;
+                }
+                // Each path starts at the innermost proof, even within a branch.
+                if node.as_proof_block().is_some() {
+                    path.clear();
+                    path.push(node);
+                } else if branch && !path.is_empty() {
+                    path.push(node);
+                }
+            }
+        }
         let selection = self
             .selection
             .clone()
@@ -330,10 +407,13 @@ impl View<'_> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let (file, range) = match args.as_slice() {
-        [file] => (file, None),
-        [file, range] => (file, Some(range)),
-        _ => return Err("usage: proof_navigation FILE [START..END]".into()),
+    let (file, range, positions) = match args.as_slice() {
+        [file] => (file, None, None),
+        [file, range] => (file, Some(range), None),
+        [file, flag, a, b] if flag == "--compare" => {
+            (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
+        }
+        _ => return Err("usage: proof_navigation FILE [START..END | --compare LEFT RIGHT]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -355,10 +435,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             .ok_or("invalid original UTF-8 byte range")?;
         selection = Some(span);
     }
+    if positions.is_some_and(|pair| pair.iter().any(|&p| !original.is_char_boundary(p))) {
+        return Err("invalid original UTF-8 byte position".into());
+    }
     let mut view = View {
         source: &output.source,
         original: &original,
         selection,
+        contexts: positions.map(|pair| pair.map(|p| (p, Vec::new()))),
         current: None,
         path: String::new(),
         introductions: Vec::new(),
@@ -383,6 +467,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             view.chapter(item, None, None, None)?;
         }
     }
+    let comparison = view.comparison()?;
     println!(
         r#"<!doctype html><meta charset="utf-8"><title>Proof navigation</title>
 <style>
@@ -398,6 +483,7 @@ nav ol{{margin:0 0 .5em}} nav :target>a,:target>summary,pre :target{{background:
 <p>{} · Surface syntax only · Original UTF-8 byte ranges</p>"#,
         escape(file)
     );
+    print!("{comparison}");
     if let Some(s) = view.selection {
         match view.current {
             Some(start) => println!("<a href='#b{start}'>Current branch for {s:?}</a>"),
