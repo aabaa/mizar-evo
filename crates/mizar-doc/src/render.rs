@@ -232,11 +232,21 @@ pub fn source_documentation(
                         })
                         .or_insert_with(|| Some(destination.clone()));
                 }
-                let via = if binding.target() == &id {
-                    String::new()
+                let (via, entry) = if binding.target() == &id {
+                    (String::new(), String::new())
                 } else {
+                    // Different versions of the same facade can forward one declaration.
+                    let (package, _) = locked
+                        .packages()
+                        .iter()
+                        .find(|(_, p)| &p.package_id == binding.target().package())
+                        .ok_or("missing dependency package")?;
                     let relay = escape(binding.target().path().as_str(), true);
-                    format!(" (re-export via {relay})")
+                    let name = escape(&package.name, true);
+                    (
+                        format!(" (re-export via {relay})"),
+                        format!("Entry package: {name} {} · ", package.version),
+                    )
                 };
                 paths
                     .entry((target.clone(), item.source_range))
@@ -246,6 +256,7 @@ pub fn source_documentation(
                         escape(&access, true),
                         via,
                         label.clone(),
+                        entry,
                     ));
                 if !external {
                     continue;
@@ -468,7 +479,7 @@ pub fn source_documentation(
     // A sibling's own row can follow its consumers. Join only after all rows exist.
     for (origin, accesses) in &paths {
         // Both views number the same ordered set of paths within this declaration.
-        for (position, (consumer, access, via, label)) in accesses.iter().enumerate() {
+        for (position, (consumer, access, via, label, entry)) in accesses.iter().enumerate() {
             let filter = filters.entry(*consumer).or_default();
             let Some((_, anchor, description)) = declarations.get(origin) else {
                 *filter = None;
@@ -479,7 +490,7 @@ pub fn source_documentation(
                 let (_, _, links) = owners
                     .entry(origin)
                     .or_insert_with(|| (anchor, description, Vec::new()));
-                links.push((position, access, via));
+                links.push((position, access, via, entry));
             }
         }
     }
@@ -500,10 +511,10 @@ pub fn source_documentation(
                     writeln!(page, "<dt>{}{ambiguity}</dt>", escape(label, true)).unwrap();
                     for (anchor, description, links) in owners.values() {
                         page.push_str("<dd>");
-                        for (position, access, via) in links {
+                        for (position, access, via, entry) in links {
                             write!(
                                 page,
-                                "<a id=\"access-{anchor}-{position}\" href=\"#{anchor}\">{access}</a>{via} · "
+                                "<a id=\"access-{anchor}-{position}\" href=\"#{anchor}\">{access}</a>{via} · {entry}"
                             )
                             .unwrap();
                         }
@@ -527,7 +538,7 @@ pub fn source_documentation(
         )
         .unwrap();
         if let Some(accesses) = paths.get(origin) {
-            for (position, (consumer, access, via, _)) in accesses.iter().enumerate() {
+            for (position, (consumer, access, via, ..)) in accesses.iter().enumerate() {
                 if !filters.get(*consumer).is_some_and(Option::is_some) {
                     continue;
                 }

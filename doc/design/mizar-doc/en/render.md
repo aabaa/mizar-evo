@@ -4,7 +4,7 @@ Status: proposal except for the bounded supplied-search reader/local assets belo
 
 ## Source declaration index
 
-Filter imports by consuming module in a separate static list. Group its Resolver paths by exact declared name, then by original declaration. Mark a name ambiguous in that list only when it has distinct declarations. Show every qualified path with its owner and link to the original row. Distinguish a complete empty list from an unavailable sibling view or missing destination. Keep the existing external import refusals.
+Filter imports by consuming module in a separate static list. Group its Resolver paths by exact declared name, then by original declaration. Mark a name ambiguous in that list only when it has distinct declarations. Show every qualified path with its owner and link to the original row. For each re-export, show the locked name and version of the package containing the directly imported module beside its path. Distinguish a complete empty list from an unavailable sibling view or missing destination. Keep the existing external import refusals.
 
 Browser Find searches the static list by public spelling, owner or access path. Group each declaration by its full module identity and loaded shell range within the locked snapshot. Link the name and each consumer’s Resolver access path to the same source row, preferring the declaring module’s own row. Identify a re-export by the distinct bound module. Include sibling paths even without comments when the complete view is available. These page-local links supply no evidence of actual use.
 
