@@ -73,3 +73,45 @@ The missing citation yields `name.unresolved: R.Missing`. The second call
 has an unsupported form and yields `name.unsupported-application`. A
 successful check with no matching row says only that the table has no
 occurrence at that position.
+
+## Compare two ranges in one entry
+
+Use `compare LEFT_START LEFT_END RIGHT_START RIGHT_END` with two distinct,
+nonempty half-open byte ranges in the **original entry file**. All four
+offsets must be UTF-8 boundaries. The ranges may overlap. A site counts
+on each side that contains it in full. Cutting through a site gives a
+separate partial overlap on that side. Touching an endpoint does not.
+
+For example, start with a fresh locked package named `folio` using the
+manifest settings above. From the repository root, with `root` pointing
+to that package, preserve the CRLF endings and UTF-8 comment below.
+
+```bash
+printf '%s\r\n' 'definition' '  let a, b be set;' \
+  '  pred AgreeDef: agrees(a,b) means a = b;' 'end;' \
+  'lemma Stamp: for x being set holds x = x;' \
+  'lemma Margin: for t being set holds t = t;' > "$root/src/west.miz"
+printf '%s\r\n' ':: East' 'lemma Stamp: for z being set holds z = z;' > "$root/src/east.miz"
+printf '%s\r\n' 'import .west as W, .east as E;' ':: α and β' \
+  'theorem Alpha: for x being set holds W.agrees(x,x) by W.Stamp, W.Margin;' \
+  'theorem Beta: for y being set holds y in y by W.AgreeDef, E.Stamp;' > "$root/src/pages.miz"
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages compare 83 115 111 185
+```
+
+| Owner | Original occurrences in `pages.miz` | Original declaration |
+| --- | --- | --- |
+| Shared | `W.agrees(x,x)` [83..96) and `W.AgreeDef` [166..176) | `west.miz` [34..73) |
+| Left only | `W.Stamp` [100..107) | `west.miz` [81..122) |
+| Right only | `E.Stamp` [178..185) | `east.miz` [9..50) |
+
+The same checked table supplies both sides. The call and citation share
+a `SymbolId`, while the two lemmas named `Stamp` have distinct identities.
+Both ranges cut through `W.Margin` [109..117). The builtin `y in y`
+[156..162) appears separately on the right. Neither adds a source owner.
+
+Invalid ranges, unsupported references, inexact source mappings and failed
+currentness checks produce no partial report. The comparison describes
+checked sites in this entry only. It cannot identify proof blocks, establish
+theorem dependencies or proof success, or show that a declaration is unused
+across the workspace or safe to delete.
