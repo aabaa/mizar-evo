@@ -31,6 +31,15 @@ shortest routes. Rank follows module path then full key order at each fork.
 Import plus re-export counts once. Counts and rank are decimal strings.
 An unreachable target or a rank outside 1 through shortest_count fails.
 
+To split the same shortest routes at a third distinct non-core key, use
+
+    python3 examples/analysis_consumers.py --shortest-via graph.json "$root" "$target" "$via"
+
+via_count and avoiding_count each have a representative path in the same
+order as above, or null for zero. Both use the original shortest distance.
+via_reachable includes routes of any length through the module.
+longer_via_reachable checks for one strictly longer than that distance.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -311,6 +320,60 @@ def shortest_routes(filename, root, target, rank):
     }
 
 
+def shortest_via(filename, root, target, via):
+    report, _, order, reachable = read_layer_graph(filename, [root, target, via])
+    distance, steps = shortest_steps(report, order, target)
+    if root not in distance:
+        raise ValueError("target unreachable from root")
+
+    # Each shortest prefix at via can pair with every shortest suffix there.
+    prefixes = Counter({root: 1})
+    for source in reversed(steps):
+        if source in prefixes:
+            for child in steps[source]:
+                prefixes[child] += prefixes[source]
+    suffixes = {target: 1}
+    avoiding = {target: 1}
+    for source, children in steps.items():
+        if source in prefixes and source != target:
+            suffixes[source] = sum(suffixes[n] for n in children)
+            avoiding[source] = 0 if source == via else sum(avoiding[n] for n in children)
+    via_count = prefixes[via] * suffixes.get(via, 0)
+
+    # Take the first canonical step with a completion in the requested class.
+    via_path = [root] if via_count else None
+    if via_path:
+        while via_path[-1] != via:
+            via_path.append(next(n for n in steps[via_path[-1]] if suffixes[n] > avoiding[n]))
+        while via_path[-1] != target:
+            via_path.append(steps[via_path[-1]][0])
+    avoiding_path = [root] if avoiding[root] else None
+    if avoiding_path:
+        while avoiding_path[-1] != target:
+            avoiding_path.append(next(n for n in steps[avoiding_path[-1]] if avoiding[n]))
+
+    # On the full DAG the two longest segments can also be joined at via.
+    via_reachable = via in reachable[root] and target in reachable[via]
+    longest_via = 0
+    if via_reachable:
+        for start, end in ((root, via), (via, target)):
+            longest = {end: 0}
+            for source in order:
+                hops = [longest[n] + 1 for n in report["edges"].get(source, {}) if n in longest]
+                if hops:
+                    longest[source] = max(hops)
+            longest_via += longest[start]
+
+    return {
+        "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
+        "target": target, "via": via, "distance": distance[root],
+        "shortest_count": str(prefixes[target]), "via_reachable": via_reachable,
+        "longer_via_reachable": longest_via > distance[root],
+        "via_count": str(via_count), "via_path": via_path,
+        "avoiding_count": str(avoiding[root]), "avoiding_path": avoiding_path,
+    }
+
+
 def compare_reachability(before, after, root, target):
     if posixpath.samefile(before, after):
         raise ValueError("expected two independently saved reports")
@@ -543,6 +606,11 @@ def policy_index(filename, check):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args[:1] == ["--shortest-via"]:
+            if len(args) != 5:
+                sys.exit("usage: analysis_consumers.py --shortest-via REPORT ROOT TARGET VIA")
+            print(json.dumps(shortest_via(*args[1:]), sort_keys=True, indent=2))
+            sys.exit(0)
         if args[:1] == ["--shortest-routes"]:
             if len(args) != 5:
                 sys.exit("usage: analysis_consumers.py --shortest-routes REPORT ROOT TARGET RANK")
@@ -563,6 +631,7 @@ if __name__ == "__main__":
         if len(args) != 2 or args[0] in ("--layers", "--entries", "--compare-reachability"):
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
                      "--shortest-routes REPORT ROOT TARGET RANK | "
+                     "--shortest-via REPORT ROOT TARGET VIA | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
