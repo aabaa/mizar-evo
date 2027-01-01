@@ -1,4 +1,5 @@
-//! List sites in one import-free src/<module>.miz or select one or more positions.
+//! List sites in one import-free src/<module>.miz, survey incoming citations with
+//! `--survey`, or select one or more positions.
 //! `cargo run -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz 7:17 6:3`
 use mizar_frontend::{
     lexical_env::{
@@ -49,8 +50,9 @@ impl LexicalSummaryProvider for LocalOnly {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
     let file = args.next().ok_or("expected a path to src/<module>.miz")?;
+    let survey = args.len() == 1 && args.peek().is_some_and(|arg| arg == "--survey");
     let path = Path::new(&file).canonicalize()?;
     let stem = path
         .file_stem()
@@ -140,10 +142,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             .line_column_range(range)
             .expect("validated source range")
     };
+    let coordinates = |range| {
+        let span = position(range);
+        let start = span.start;
+        if survey {
+            format!(
+                "{}:{}..{}:{}",
+                start.line, start.column, span.end.line, span.end.column
+            )
+        } else {
+            format!("{}:{}", start.line, start.column)
+        }
+    };
     let show = |range: SourceRange| {
-        let start = position(range).start;
+        let location = coordinates(range);
         let text = &source.source_text[range.start..range.end];
-        format!("{}:{} {text}", start.line, start.column)
+        format!("{location} {text}")
     };
     let citation = |entry: &LabelRefEntry| {
         let destination = match entry.resolution() {
@@ -187,13 +201,49 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok((*theorem, parents.get(&id).copied().unwrap_or(id)))
     };
     let mut outgoing = BTreeMap::new();
+    let mut resolved = BTreeMap::<_, Vec<_>>::new();
+    let mut ambiguous = BTreeMap::<_, Vec<_>>::new();
+    let mut other = Vec::new();
     let mut sites = BTreeSet::new();
     for (_, entry) in table.iter() {
         sites.insert(entry.site().node());
-        outgoing
-            .entry(owner(entry.origin().structural_path())?)
-            .or_insert_with(Vec::new)
-            .push(entry);
+        let key = owner(entry.origin().structural_path())?;
+        if !survey {
+            outgoing.entry(key).or_insert_with(Vec::new).push(entry);
+            continue;
+        }
+        let site = entry.site().range();
+        if let Some(step) = target(entry).filter(|l| l.kind() == LabelKind::ProofStep) {
+            let id = (step.origin_path(), step.kind());
+            resolved.entry(id).or_default().push(site);
+        } else if let LabelResolution::Ambiguous(choices) = entry.resolution() {
+            for candidate in choices.candidates() {
+                let id = (candidate.origin(), candidate.kind());
+                let range = candidate.range();
+                // A range can corroborate an identity, never supply one.
+                let confirmed = declarations
+                    .get(&id)
+                    .filter(|l| l.declaration_range() == range);
+                match confirmed {
+                    Some(step) if step.kind() == LabelKind::ProofStep => {
+                        ambiguous.entry(id).or_default().push(site);
+                    }
+                    Some(label) => other.push(format!(
+                        "{} -> ambiguous candidate {:?} {}",
+                        show(site),
+                        label.kind(),
+                        show(range)
+                    )),
+                    None => other.push(format!(
+                        "{} -> ambiguous candidate {} (identity unknown)",
+                        show(site),
+                        coordinates(range)
+                    )),
+                }
+            }
+        } else {
+            other.push(citation(entry));
+        }
     }
     println!("{file} (1-based line:column, Unicode characters)");
     println!("Only collected explicit citations. Nested proofs and blocks have separate owners.");
@@ -217,6 +267,37 @@ fn main() -> Result<(), Box<dyn Error>> {
         if !sites.contains(&id) {
             println!("outside collection {}", show(node.range()));
         }
+    }
+    if survey {
+        println!("Local proof steps (loaded text, end exclusive).");
+        println!("Zero means no collected citation resolved to this step. It may still be needed.");
+        for label in labels
+            .projections()
+            .iter()
+            .filter(|l| l.kind() == LabelKind::ProofStep)
+        {
+            let id = (label.origin_path(), label.kind());
+            println!(
+                "{:?} {} origin_path={}",
+                label.kind(),
+                show(label.declaration_range()),
+                label.origin_path().as_str()
+            );
+            for (category, rows) in [
+                ("resolved incoming", &resolved),
+                ("ambiguous candidate", &ambiguous),
+            ] {
+                let ranges = rows.get(&id).map_or(&[][..], Vec::as_slice);
+                println!("  {category} ({})", ranges.len());
+                for &range in ranges {
+                    println!("    {}", show(range));
+                }
+            }
+        }
+        for row in other {
+            println!("citation {row}");
+        }
+        return Ok(());
     }
     if args.len() == 0 {
         for label in labels.projections() {
