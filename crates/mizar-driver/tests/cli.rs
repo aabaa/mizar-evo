@@ -4921,6 +4921,58 @@ fn cargo_validates_independent_library_roots_and_actual_dependency_imports() {
 }
 
 #[test]
+fn cargo_check_identifies_failing_dependency_behind_same_named_reexports() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nexclude=['legacy','next']\n\
+         [package]\nname='lattice'\nversion='3.0.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n\
+         [dependencies]\nolder={package='lattice',path='legacy'}\n\
+         newer={package='lattice',path='next'}\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write("src/compat.miz", "import older.laws as A; export A;");
+    f.write("src/laws.miz", "import newer.laws as B; export B;");
+    for (dir, version, body) in [
+        ("legacy", "1.0.0", "equals {}"),
+        ("next", "2.0.0", "means it <> it"),
+    ] {
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            &format!(
+                "[package]\nname='lattice'\nversion='{version}'\nedition='2024'\n\
+                 [package.metadata.mizar]\nedition='2026'\n"
+            ),
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        f.write(
+            &format!("{dir}/src/laws.miz"),
+            &format!("definition func Bottom: bottom_set -> set {body}; end;"),
+        );
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+        .current_dir(f.root())
+        .args([
+            "mizar",
+            "check",
+            "--package",
+            "lattice",
+            "--locked",
+            "--offline",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "cargo mizar: lattice: dependency lattice@2.0.0 laws (selected lattice@3.0.0): kernel.definition.existence\n"
+    );
+}
+
+#[test]
 fn cargo_checks_every_body_and_policy_before_standalone_transfer() {
     let f = linked_library();
     f.cargo(&["generate-lockfile", "--offline"], 0, "");
