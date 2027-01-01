@@ -267,6 +267,9 @@ fn main() -> ExitCode {
             println!("{report}");
         } else if let Some(error) = report["error"].as_str() {
             eprintln!("cargo mizar: {error}");
+            if command == "deps-check" && report["complete"] == false {
+                eprintln!("dependency policy result unavailable: incomplete analysis");
+            }
         } else if command == "semver-check" {
             let mode = if seen.contains("--check") {
                 "--check enabled"
@@ -325,7 +328,8 @@ fn main() -> ExitCode {
             if report["policy_active"] == false {
                 println!("No active dependency policy.");
             }
-            for module in report["modules"].as_array().unwrap() {
+            let modules = report["modules"].as_array().unwrap();
+            for module in modules {
                 println!(
                     "{}: {} direct, {} reachable",
                     module["module"].as_str().unwrap(),
@@ -373,6 +377,7 @@ fn main() -> ExitCode {
             for (name, node) in report["nodes"].as_object().unwrap() {
                 println!("  {} {name}", node["reverse_count"]);
             }
+            let mut extra_routes = Vec::new();
             for violation in report["violations"].as_array().unwrap() {
                 let rule = violation["rule"].as_str().unwrap();
                 let source = violation["source"].as_str().unwrap();
@@ -387,7 +392,25 @@ fn main() -> ExitCode {
                         .collect::<Vec<_>>()
                         .join(" -> ");
                     eprintln!("  witness: {path}");
+                    // Other final edges must start inside this source's closure, even under --all.
+                    if let [.., last, target] = witness.as_slice() {
+                        let target = target.as_str().unwrap();
+                        let module = modules.iter().find(|m| m["module"] == source).unwrap();
+                        for via in module["reachable"].as_array().unwrap() {
+                            if via == last {
+                                continue;
+                            }
+                            let via = via.as_str().unwrap();
+                            if report["edges"][via][target].is_array() {
+                                extra_routes.push((via, target));
+                            }
+                        }
+                    }
                 }
+            }
+            // Keep the original violation and witness lines contiguous.
+            for (via, target) in extra_routes {
+                eprintln!("  also reached transitively via {via} -> {target}");
             }
         }
         return ExitCode::from(u8::from(report["success"] != true));

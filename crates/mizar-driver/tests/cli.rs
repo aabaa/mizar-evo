@@ -1038,6 +1038,145 @@ dependency policy violation: {limit}
 }
 
 #[test]
+fn cargo_deps_check_direct_and_transitive_same_owner() {
+    use serde_json::{Value, from_slice, json};
+
+    let f = locked_lemma_versions();
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]
+deny=[{{from='client.entry',to='algebra.laws'}}]\n"
+        ),
+    );
+    let file = "src/entry.miz";
+    f.write(file, "import older.laws; import .lane; import .peer;");
+    f.write("src/lane.miz", "import .bridge; import newer.laws;");
+    f.write("src/bridge.miz", "import older.laws as L; export L;");
+    f.write("src/peer.miz", "import newer.laws;");
+    let read = |path: &str, code| {
+        from_slice::<Value>(&f.cargo(&["mizar", "deps-check", "--file", path, "--json"], code, ""))
+            .unwrap()
+    };
+    let report = read(file, 1);
+    assert_eq!(report["complete"], true, "{report}");
+    let source = report["modules"][0]["module"].as_str().unwrap();
+    let package = source.strip_prefix("client.entry@1.0.0#").unwrap();
+    let id = |name: &str| format!("client.{name}@1.0.0#{package}");
+    let old = report["violations"][0]["target"].as_str().unwrap();
+    let new = report["violations"][1]["target"].as_str().unwrap();
+    assert!(old.starts_with("algebra.laws@1.0.0#"));
+    assert!(new.starts_with("algebra.laws@2.0.0#"));
+    let rule = "deny client.entry -> algebra.laws";
+    assert_eq!(
+        report["violations"],
+        json!([
+            {"rule":rule,"source":source,"target":old,"witness":[source,old]},
+            {"rule":rule,"source":source,"target":new,"witness":[source,id("lane"),new]}
+        ])
+    );
+    let errors = format!(
+        "dependency policy violation: {rule}
+  source: {source}
+  target: {old}
+  witness: {source} -> {old}
+dependency policy violation: {rule}
+  source: {source}
+  target: {new}
+  witness: {source} -> {} -> {new}
+  also reached transitively via {} -> {old}
+  also reached transitively via {} -> {new}\n",
+        id("lane"),
+        id("bridge"),
+        id("peer")
+    );
+    let check = ["mizar", "deps-check", "--file", file];
+    let output = f.cargo(&check, 1, &errors);
+    assert_eq!(output, f.cargo(&["mizar", "deps", "--file", file], 0, ""));
+    // Under --all, api imports both versions but entry cannot reach it.
+    f.cargo(&["mizar", "deps-check", "--all"], 1, &errors);
+    f.write(file, "import .lane; import .peer;");
+    assert_eq!(
+        read(file, 1)["violations"][0]["witness"],
+        json!([source, id("lane"), id("bridge"), old])
+    );
+    let clear = read("src/lane.miz", 0);
+    assert_eq!(clear["complete"], true);
+    assert_eq!(clear["policy_active"], true);
+    assert_eq!(clear["violations"], json!([]));
+    let lane = ["mizar", "deps-check", "--file", "src/lane.miz"];
+    assert_eq!(
+        f.cargo(&lane, 0, ""),
+        f.cargo(&["mizar", "deps", "--file", "src/lane.miz"], 0, "")
+    );
+    f.write("src/bridge.miz", "import .missing;");
+    let incomplete = read("src/lane.miz", 1);
+    assert_eq!(incomplete["complete"], false);
+    assert_eq!(incomplete["error"], "path.UnknownModule");
+    f.cargo(
+        &lane,
+        1,
+        "cargo mizar: path.UnknownModule\ndependency policy result unavailable: incomplete analysis",
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+}
+
+#[test]
+fn cargo_deps_check_extra_route_follows_all_violations() {
+    let f = locked_lemma_versions();
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]
+deny=[{{from='client.start',to='algebra.laws'}}]
+limit=[{{from='client.start',max_direct_modules=2}}]\n"
+        ),
+    );
+    let file = "src/start.miz";
+    f.write(file, "import .detour; import .api;");
+    f.write("src/detour.miz", "import .relay;");
+    f.write("src/relay.miz", "import older.laws;");
+    let report: serde_json::Value =
+        serde_json::from_slice(&f.cargo(&["mizar", "deps-check", "--file", file, "--json"], 1, ""))
+            .unwrap();
+    let source = report["modules"][0]["module"].as_str().unwrap();
+    let package = source.strip_prefix("client.start@1.0.0#").unwrap();
+    let api = format!("client.api@1.0.0#{package}");
+    let relay = format!("client.relay@1.0.0#{package}");
+    let old = report["violations"][0]["target"].as_str().unwrap();
+    let new = report["violations"][1]["target"].as_str().unwrap();
+    assert!(old.starts_with("algebra.laws@1.0.0#"));
+    assert!(new.starts_with("algebra.laws@2.0.0#"));
+    let human = std::process::Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+        .current_dir(f.root())
+        .env("CARGO_TARGET_DIR", f.root().join("target"))
+        .args(["mizar", "deps-check", "--file", file])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(human.stderr).unwrap(),
+        format!(
+            "dependency policy violation: deny client.start -> algebra.laws
+  source: {source}
+  target: {old}
+  witness: {source} -> {api} -> {old}
+dependency policy violation: deny client.start -> algebra.laws
+  source: {source}
+  target: {new}
+  witness: {source} -> {api} -> {new}
+dependency policy violation: limit client.start max_direct_modules: 3 > 2
+  source: {source}
+  also reached transitively via {relay} -> {old}\n"
+        )
+    );
+}
+
+#[test]
 fn cargo_deps_human_forwarded_footprints() {
     use serde_json::{Value, from_slice, json};
 
