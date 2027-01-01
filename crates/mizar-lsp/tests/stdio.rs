@@ -2550,6 +2550,103 @@ fn offline_doc_links_original_declarations_to_consumer_access_paths() {
 }
 
 #[test]
+fn offline_doc_links_bare_labels_only_to_one_visible_original() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-ports-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "ports",
+            "0.3.0",
+            "[workspace]\nexclude=['first','other']\n[dependencies]\nancient={package='ocean',path='first'}\nmodern={package='ocean',path='other'}",
+        ),
+        ("first", "ocean", "1.0.0", ""),
+        ("other", "ocean", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='ports'\nversion='0.3.0'\ndependencies=['ocean 1.0.0','ocean 2.0.0']\n[[package]]\nname='ocean'\nversion='1.0.0'\n[[package]]\nname='ocean'\nversion='2.0.0'\n",
+    )
+    .unwrap();
+    let depth = "private lemma Sand: 5 = 5 proof thus 5 = 5; end;\n\
+                 public theorem Far: 5 = 5 proof thus 5 = 5 by Sand; end;";
+    let routes = "import ancient.surface as View, ancient.depth as Line";
+    for (path, source) in [
+        ("first/src/depth.miz", depth),
+        ("other/src/depth.miz", depth),
+        ("first/src/surface.miz", "import .depth as Sea; export Sea;"),
+        (
+            "src/mast.miz",
+            &format!(
+                "{routes};\n::: `Far` [direct](Line.Far) [via](View.Far) `Sand` `View.Sand`\n\
+                 :::\n::: @see Far\ntheorem Hoist: 5 = 5 by Far;"
+            ),
+        ),
+        (
+            "src/bow.miz",
+            &format!(
+                "{routes}, modern.depth as Beam;\n::: `Far` [new](Beam.Far)\ntheorem Cast: 5 = 5 by Beam.Far;"
+            ),
+        ),
+        (
+            "src/stern.miz",
+            &format!(
+                "{routes};\ntheorem Far: 5 = 5 by Line.Far;\n::: [local](Far)\ntheorem Pull: 5 = 5 by Far;"
+            ),
+        ),
+    ] {
+        fs::write(root.join(path), source).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, declarations) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = declarations.split_once("</ul>").unwrap();
+    for (item, file, link, count) in [
+        ("Hoist", "first/src/depth.miz", "<code>Far</code>", 4),
+        ("Cast", "other/src/depth.miz", "new", 1),
+        ("Pull", "src/stern.miz", "local", 1),
+    ] {
+        let row = index
+            .lines()
+            .find(|line| line.contains(&format!(" · {file}:2")))
+            .unwrap();
+        let (_, target) = row.split_once("href=\"#").unwrap();
+        let (anchor, _) = target.split_once("\">Far</a>").unwrap();
+        let (_, detail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+        let (detail, _) = detail.split_once("</div>").unwrap();
+        assert!(detail.contains(&format!("Source: {file}:2")));
+        let (_, note) = body
+            .split_once(&format!("<h3>theorem {item}</h3>"))
+            .unwrap();
+        let (note, _) = note.split_once("</div>").unwrap();
+        let (_, note) = note.split_once("<blockquote>").unwrap();
+        assert!(
+            note.contains(&format!("<a href=\"../{file}\">{link}</a>")),
+            "{note}"
+        );
+        assert_eq!(note.matches(&format!("href=\"../{file}\"")).count(), count);
+        assert_eq!(note.matches(&format!("href=\"#{anchor}\"")).count(), count);
+        assert_eq!(note.matches("aria-label=\"Declaration for ").count(), count);
+    }
+    assert!(page.contains("<code>Far</code> <a href=\"../other/src/depth.miz\">new</a>"));
+    assert!(page.contains("<code>Sand</code> <code>View.Sand</code>"));
+    assert!(!page.contains("lemma Sand"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_links_comment_references_to_original_details() {
     let root = std::env::temp_dir().join(format!("mizar-doc-peaks-{}", std::process::id()));
     fs::create_dir(&root).unwrap();

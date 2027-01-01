@@ -222,11 +222,16 @@ pub fn source_documentation(
                 for key in [
                     (id.clone(), label.clone()),
                     (graph.entry().clone(), access.clone()),
+                    (graph.entry().clone(), label.clone()),
                 ] {
                     links
                         .entry(key)
                         .and_modify(|prior| {
-                            if prior.as_ref() != Some(&destination) {
+                            // A local label wins. Multiple import paths must agree on the original.
+                            if let Some((_, (module, _))) = prior
+                                && module != owner
+                                && prior.as_ref() != Some(&destination)
+                            {
                                 *prior = None;
                             }
                         })
