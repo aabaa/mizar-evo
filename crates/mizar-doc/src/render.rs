@@ -297,6 +297,11 @@ pub fn source_documentation(
             let heading = escape(&heading, true);
             let signature = escape(&item.rendered_signature, true);
             let path = escape(path, true);
+            let comment = match item.declaration_kind.as_str() {
+                "theorem" | "lemma" => crate::comments::source_lines(graph, &id, loaded)
+                    .map(MarkdownBlock::from_source_lines),
+                _ => None,
+            };
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
@@ -320,9 +325,18 @@ pub fn source_documentation(
                     .unwrap();
                     // Only the root package has module sections on this page.
                     if from.is_none() {
+                        // An unavailable summary must not suppress the full preview.
+                        let mut summary = String::new();
+                        if let Some(block) = &comment
+                            && !block.fallback
+                            && let Ok(Some(text)) = block.first_summary()
+                            && !text.is_empty()
+                        {
+                            summary = format!(" · {}", escape(&text, true));
+                        }
                         writeln!(
                             module_kinds.entry(kind.clone()).or_default(),
-                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a></li>"
+                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a>{summary}</li>"
                         )
                         .unwrap();
                         write!(
@@ -401,10 +415,7 @@ pub fn source_documentation(
             } else {
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
-            if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
-                && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
-            {
-                let block = MarkdownBlock::from_source_lines(lines);
+            if let Some(block) = comment {
                 let mut targets = Vec::new();
                 let html = block
                     .source_preview(|name| {
