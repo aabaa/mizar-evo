@@ -15,13 +15,14 @@ use std::{collections::BTreeMap, error::Error, fmt::Write, fs, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | switches NAME START END | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let root = Path::new(root).canonicalize()?;
     let files = matches!(query, [action, ..] if action == "files");
     let mut open_at = None;
+    let mut switch_name = None;
     let (use_at, refs_at, ranges, pick) = match query {
         [] => (None, None, vec![], None),
         [action, byte] if action == "use" => (Some(byte.parse::<usize>()?), None, vec![], None),
@@ -43,6 +44,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 [file, byte] => Some((root.join(file).canonicalize()?, byte.parse::<usize>()?)),
                 _ => return Err(usage.into()),
             };
+            (None, None, vec![range], None)
+        }
+        [action, name, a, b] if action == "switches" && !name.is_empty() => {
+            let range = a.parse::<usize>()?..b.parse()?;
+            switch_name = Some(name.as_str());
             (None, None, vec![range], None)
         }
         [action, a, b, c, d] if action == "compare" => (
@@ -212,12 +218,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         match row.resolution() {
             NameResolution::Resolved(target) => {
                 let hit = pick.is_some_and(|p| bytes.contains(&p));
+                let order = (bytes.start, bytes.end, id.index());
                 owners
                     .entry(target.symbol())
                     .or_insert_with(Vec::new)
-                    .push((id.index(), line, full, side, partial, hit));
+                    .push((order, line, full, side, partial, hit));
             }
-            NameResolution::ResolvedBuiltin(target) if refs_at.is_none() => {
+            NameResolution::ResolvedBuiltin(target)
+                if refs_at.is_none() && switch_name.is_none() =>
+            {
                 let dest = if exact { &mut builtins } else { &mut report };
                 let name = target.spelling();
                 if !exact || !side.is_empty() {
@@ -234,6 +243,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut groups = 0;
     let mut selected = false;
     let mut declarations = BTreeMap::new();
+    let mut switch_sites = BTreeMap::new();
     for (symbol, uses) in owners {
         let (owner, env) = graph.source(symbol.module()).ok_or("missing owner")?;
         let decl = owner
@@ -266,6 +276,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             continue;
         }
         let info = env.symbols().get(symbol).ok_or("missing symbol")?;
+        if switch_name.is_some_and(|wanted| info.primary_spelling() != wanted) {
+            continue;
+        }
         let (key, _) = locked
             .packages()
             .iter()
@@ -278,11 +291,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             symbol.module().path().as_str(),
             info.primary_spelling()
         );
+        if switch_name.is_some() {
+            for (order, line, full, ..) in uses {
+                if full[0] {
+                    switch_sites.insert(order, (symbol, format!("{line} -> {name} {at}")));
+                }
+            }
+            continue;
+        }
         if single {
             let mut inside = Vec::new();
             let mut outside = Vec::new();
             let mut hits = Vec::new();
-            for (index, line, full, _, partial, hit) in uses {
+            for ((_, _, index), line, full, _, partial, hit) in uses {
                 if !partial.is_empty() {
                     writeln!(boundaries, "partial range {line} -> {name} {at}")?;
                     continue;
@@ -332,7 +353,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let mut ids = Vec::new();
         let mut sides = [false; 2];
-        for (index, line, full, side, partial, _) in uses {
+        for ((_, _, index), line, full, side, partial, _) in uses {
             for edge in partial {
                 writeln!(boundaries, "partial {edge} {line} -> {name} {at}")?;
             }
@@ -396,7 +417,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             "No symbol used both inside and outside matches byte {byte}."
         )?;
     }
-    if exact {
+    if let Some(name) = switch_name {
+        let sites = switch_sites.values();
+        for ((left, before), (right, after)) in sites.clone().zip(sites.skip(1)) {
+            if left != right {
+                writeln!(report, "Switch for {name}\n  {before}\n  {after}")?;
+                selected = true;
+            }
+        }
+        if !selected {
+            writeln!(report, "No switch for {name} in this range.")?;
+        }
+    } else if exact {
         writeln!(
             report,
             "{groups} source owners\nPartial overlaps (excluded)\n{boundaries}Builtins (no source owner)\n{builtins}"

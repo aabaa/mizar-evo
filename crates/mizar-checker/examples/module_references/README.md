@@ -174,3 +174,26 @@ Byte 40 in `west.miz` selects [34..73) and returns to `W.agrees(x,x)`
 [83..96) and `W.AgreeDef` [166..176) in `pages.miz`. The same byte in
 `east.miz` lies inside its `Stamp` [9..50). That lemma and the other
 `Stamp` in `west.miz` [81..122) have separate rows and occurrence numbers.
+
+## Find switches between declarations with the same name
+
+Use `switches NAME START END` to compare neighboring checked uses of one
+declaration name. The name must match the declaration's primary spelling
+exactly. Only whole source references inside the original byte range count.
+The same range and snapshot checks as `trace` apply.
+
+With the unchanged CRLF `folio` files above, follow `Stamp` across both theorems.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages switches Stamp 83 185
+```
+
+The one switch goes from `W.Stamp` [100..107) to `E.Stamp` [178..185).
+Each leads back to its declaration, `west.miz` [81..122) and `east.miz`
+[9..50) respectively. Other names and builtins between them are skipped.
+
+Pairs follow original entry byte order. Each pair appears only where the
+`SymbolId` changes. A name with zero or one distinct target returns no
+locations. For example, `W.agrees(x,x)` and `W.AgreeDef` share one target.
+A switch alone does not imply ambiguous resolution.
