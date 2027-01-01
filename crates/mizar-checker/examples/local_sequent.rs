@@ -3,15 +3,18 @@
 use mizar_checker::source_sequent::check_source_sequent;
 use mizar_resolve::{imports::LockedWorkspace, resolved_ast::ModuleId};
 use mizar_session::{
-    DiskSourceLoader, InMemorySessionIdAllocator, LineMap, ModulePath, SessionIdAllocator,
-    SnapshotRegistry, SourceInput, SourceOriginInput, SourceRange, ToolchainInfo, WorkspaceRoot,
-    hash_text, normalize_source_path,
+    DiskSourceLoader, InMemorySessionIdAllocator, LineMap, LoadedToOriginalRangeKind, ModulePath,
+    SessionIdAllocator, SnapshotRegistry, SourceInput, SourceOriginInput, SourceRange, TextRange,
+    ToolchainInfo, WorkspaceRoot, hash_text, normalize_source_path,
 };
 use std::{env, error::Error, fs, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let [root] = &env::args().skip(1).collect::<Vec<_>>()[..] else {
-        return Err("usage: local_sequent PACKAGE_DIRECTORY".into());
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    let (root, query) = match args.as_slice() {
+        [root] => (root, None),
+        [root, flag, byte] if flag == "--binding-at" => (root, Some(byte.parse::<usize>()?)),
+        _ => return Err("usage: local_sequent PACKAGE_DIRECTORY [--binding-at BYTE]".into()),
     };
     let workspace = WorkspaceRoot::new(root);
     let locked = LockedWorkspace::read(&workspace, None).map_err(|e| format!("workspace: {e}"))?;
@@ -28,7 +31,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .strip_prefix(env::current_dir()?)
         .unwrap_or(&path)
         .display();
-    println!("{display} (source inspection only, no proof checked)\n{raw}");
+    if query.is_none() {
+        println!("{display} (source inspection only, no proof checked)\n{raw}");
+    }
 
     let module = Path::new(&file.source_relative_path).with_extension("");
     let input = SourceInput {
@@ -63,13 +68,87 @@ fn main() -> Result<(), Box<dyn Error>> {
     if original != raw {
         return Err("source changed during intake".into());
     }
-    println!(
-        "Frontend/Resolve: {} nodes, {} symbols",
-        arena.arena().len(),
-        symbols.symbols().iter().count()
-    );
+    if query.is_none() {
+        println!(
+            "Frontend/Resolve: {} nodes, {} symbols",
+            arena.arena().len(),
+            symbols.symbols().iter().count()
+        );
+    }
     let checked =
         check_source_sequent(arena, symbols).map_err(|e| format!("check_source_sequent: {e}"))?;
+
+    if let Some(byte) = query {
+        if byte >= original.len() || !original.is_char_boundary(byte) {
+            return Err("expected a UTF-8 character start in the original file".into());
+        }
+        let project = |range: SourceRange| {
+            if range.source_id != source.source_id
+                || source.source_text.get(range.start..range.end).is_none()
+            {
+                return Err("invalid checked source range".to_owned());
+            }
+            let loaded = TextRange::new(range.start, range.end);
+            let span = match &source.loading_map {
+                Some(map) => {
+                    let mapped = map
+                        .original_range_for_loaded(range.source_id, loaded)
+                        .map_err(|e| format!("source range: {e:?}"))?;
+                    if mapped.kind != LoadedToOriginalRangeKind::Exact {
+                        return Err("degraded original range".to_owned());
+                    }
+                    mapped.original
+                }
+                None if source.source_text.as_ref() == original => loaded,
+                None => return Err("missing loading map".to_owned()),
+            };
+            if original.get(span.start..span.end).is_none() {
+                return Err("invalid original range".to_owned());
+            }
+            Ok(span)
+        };
+        let contains = |span: TextRange| (span.start..span.end).contains(&byte);
+        let mut hits = Vec::new();
+        let mut uses = Vec::new();
+        for (id, name, _, binder) in checked.bindings() {
+            let origin = project(binder)?;
+            if contains(origin) {
+                hits.push((id, name, origin, origin));
+            }
+            for (_, range, binding) in checked.terms() {
+                if binding != id || range == binder {
+                    continue;
+                }
+                let site = project(range)?;
+                if contains(site) {
+                    hits.push((id, name, origin, site));
+                } else {
+                    uses.push((id, site));
+                }
+            }
+        }
+        let span = |r: &TextRange| format!("[{}, {})", r.start, r.end);
+        println!("{display} byte {byte} (exact original bytes, no proof checked)");
+        match hits.as_slice() {
+            [] => println!("no recorded binding or term here"),
+            [(id, name, origin, site)] => {
+                println!(
+                    "{} -> binding #{id} {name} declared at {}",
+                    span(site),
+                    span(origin)
+                );
+                for (_, range) in uses.iter().filter(|(binding, _)| binding == id) {
+                    println!("other written use {}", span(range));
+                }
+            }
+            _ => {
+                for (id, name, _, site) in &hits {
+                    println!("candidate #{id} {name} at {}", span(site));
+                }
+            }
+        }
+        return Ok(());
+    }
 
     let lines = LineMap::new(source.source_id, original);
     let location = |range: SourceRange| -> Result<String, String> {
