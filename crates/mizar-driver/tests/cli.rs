@@ -1727,6 +1727,51 @@ fn cargo_semver_mixed_public_changes_report_each_required_bump() {
 }
 
 #[test]
+fn cargo_semver_human_direct_and_reexported_owner() {
+    let f = SourcePathFixture::new();
+    fs::create_dir(f.root().join("scratch")).unwrap();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname='atlas'\nversion='1.4.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write("src/grid.miz", "type Axis = set;");
+    f.write("src/peer.miz", "type Axis = set;");
+    f.write("src/reader.miz", "import .grid;");
+    f.write("src/map.miz", "import .grid as G; export G;");
+    f.write("src/api.miz", "import .map as M; export M;");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "-f", "Cargo.toml", "Cargo.lock", "src"],
+        &["commit", "-m", "atlas baseline"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args(["-c", "user.name=Fixture"])
+            .args(["-c", "user.email=test@example.org"])
+            .args(["-c", "commit.gpgSign=false"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    f.write("src/grid.miz", "type Axis = object;");
+    let args = ["mizar", "semver-check", "--baseline", "HEAD", "--check"];
+    assert_eq!(
+        String::from_utf8(f.cargo(&args, 1, "")).unwrap(),
+        "1.4.0 -> 1.4.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
+         W0301 changed atlas.api export atlas.grid type-alias Axis (requires MAJOR)\n\
+         W0301 changed atlas.grid type-alias Axis (requires MAJOR)\n\
+         W0301 changed atlas.map export atlas.grid type-alias Axis (requires MAJOR)\n\
+         W0304 insufficient Cargo.toml (requires MAJOR)\n"
+    );
+}
+
+#[test]
 fn cargo_semver_compares_resolved_origins() {
     let f = SourcePathFixture::new();
     let git = |args: &[&str]| {
