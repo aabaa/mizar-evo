@@ -1,4 +1,4 @@
-//! List sites in one import-free src/<module>.miz or select one or more positions.
+//! List sites in one import-free src/<module>.miz or select positions or a citation boundary.
 //! `cargo run -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz 7:17 6:3`
 use mizar_frontend::{
     lexical_env::{
@@ -169,6 +169,121 @@ fn main() -> Result<(), Box<dyn Error>> {
         format!("{} -> {destination}", show(entry.site().range()))
     };
     let table = result.table();
+    let lines = source.source_text.lines().collect::<Vec<_>>();
+    let context = |range| lines[position(range).start.line as usize - 1];
+    if !shared && args.next_if(|arg| arg == "--boundary").is_some() {
+        let usage = "expected --boundary START..END [BYTE]";
+        let interval = args.next().ok_or(usage)?;
+        let (start, end) = interval.split_once("..").ok_or(usage)?;
+        let selection = start.parse::<usize>()?..end.parse::<usize>()?;
+        let cursor = args.next().map(|s| s.parse::<usize>()).transpose()?;
+        if selection.is_empty() || args.len() != 0 {
+            return Err(usage.into());
+        }
+
+        let original = |offset| match &source.loading_map {
+            Some(map) => map
+                .original_offset_for_loaded(source.source_id, offset)
+                .map_err(|_| "missing original offset"),
+            None => Ok(offset),
+        };
+        // Only exact character boundaries survive the inverse lookup. Never
+        // round a cursor inside a removed BOM, a CRLF pair or a UTF-8 character.
+        for byte in [selection.start, selection.end].into_iter().chain(cursor) {
+            let (mut low, mut high) = (0, source.source_text.len());
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if original(mid)? < byte {
+                    low = mid + 1;
+                } else {
+                    high = mid;
+                }
+            }
+            if original(low)? != byte || !source.source_text.is_char_boundary(low) {
+                return Err(format!("invalid original byte boundary {byte}").into());
+            }
+        }
+        let bytes = |range: SourceRange| -> Result<_, &'static str> {
+            if range.source_id != source.source_id || range.start >= range.end {
+                return Err("expected a nonempty range in the captured source");
+            }
+            Ok(original(range.start)?..original(range.end)?)
+        };
+        // Both native paths start with the enclosing theorem node index.
+        let mut theorem = None;
+        for node in ast.node_views() {
+            if !matches!(
+                node.kind(),
+                SurfaceNodeKind::TheoremItem | SurfaceNodeKind::LemmaItem
+            ) {
+                continue;
+            }
+            let span = bytes(node.range())?;
+            if span.start <= selection.start && selection.end <= span.end {
+                if theorem.is_some() {
+                    return Err("ambiguous enclosing theorem".into());
+                }
+                theorem = Some(u32::try_from(node.id().index())?);
+            }
+        }
+        let theorem = theorem.ok_or("select an interval within one theorem")?;
+        let inside = |span: &std::ops::Range<usize>| {
+            if selection.start <= span.start && span.end <= selection.end {
+                Some(true)
+            } else if span.end <= selection.start || selection.end <= span.start {
+                Some(false)
+            } else {
+                None
+            }
+        };
+        println!("{file} original bytes {selection:?} (1-based line:column, Unicode characters)");
+        println!("Only collected explicit citations. Proof acceptance is outside this view.");
+        let mut found = false;
+        for (_, entry) in table.iter() {
+            if entry.origin().structural_path().first() != Some(&theorem) {
+                continue;
+            }
+            let site = entry.site().range();
+            let from = bytes(site)?;
+            let Some(site_inside) = inside(&from) else {
+                println!("partial overlap {}", citation(entry));
+                continue;
+            };
+            let Some(label) = target(entry) else {
+                println!("excluded {}", citation(entry));
+                continue;
+            };
+            if label.kind() != LabelKind::ProofStep
+                || label.origin().structural_path().first() != Some(&theorem)
+            {
+                println!("outside theorem {}", citation(entry));
+                continue;
+            }
+            let declaration = label.declaration_range();
+            let to = bytes(declaration)?;
+            let Some(label_inside) = inside(&to) else {
+                println!("partial overlap {}", citation(entry));
+                continue;
+            };
+            if site_inside == label_inside
+                || cursor.is_some_and(|byte| !from.contains(&byte) && !to.contains(&byte))
+            {
+                continue;
+            }
+            found = true;
+            let direction = if site_inside { "outgoing" } else { "incoming" };
+            let line = context(site);
+            println!(
+                "{direction} site {} {from:?} -> declaration {} {to:?}\n    {line}",
+                show(site),
+                show(declaration)
+            );
+        }
+        if !found {
+            println!("no matching crossing citations");
+        }
+        return Ok(());
+    }
     // The native collector records [theorem, owner, token or reference].
     // A conclusion labels its proposition but owns its own justification.
     // Equality steps instead carry the citations for their enclosing chain.
@@ -233,8 +348,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         return Ok(());
     }
-    let lines = source.source_text.lines().collect::<Vec<_>>();
-    let context = |range| lines[position(range).start.line as usize - 1];
     for selection in args {
         let (line, column) = selection.split_once(':').ok_or("expected LINE:COLUMN")?;
         let point = (line.parse::<u32>()?, column.parse::<u32>()?);
