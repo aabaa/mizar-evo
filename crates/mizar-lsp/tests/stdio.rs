@@ -2162,6 +2162,79 @@ fn offline_doc_filters_import_names_by_consumer_and_distinct_owner() {
 }
 
 #[test]
+fn offline_doc_scopes_the_import_at_a_shared_declaration_target() {
+    let (root, lock, _) = comment_workspace();
+    for (file, source) in [
+        (
+            "leaf #1/src/bay.miz",
+            "public theorem Beacon: 1 = 1 proof thus 1 = 1; end;",
+        ),
+        (
+            "bridge/src/pier.miz",
+            "public theorem Beacon: 2 = 2 proof thus 2 = 2; end;",
+        ),
+        (
+            "src/deck'.miz",
+            "import shelf.front as East, shelf.pier as West;",
+        ),
+        (
+            "src/main.miz",
+            "import shelf.pier as East, shelf.front as West, shelf.front as Twin;",
+        ),
+    ] {
+        fs::write(root.join(file), source).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (views, declarations) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = declarations.split_once("</ul>").unwrap();
+    let target = |module: &str, alias: &str| {
+        let (_, list) = views
+            .split_once(&format!("<summary>Imports in {module}</summary>"))
+            .unwrap();
+        let (list, _) = list.split_once("</details>").unwrap();
+        assert!(list.contains("<dt>Beacon (ambiguous name)</dt>"));
+        let (before, _) = list.split_once(&format!("\">{alias}.Beacon</a>")).unwrap();
+        before.rsplit_once("href=\"#").unwrap().1
+    };
+    let deck = "deck&#39;";
+    assert_eq!(target("main", "Twin"), target("main", "West"));
+    for (chosen, shown, owner, file) in [
+        (
+            "West",
+            "East",
+            "atlas 3.2.1 · bay",
+            "leaf%20%231/src/bay.miz",
+        ),
+        ("East", "West", "relay 1.4.0 · pier", "bridge/src/pier.miz"),
+    ] {
+        let anchor = target("main", chosen);
+        // Copying the landing row's alias into main would select the other Beacon.
+        assert_ne!(target("main", shown), anchor);
+        assert_eq!(target(deck, shown), anchor);
+        assert!(index.contains(&format!(
+            "href=\"#{anchor}\">Beacon</a> · theorem · {owner}"
+        )));
+        let (_, detail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+        let (detail, _) = detail.split_once("</div>").unwrap();
+        assert!(
+            detail.contains(&format!(
+                "<h3>theorem Beacon · {owner} <small>(import in {deck})</small></h3>\n\
+                 <p>Imported <a href=\"../{file}\">{shown}.Beacon</a> from {owner}"
+            )),
+            "{detail}"
+        );
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_search_groups_access_by_original_declaration() {
     let (root, _, _) = comment_workspace();
     let src = root.join("src");
