@@ -19,6 +19,18 @@ appears in just one group. Large diamonds can produce exponentially many
 equally short routes.
 Use a trusted, unedited report. Its snapshot cannot be authenticated offline.
 
+To pick one shortest route without listing them all, supply distinct full
+non-core keys from one complete deps or deps-check report and a 1-based rank.
+
+    python3 examples/analysis_consumers.py --shortest-routes graph.json "$root" "$target" 2
+
+The choices table covers every shortest route, including unchosen branches.
+For each non-core next edge, "remaining" counts the shortest completions
+after that step from a fixed prefix. A zero means the step leaves the
+shortest routes. Rank follows module path then full key order at each fork.
+Import plus re-export counts once. Counts and rank are decimal strings.
+An unreachable target or a rank outside 1 through shortest_count fails.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -254,6 +266,51 @@ def shortest_steps(report, order, target):
     return distance, steps
 
 
+def shortest_routes(filename, root, target, rank):
+    report, _, order, _ = read_layer_graph(filename, [root, target])
+    distance, steps = shortest_steps(report, order, target)
+    if root not in distance:
+        raise ValueError("target unreachable from root")
+    if not re.fullmatch(r"[1-9][0-9]*", rank):
+        raise ValueError("expected a positive decimal route rank")
+    k = int(rank)
+
+    # Restrict suffix counts to the root's shortest routes, including unchosen branches.
+    active = {root}
+    for source in reversed(steps):
+        if source in active:
+            active.update(steps[source])
+    counts = {target: 1}
+    for source, children in steps.items():
+        if source in active and source != target:
+            counts[source] = sum(counts[n] for n in children)
+    if k > counts[root]:
+        raise ValueError("rank exceeds shortest route count")
+
+    nodes, edges = report["nodes"], report["edges"]
+    choices = {}
+    for source in active - {target}:
+        onward = set(steps[source])
+        choices[source] = [
+            {"to": n, "kinds": edges[source][n], "remaining": str(counts[n] if n in onward else 0)}
+            for n in sorted(edges[source].keys() - {"core"}, key=lambda n: (nodes[n]["path"], n))
+        ]
+
+    # Each next key starts a contiguous block of counts[key] suffixes.
+    path = [root]
+    while path[-1] != target:
+        for n in steps[path[-1]]:
+            if k <= counts[n]:
+                path.append(n)
+                break
+            k -= counts[n]
+    return {
+        "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
+        "target": target, "distance": distance[root], "shortest_count": str(counts[root]),
+        "choices": choices, "rank": rank, "path": path,
+    }
+
+
 def compare_reachability(before, after, root, target):
     if posixpath.samefile(before, after):
         raise ValueError("expected two independently saved reports")
@@ -486,6 +543,11 @@ def policy_index(filename, check):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args[:1] == ["--shortest-routes"]:
+            if len(args) != 5:
+                sys.exit("usage: analysis_consumers.py --shortest-routes REPORT ROOT TARGET RANK")
+            print(json.dumps(shortest_routes(*args[1:]), sort_keys=True, indent=2))
+            sys.exit(0)
         if len(args) == 5 and args[0] == "--compare-reachability":
             print(json.dumps(compare_reachability(*args[1:]), indent=2))
             sys.exit(0)
@@ -500,6 +562,7 @@ if __name__ == "__main__":
             sys.exit(0)
         if len(args) != 2 or args[0] in ("--layers", "--entries", "--compare-reachability"):
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
+                     "--shortest-routes REPORT ROOT TARGET RANK | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
