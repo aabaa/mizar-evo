@@ -8,6 +8,9 @@
 //! Use --split START END (e.g. --split 229 358) for a nonempty original byte range.
 //! A split requires both a wholly selected candidate and a disjoint candidate.
 //! Jump to each outside destination at its first byte. Partial overlaps are shown separately.
+//! Use --closure START END (e.g. --closure 229 358) to grow the selection until every
+//! diagnostic with a fully enclosed candidate has all its candidates enclosed. Each step
+//! lists the triggering declarations, required peers and newly enclosed candidates.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -68,25 +71,32 @@ enum Query {
     Others(Vec<usize>),
     Queue,
     Split(TextRange),
+    Closure(TextRange),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END)"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END)"
                 .into(),
         );
     };
     let query = match offsets {
         [mode] if mode == "--queue" => Query::Queue,
-        [mode, start, end] if mode == "--split" => {
+        [mode, rest @ ..] if mode == "--split" || mode == "--closure" => {
+            let [start, end] = rest else {
+                return Err(format!("expected {mode} START END").into());
+            };
             let range = TextRange::try_new(start.parse()?, end.parse()?)
                 .filter(|r| !r.is_empty())
                 .ok_or("expected a nonempty selection with START < END")?;
-            Query::Split(range)
+            if mode == "--split" {
+                Query::Split(range)
+            } else {
+                Query::Closure(range)
+            }
         }
-        [mode, ..] if mode == "--split" => return Err("expected --split START END".into()),
         _ => {
             let (others, offsets) = match offsets {
                 [flag, rest @ ..] if flag == "--others" => (true, rest),
@@ -256,7 +266,7 @@ fn inspect(
     };
     // Queue, interval and peer queries validate every diagnostic before returning.
     let Query::Points(offsets) = &query else {
-        if let Query::Split(range) = query {
+        if let Query::Split(range) | Query::Closure(range) = query {
             original
                 .get(range.start..range.end)
                 .ok_or("selection is outside the source or cuts a UTF-8 character")?;
@@ -278,11 +288,14 @@ fn inspect(
                 text
             )
         };
+        let encloses = |range: TextRange, bytes: TextRange| {
+            range.start <= bytes.start && bytes.end <= range.end
+        };
         let mut diagnostics = BTreeSet::new();
         let mut distinct = BTreeSet::new();
         let mut memberships: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut splits = 0;
-        for diagnostic in conflicts {
+        for diagnostic in conflicts.clone() {
             if !diagnostics.insert(diagnostic.id()) {
                 return Err("ambiguous diagnostic identity".into());
             }
@@ -304,12 +317,16 @@ fn inspect(
                 spellings.insert(p.primary_spelling());
             }
             let anchor = anchor.ok_or("missing primary candidate")?;
+            if matches!(query, Query::Closure(_)) {
+                distinct.extend(candidates);
+                continue;
+            }
             if let Query::Split(range) = query {
                 let mut inside = Vec::new();
                 let mut outside = Vec::new();
                 for id in diagnostic.candidates() {
                     let bytes = rows[id].1;
-                    if range.start <= bytes.start && bytes.end <= range.end {
+                    if encloses(range, bytes) {
                         inside.push(id);
                     } else if bytes.end <= range.start || range.end <= bytes.start {
                         outside.push(id);
@@ -371,6 +388,48 @@ fn inspect(
         if matches!(query, Query::Split(_)) {
             writeln!(report, "splits={splits}")?;
             return Ok(report);
+        }
+        if let Query::Closure(mut range) = query {
+            loop {
+                // Test all triggers against the same interval, including candidates
+                // swept up between required peers in the previous step.
+                let inside = |id| encloses(range, rows[id].1);
+                let mut next = range;
+                for diagnostic in conflicts.clone() {
+                    let ids = diagnostic.candidates();
+                    if !ids.iter().any(inside) || ids.iter().all(inside) {
+                        continue;
+                    }
+                    writeln!(
+                        report,
+                        "reason diagnostic={} {:?} spelling={:?}",
+                        diagnostic.id().index(),
+                        diagnostic.class(),
+                        diagnostic.spelling()
+                    )?;
+                    for id in ids {
+                        if inside(id) {
+                            write_shell(&mut report, "trigger", id)?;
+                        } else {
+                            let (p, bytes, _) = &rows[id];
+                            writeln!(report, "  required shell={}", p.shell().index())?;
+                            next.start = next.start.min(bytes.start);
+                            next.end = next.end.max(bytes.end);
+                        }
+                    }
+                }
+                if next == range {
+                    writeln!(report, "closure={}..{}", range.start, range.end)?;
+                    return Ok(report);
+                }
+                writeln!(report, "expanded={}..{}", next.start, next.end)?;
+                for &id in &distinct {
+                    if !inside(id) && encloses(next, rows[id].1) {
+                        write_shell(&mut report, "new", id)?;
+                    }
+                }
+                range = next;
+            }
         }
         if let Query::Others(offsets) = &query {
             for offset in offsets {
