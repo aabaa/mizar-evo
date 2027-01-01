@@ -223,21 +223,36 @@ pub fn source_documentation(
                 for key in [
                     (id.clone(), label.clone()),
                     (graph.entry().clone(), access.clone()),
+                    (graph.entry().clone(), label.clone()),
                 ] {
                     links
                         .entry(key)
                         .and_modify(|prior| {
-                            if prior.as_ref() != Some(&destination) {
+                            // A local label wins. Multiple import paths must agree on the original.
+                            if let Some((_, (module, _))) = prior
+                                && module != owner
+                                && prior.as_ref() != Some(&destination)
+                            {
                                 *prior = None;
                             }
                         })
                         .or_insert_with(|| Some(destination.clone()));
                 }
-                let via = if binding.target() == &id {
-                    String::new()
+                let (via, entry) = if binding.target() == &id {
+                    (String::new(), String::new())
                 } else {
+                    // Different versions of the same facade can forward one declaration.
+                    let (package, _) = locked
+                        .packages()
+                        .iter()
+                        .find(|(_, p)| &p.package_id == binding.target().package())
+                        .ok_or("missing dependency package")?;
                     let relay = escape(binding.target().path().as_str(), true);
-                    format!(" (re-export via {relay})")
+                    let name = escape(&package.name, true);
+                    (
+                        format!(" (re-export via {relay})"),
+                        format!("Entry package: {name} {} · ", package.version),
+                    )
                 };
                 paths
                     .entry((target.clone(), item.source_range))
@@ -247,6 +262,7 @@ pub fn source_documentation(
                         escape(&access, true),
                         via,
                         label.clone(),
+                        entry,
                     ));
                 if !external {
                     continue;
@@ -298,6 +314,11 @@ pub fn source_documentation(
             let heading = escape(&heading, true);
             let signature = escape(&item.rendered_signature, true);
             let path = escape(path, true);
+            let comment = match item.declaration_kind.as_str() {
+                "theorem" | "lemma" => crate::comments::source_lines(graph, &id, loaded)
+                    .map(MarkdownBlock::from_source_lines),
+                _ => None,
+            };
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
@@ -323,9 +344,18 @@ pub fn source_documentation(
                     .unwrap();
                     // Only the root package has module sections on this page.
                     if from.is_none() {
+                        // An unavailable summary must not suppress the full preview.
+                        let mut summary = String::new();
+                        if let Some(block) = &comment
+                            && !block.fallback
+                            && let Ok(Some(text)) = block.first_summary()
+                            && !text.is_empty()
+                        {
+                            summary = format!(" · {}", escape(&text, true));
+                        }
                         writeln!(
                             module_kinds.entry(kind.clone()).or_default(),
-                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a></li>"
+                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a>{summary}</li>"
                         )
                         .unwrap();
                         write!(
@@ -405,10 +435,7 @@ pub fn source_documentation(
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
             let mut targets = Vec::new();
-            if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
-                && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
-            {
-                let block = MarkdownBlock::from_source_lines(lines);
+            if let Some(block) = comment {
                 let html = block
                     .source_preview(|name| {
                         let (href, origin) = links.get(&(id.clone(), name.to_owned()))?.as_ref()?;
@@ -479,7 +506,7 @@ pub fn source_documentation(
     // A sibling's own row can follow its consumers. Join only after all rows exist.
     for (origin, accesses) in &paths {
         // Both views number the same ordered set of paths within this declaration.
-        for (position, (consumer, access, via, label)) in accesses.iter().enumerate() {
+        for (position, (consumer, access, via, label, entry)) in accesses.iter().enumerate() {
             let filter = filters.entry(*consumer).or_default();
             let Some((_, anchor, description, _)) = declarations.get(origin) else {
                 *filter = None;
@@ -490,7 +517,7 @@ pub fn source_documentation(
                 let (_, _, links) = owners
                     .entry(origin)
                     .or_insert_with(|| (anchor, description, Vec::new()));
-                links.push((position, access, via));
+                links.push((position, access, via, entry));
             }
         }
     }
@@ -511,10 +538,10 @@ pub fn source_documentation(
                     writeln!(page, "<dt>{}{ambiguity}</dt>", escape(label, true)).unwrap();
                     for (anchor, description, links) in owners.values() {
                         page.push_str("<dd>");
-                        for (position, access, via) in links {
+                        for (position, access, via, entry) in links {
                             write!(
                                 page,
-                                "<a id=\"access-{anchor}-{position}\" href=\"#{anchor}\">{access}</a>{via} · "
+                                "<a id=\"access-{anchor}-{position}\" href=\"#{anchor}\">{access}</a>{via} · {entry}"
                             )
                             .unwrap();
                         }
@@ -545,7 +572,7 @@ pub fn source_documentation(
         )
         .unwrap();
         if let Some(accesses) = paths.get(origin) {
-            for (position, (consumer, access, via, _)) in accesses.iter().enumerate() {
+            for (position, (consumer, access, via, ..)) in accesses.iter().enumerate() {
                 if !filters.get(*consumer).is_some_and(Option::is_some) {
                     continue;
                 }
@@ -568,12 +595,22 @@ pub fn source_documentation(
     }
     page.push_str("</ul>\n");
     // Later modules can supply both comment destinations and additional import paths.
+    // In a page-wide list of links the same spelling can name different
+    // declarations. Count resolved originals, never occurrences or routes.
+    let mut reference_owners = BTreeMap::<_, BTreeSet<_>>::new();
+    for (_, targets, _, _) in &pending_links {
+        for (name, origin) in targets {
+            if let Some((_, anchor, _, _)) = declarations.get(origin) {
+                reference_owners.entry(name).or_default().insert(anchor);
+            }
+        }
+    }
     let mut start = 0;
-    for (end, targets, detail, external) in pending_links {
-        page.push_str(&body[start..end]);
-        start = end;
+    for (end, targets, detail, external) in &pending_links {
+        page.push_str(&body[start..*end]);
+        start = *end;
         if let Some(anchor) = external {
-            if let Some(items) = workspace_paths.get(&anchor) {
+            if let Some(items) = workspace_paths.get(anchor) {
                 writeln!(
                     page,
                     "<nav aria-label=\"Import paths in this workspace\"><p>Import paths in this workspace</p><ul>{items}</ul></nav>"
@@ -584,10 +621,15 @@ pub fn source_documentation(
         }
         let mut items = String::new();
         for (name, origin) in targets {
-            if let Some((_, anchor, description, _)) = declarations.get(&origin) {
+            if let Some((_, anchor, description, _)) = declarations.get(origin) {
+                let owner = if reference_owners[name].len() > 1 {
+                    format!(" · {description}")
+                } else {
+                    String::new()
+                };
                 writeln!(
                     items,
-                    "<li><a\n  aria-label=\"Declaration for {name}\"\n  href=\"#{anchor}\">{name}</a> · {description}</li>"
+                    "<li><a\n  aria-label=\"Declaration for {name}{owner}\"\n  href=\"#{anchor}\">{name}</a> · {description}</li>"
                 )
                 .unwrap();
             }
@@ -595,7 +637,7 @@ pub fn source_documentation(
         if !items.is_empty() {
             writeln!(page, "<nav aria-label=\"Comment references\"><p>Referenced declarations</p><ul>\n{items}</ul></nav>").unwrap();
         }
-        if let Some(sources) = detail.and_then(|origin| inbound.remove(&origin)) {
+        if let Some(sources) = detail.as_ref().and_then(|origin| inbound.remove(origin)) {
             page.push_str("<nav aria-label=\"Incoming description links\"><p>Linked from public descriptions. These links do not establish proof dependencies or actual use.</p>\n");
             let occurrences = sources.values().sum::<usize>();
             writeln!(

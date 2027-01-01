@@ -1,5 +1,100 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn declared_workspace_dependency_missing_module_keeps_import_origin() {
+    use mizar_driver::request::{BuildSession, LspPriority, LspRequest};
+
+    let fixture = Fixture::new(b"import mathlib.algebra.ring;\nimport mathlib.algebra.group;\n");
+    let root = &fixture.root;
+    fs::create_dir_all(root.join("library/src/algebra")).unwrap();
+    let lock = "schema_version=1
+[[package]]
+name='alpha'
+version='0.1.0'
+source={kind='workspace',path='alpha'}
+dependencies=[{name='mathlib',version='1.0.0'}]
+[[package]]
+name='mathlib'
+version='1.0.0'
+source={kind='workspace',path='library'}
+dependencies=[]
+";
+    let app = "[package]\nname='alpha'\nversion='0.1.0'\n[dependencies]\nmathlib='1.0.0'\n";
+    let library = "[package]\nname='mathlib'\nversion='1.0.0'\n";
+    for (path, text) in [
+        (
+            "mizar.workspace",
+            "[workspace]\nmembers=['alpha','library']\n",
+        ),
+        ("mizar.lock", lock),
+        ("alpha/mizar.pkg", app),
+        ("library/mizar.pkg", library),
+        ("library/src/algebra/ring.miz", "definition\nend;\n"),
+    ] {
+        fs::write(root.join(path), text).unwrap();
+    }
+    let ids = InMemorySessionIdAllocator::new();
+    let snapshots = SnapshotRegistry::new();
+    let (session, input) = BuildSession::capture_native_lsp(
+        WorkspaceRoot::new(root.to_str().unwrap()),
+        BuildLaneId::new(1),
+        BuildRequestGeneration::new(1),
+        LspRequest {
+            focus: None,
+            priority: LspPriority::Normal,
+        },
+        &ids,
+        &snapshots,
+    )
+    .unwrap();
+    let mut driver =
+        CompilerDriver::new(assemble_registry(&StageConfig::frontend(vec![])).unwrap());
+    let error = driver
+        .submit_captured(
+            session,
+            &ids,
+            &snapshots,
+            input,
+            SubmitOptions {
+                discover_imports: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    let DriverSubmitError::TaskGraph {
+        session,
+        diagnostics,
+    } = error
+    else {
+        panic!("missing workspace module must stop discovery before scheduling")
+    };
+    assert_eq!(
+        session.state(),
+        BuildSessionState::Finished(BuildSessionOutcome::Failed)
+    );
+    let [importer, sibling] = diagnostics.diagnostics() else {
+        panic!("expected missing coverage for both workspace modules")
+    };
+    for row in [importer, sibling] {
+        assert_eq!(
+            row.kind,
+            TaskGraphDiagnosticKind::MissingModuleDependencyOverlay
+        );
+    }
+    assert_eq!(importer.module.as_ref().unwrap().package.as_str(), "alpha");
+    assert_eq!(importer.module.as_ref().unwrap().path.as_str(), "main");
+    assert_eq!(
+        importer.value.as_deref(),
+        Some(
+            "alpha:main (alpha/src/main.miz:2:8) import `mathlib.algebra.group`. \
+              Namespace root `mathlib` resolved to workspace package `mathlib`. \
+              Expected `library/src/algebra/group.miz`. The module index has no entry for `mathlib:algebra.group`."
+        )
+    );
+    assert_eq!(sibling.value.as_deref(), Some("mathlib:algebra.ring"));
+}
+
 #[test]
 fn captured_watch_suppresses_previous_importer_when_locked_dependency_moves() {
     use mizar_build::planner::{

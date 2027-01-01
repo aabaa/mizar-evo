@@ -176,7 +176,7 @@ impl SourceRegistrationHandoff {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::typed_ast::{TypedArena, TypedNode, TypedNodeId};
     use mizar_frontend::{
@@ -212,8 +212,12 @@ mod tests {
         }
     }
 
-    fn fixture() -> SourceRegistrationHandoff {
-        let root = std::env::temp_dir().join(format!("checker273-private-{}", std::process::id()));
+    pub(crate) fn fixture() -> SourceRegistrationHandoff {
+        let root = std::env::temp_dir().join(format!(
+            "checker273-private-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         std::fs::create_dir_all(root.join("src")).unwrap();
         let path = root.join("src/fixture.miz");
         let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(

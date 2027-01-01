@@ -39,6 +39,26 @@ pub(crate) fn source_lines<'a>(
         start = wrapper.range().start;
     }
     let comments = witness.comments();
+    // A theorem or lemma can start with attached annotations inside its range.
+    // Only follow direct children at the head, never annotations in the proof.
+    let mut head = range.start;
+    for child in &boundaries[index + 1..] {
+        if child.parent() != Some(index) || child.range().start != head {
+            break;
+        }
+        let end = child.range().end;
+        head = end
+            + loaded
+                .get(end..range.end)?
+                .find(|ch: char| !ch.is_whitespace())?;
+        if !annotation_gap(loaded, end, head)
+            || comments
+                .binary_search_by_key(&head, |c| c.span.start)
+                .is_ok()
+        {
+            return None;
+        }
+    }
     let end = comments.partition_point(|line| line.span.end <= start);
     let mut first = end;
     while first > 0 {

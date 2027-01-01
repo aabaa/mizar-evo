@@ -245,6 +245,71 @@ fn native_stdio_publishes_editor_frontend_errors_and_clean_clearing_while_idle()
 
 #[cfg(target_os = "linux")]
 #[test]
+fn native_stdio_reprojects_shared_conflict_locations_after_bom_removal() {
+    let mut process = Process::native();
+    let root = format!("file://{}", process.root.display());
+    let uri = format!("{root}/src/Unicode.miz");
+    process.initialize(json!(root));
+    let mut imports = String::new();
+    for i in 0..3 {
+        let name = format!("wave{i}.miz");
+        fs::write(process.root.join("src").join(&name), ":: on disk\n").unwrap();
+        let text = format!(
+            "definition\nlet x, y be set;\npublic func Wave{i}: x ripple y -> set equals x;\nend;\n"
+        );
+        process.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":format!("{root}/src/{name}"),"languageId":"mizar","version":1,"text":text}
+        }})));
+        imports.push_str(&format!("::=🦭=:: import editor.wave{i};\r\n"));
+    }
+    process.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":uri,"languageId":"mizar","version":2,"text":format!("\u{feff}{imports}")}
+    }})));
+    // Only the first import moves in raw UTF-16. Both conflicts refer back to it.
+    for (version, first) in [(2, 17), (3, 16)] {
+        if version == 3 {
+            process.send(&frame(
+                json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                    "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":imports}]
+                }}),
+            ));
+        }
+        let module = |i: i32| {
+            format!(
+                "{}\n",
+                json!({"language_edition":"2025","lockfile_identity":null,
+                "module_path":format!("wave{i}"),"package_id":"editor","package_version":"0.1.0"})
+            )
+        };
+        let diagnostics = [1, 2].map(|i| {
+            let message = format!(
+                "user symbol `ripple` imported from module `{}` conflicts with an earlier import from module `{}`; excluding the later import from the active lexical environment",
+                module(i), module(0)
+            );
+            json!({"code":"E0024","severity":1,"message":message,
+                "range":{"start":{"line":i,"character":16},"end":{"line":i,"character":28}},
+                "relatedInformation":[{"message":message,"location":{"uri":uri,"range":{
+                    "start":{"line":0,"character":first},"end":{"line":0,"character":first+12}
+                }}}]})
+        });
+        assert_eq!(
+            process.response(),
+            json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+            "params":{"uri":uri,"version":version,"diagnostics":diagnostics}})
+        );
+        for i in 0..3 {
+            assert_eq!(
+                process.response(),
+                json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+                "params":{"uri":format!("{root}/src/wave{i}.miz"),"version":1,"diagnostics":[]}})
+            );
+        }
+    }
+    process.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn native_stdio_export_terminator_edit_and_explanation_share_publication() {
     let mut process = Process::native();
     let uri = format!("file://{}", process.root.join("src/Unicode.miz").display());
@@ -398,6 +463,65 @@ fn native_stdio_export_terminator_edit_and_explanation_share_publication() {
         request(&mut process, 12, "mizar/explain", &query)["result"]["status"],
         "stale_handle"
     );
+    process.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_stdio_explains_only_the_selected_export_occurrence() {
+    let mut process = Process::native();
+    let root = format!("file://{}", process.root.display());
+    let uri = format!("{root}/src/Unicode.miz");
+    process.initialize(json!(root));
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":uri,"languageId":"mizar","version":1,
+                "text":"export Std\r\nexport Other\r\nexport core"}
+        }}),
+    ));
+    let publication = process.response();
+    assert_eq!(publication["method"], "textDocument/publishDiagnostics");
+    assert_eq!(publication["params"]["uri"], uri);
+    let diagnostics = publication["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 3, "{publication}");
+    let snapshot = &diagnostics[0]["data"]["snapshot"];
+
+    // Query out of order. The EOF error has the same code but no next-item boundary.
+    for (id, line, start, end, offset) in [
+        (2, 2, 0, 6, Some("export Std\nexport Other\n".len())),
+        (3, 2, 11, 11, None),
+        (4, 1, 0, 6, Some("export Std\n".len())),
+    ] {
+        let range =
+            json!({"start":{"line":line,"character":start},"end":{"line":line,"character":end}});
+        let diagnostic = diagnostics.iter().find(|d| d["range"] == range).unwrap();
+        assert_eq!(diagnostic["code"], "E0041");
+        assert_eq!(diagnostic["data"]["snapshot"], *snapshot);
+        process.send(&frame(
+            json!({"jsonrpc":"2.0","id":id,"method":"mizar/explain",
+            "params":{"snapshot":snapshot,"diagnosticId":diagnostic["data"]["id"]}}),
+        ));
+        let reply = process.response();
+        assert_eq!(reply["id"], id);
+        let result = &reply["result"];
+        assert_eq!(result["snapshot"], *snapshot, "{reply}");
+        assert_eq!(result["freshness"], "current");
+        if let Some(offset) = offset {
+            assert_eq!(result["status"], "available");
+            assert_eq!(
+                result["locations"],
+                json!([{"uri":uri,"version":1,"range":range}])
+            );
+            let payload: Value =
+                serde_json::from_str(result["payload"]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(payload["insertion_offset"], offset);
+        } else {
+            assert_eq!(result["status"], "unavailable");
+            assert_eq!(result["reason"], "target_unavailable");
+            assert_eq!(result["locations"], json!([]));
+            assert!(result["payload"].is_null());
+        }
+    }
     process.shutdown();
 }
 
@@ -2006,6 +2130,212 @@ lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
 }
 
 #[test]
+fn offline_doc_distinguishes_public_entries_for_one_original() {
+    let (root, lock, _) = comment_workspace();
+    let manifest = root.join("Cargo.toml");
+    let client = fs::read_to_string(&manifest).unwrap();
+    let client = client.replace("[workspace]", "[workspace]\nexclude=['bridge','second']")
+        + "next={package='relay',path='second'}\ncharts={package='atlas',path='leaf #1'}\n";
+    fs::write(manifest, client).unwrap();
+    let relay = fs::read_to_string(root.join("bridge/Cargo.toml")).unwrap();
+    fs::create_dir_all(root.join("second/src")).unwrap();
+    fs::write(
+        root.join("second/Cargo.toml"),
+        relay.replace("1.4.0", "2.0.0"),
+    )
+    .unwrap();
+    fs::write(root.join("second/src/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("bridge/src/other.miz"),
+        "theorem Omitted: 0 = 0 proof thus 0 = 0; end;",
+    )
+    .unwrap();
+    fs::copy(
+        root.join("bridge/src/front.miz"),
+        root.join("second/src/front.miz"),
+    )
+    .unwrap();
+    let lock = lock.replace("['relay']", "['atlas','relay 1.4.0','relay 2.0.0']")
+        + "[[package]]\nname='relay'\nversion='2.0.0'\ndependencies=['atlas']\n";
+    fs::write(root.join("Cargo.lock"), &lock).unwrap();
+    fs::write(
+        root.join("src/main.miz"),
+        "import charts.bay, charts.bay as Direct, shelf.{front}, next.front as Map;\n\
+         theorem Route: 0 = 0 by Map.North;",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(root.join("bridge"))
+        .args(["doc", "--workspace", "..", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, imports) = page
+        .split_once("<summary>Imports in main</summary>")
+        .unwrap();
+    let (imports, _) = imports.split_once("</details>").unwrap();
+    assert_eq!(imports.matches("<dd>").count(), 2);
+    assert!(!imports.contains("ambiguous"));
+    for (name, kind, line) in [("North", "theorem", 6), ("South", "lemma", 9)] {
+        let (_, row) = imports.split_once(&format!("<dt>{name}</dt>")).unwrap();
+        let (row, _) = row.split_once("</dd>").unwrap();
+        assert!(row.ends_with(&format!(
+            "{kind} · atlas 3.2.1 · bay · leaf #1/src/bay.miz:{line}"
+        )));
+        assert_eq!(row.matches("Entry package:").count(), 2);
+        for (alias, via) in [
+            ("bay", ""),
+            ("Direct", ""),
+            (
+                "front",
+                " (re-export via front) · Entry package: relay 1.4.0",
+            ),
+            ("Map", " (re-export via front) · Entry package: relay 2.0.0"),
+        ] {
+            assert!(
+                row.contains(&format!(">{alias}.{name}</a>{via} · ")),
+                "{row}"
+            );
+            assert!(page.contains(&format!(
+                "href=\"../leaf%20%231/src/bay.miz\">{alias}.{name}</a> from atlas 3.2.1 · bay<br>"
+            )));
+        }
+    }
+    for hidden in ["Secret", "Omitted", "front.miz", root.to_str().unwrap()] {
+        assert!(!page.contains(hidden));
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_escapes_japanese_summaries() {
+    let (root, lock, _) = comment_workspace();
+    let source = r#"import shelf.front as Map;
+::: [北の基準点](Map.North)を「原点」と呼び、"O" と書く。北西は `x < 0 & y > 0` で表す。
+:::
+::: > 図の注記：「<em>O'</em> は移動後の原点」
+public theorem Origin': 0 = 0 by Map.North;
+::: 原点については `Origin'` を参照。
+public theorem Chart: 0 = 0 by Origin';"#;
+    let file = root.join("src/map'.miz");
+    fs::rename(root.join("src/main.miz"), &file).unwrap();
+    fs::write(&file, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, declarations) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = declarations.split_once("</ul>").unwrap();
+    let row = index
+        .split("<li>")
+        .find(|s| s.contains(">Origin&#39;</a>"))
+        .unwrap();
+    let (_, link) = row.split_once("href=\"#").unwrap();
+    let (anchor, _) = link.split_once('"').unwrap();
+    assert!(!index.contains("北の基準点"));
+    let (_, section) = body.split_once("<section id=\"map&#39;\">").unwrap();
+    let (api, details) = section.split_once("</nav>").unwrap();
+    assert!(api.contains(&format!(
+        "href=\"#{anchor}\">Origin&#39;</a> · 北の基準点を「原点」と呼び、&quot;O&quot; と書く。北西は x &lt; 0 &amp; y &gt; 0 で表す。</li>"
+    )));
+    assert!(api.contains(">Chart</a> · 原点については Origin&#39; を参照。</li>"));
+    assert!(!api.contains("図の注記"));
+    assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+    assert_eq!(page.matches(&format!("id=\"index-{anchor}\"")).count(), 1);
+    assert!(row.contains(&format!("id=\"index-{anchor}\"")));
+    let (_, detail) = details.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+    let (detail, _) = detail.split_once("</div>").unwrap();
+    assert!(detail.contains("<h3>theorem Origin&#39;</h3>"));
+    assert!(detail.contains(&format!("href=\"#index-{anchor}\">Declaration index</a>")));
+    assert!(detail.contains("href=\"#map%27\">Module map&#39;</a>"));
+    assert!(detail.contains("href=\"../src/map%27.miz\">Source: src/map&#39;.miz:5</a>"));
+    let north = "../leaf%20%231/src/bay.miz";
+    assert!(detail.contains(&format!(
+        "<a href=\"{north}\">北の基準点</a>を「原点」と呼び、&quot;O&quot;"
+    )));
+    assert!(detail.contains("<code>x &lt; 0 &amp; y &gt; 0</code>"));
+    assert!(detail.contains("<blockquote>\n<p>図の注記：「&lt;em&gt;O&#39;&lt;/em&gt; は移動後の原点」"));
+    assert!(body.contains(&format!("href=\"{north}\">Map.North</a> from atlas")));
+    let (_, chart) = details.split_once("<h3>theorem Chart</h3>").unwrap();
+    let (chart, _) = chart.split_once("</div>").unwrap();
+    assert!(chart.contains("href=\"../src/map%27.miz\"><code>Origin&#39;</code></a>"));
+    assert!(chart.contains("aria-label=\"Declaration for Origin&#39;\""));
+    assert!(chart.contains(&format!("href=\"#{anchor}\">Origin&#39;</a>")));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    for hidden in [
+        "<em>",
+        "Origin'",
+        "hidden prose",
+        "Secret",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_keeps_list_and_quote_with_the_adjacent_annotated_theorem() {
+    let (root, lock, _) = comment_workspace();
+    let source = "import shelf.front as Map;
+::: - Detached bearings
+::: - Old route
+@suppress(W0102)
+
+theorem Bay: 0 = 0 by Map.North;
+::: > Superseded warning
+@suppress(W0102)
+:: New survey
+lemma Inlet: 0 = 0 by Map.North;
+::: Approach from the east.
+:::
+::: - Pass the first buoy.
+::: - Keep the pier to port.
+:::
+::: > Leave room for the ferry.
+@suppress(W0102)
+theorem Landing: 0 = 0 by Map.North;
+::: Next crossing.
+public theorem Ferry: 0 = 0 by Map.North;";
+    let file = root.join("src/main.miz");
+    fs::write(&file, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    for name in ["Bay", "Inlet", "Landing", "Ferry"] {
+        assert!(page.contains(&format!(" {name} : 0 = 0</code>")), "{page}");
+    }
+    for detached in ["Detached bearings", "Old route", "Superseded warning"] {
+        assert!(!page.contains(detached), "{detached}");
+    }
+    let (_, landing) = page.split_once(" Landing : 0 = 0</code>").unwrap();
+    let (landing, next) = landing.split_once("</div>").unwrap();
+    assert!(landing.contains(concat!(
+        "</article>\n<blockquote><p>Approach from the east.</p>\n",
+        "<ul>\n<li>Pass the first buoy.</li>\n<li>Keep the pier to port.</li>\n</ul>\n",
+        "<blockquote>\n<p>Leave room for the ferry.</p>\n</blockquote>\n</blockquote>"
+    )));
+    assert_eq!(page.matches("Leave room for the ferry.").count(), 1);
+    assert!(next.contains(" Ferry : 0 = 0</code>"));
+    assert!(next.contains("</article>\n<blockquote><p>Next crossing.</p>"));
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_filters_import_names_by_consumer_and_distinct_owner() {
     let (root, _, _) = comment_workspace();
     let src = root.join("src");
@@ -2546,6 +2876,186 @@ fn offline_doc_links_original_declarations_to_consumer_access_paths() {
     ] {
         assert!(!page.contains(hidden));
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_links_bare_labels_only_to_one_visible_original() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-ports-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for (dir, name, version, extra) in [
+        (
+            "",
+            "ports",
+            "0.3.0",
+            "[workspace]\nexclude=['first','other']\n[dependencies]\nancient={package='ocean',path='first'}\nmodern={package='ocean',path='other'}",
+        ),
+        ("first", "ocean", "1.0.0", ""),
+        ("other", "ocean", "2.0.0", ""),
+    ] {
+        let package = root.join(dir);
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::write(package.join("src/lib.rs"), "").unwrap();
+        fs::write(package.join("Cargo.toml"), format!(
+            "[package]\nname='{name}'\nversion='{version}'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n{extra}\n"
+        )).unwrap();
+    }
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='ports'\nversion='0.3.0'\ndependencies=['ocean 1.0.0','ocean 2.0.0']\n[[package]]\nname='ocean'\nversion='1.0.0'\n[[package]]\nname='ocean'\nversion='2.0.0'\n",
+    )
+    .unwrap();
+    let depth = "private lemma Sand: 5 = 5 proof thus 5 = 5; end;\n\
+                 public theorem Far: 5 = 5 proof thus 5 = 5 by Sand; end;";
+    let routes = "import ancient.surface as View, ancient.depth as Line";
+    for (path, source) in [
+        ("first/src/depth.miz", depth),
+        ("other/src/depth.miz", depth),
+        ("first/src/surface.miz", "import .depth as Sea; export Sea;"),
+        (
+            "src/mast.miz",
+            &format!(
+                "{routes};\n::: `Far` [direct](Line.Far) [via](View.Far) `Sand` `View.Sand`\n\
+                 :::\n::: @see Far\ntheorem Hoist: 5 = 5 by Far;"
+            ),
+        ),
+        (
+            "src/bow.miz",
+            &format!(
+                "{routes}, modern.depth as Beam;\n::: `Far` [new](Beam.Far)\ntheorem Cast: 5 = 5 by Beam.Far;"
+            ),
+        ),
+        (
+            "src/stern.miz",
+            &format!(
+                "{routes};\ntheorem Far: 5 = 5 by Line.Far;\n::: [local](Far)\ntheorem Pull: 5 = 5 by Far;"
+            ),
+        ),
+    ] {
+        fs::write(root.join(path), source).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, declarations) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = declarations.split_once("</ul>").unwrap();
+    for (item, file, link, count) in [
+        ("Hoist", "first/src/depth.miz", "<code>Far</code>", 4),
+        ("Cast", "other/src/depth.miz", "new", 1),
+        ("Pull", "src/stern.miz", "local", 1),
+    ] {
+        let row = index
+            .lines()
+            .find(|line| line.contains(&format!(" · {file}:2")))
+            .unwrap();
+        let (_, target) = row.split_once("href=\"#").unwrap();
+        let (anchor, _) = target.split_once("\">Far</a>").unwrap();
+        let (_, detail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+        let (detail, _) = detail.split_once("</div>").unwrap();
+        assert!(detail.contains(&format!("Source: {file}:2")));
+        let (_, note) = body
+            .split_once(&format!("<h3>theorem {item}</h3>"))
+            .unwrap();
+        let (note, _) = note.split_once("</div>").unwrap();
+        let (_, note) = note.split_once("<blockquote>").unwrap();
+        assert!(
+            note.contains(&format!("<a href=\"../{file}\">{link}</a>")),
+            "{note}"
+        );
+        assert_eq!(note.matches(&format!("href=\"../{file}\"")).count(), count);
+        assert_eq!(note.matches(&format!("href=\"#{anchor}\"")).count(), count);
+        assert_eq!(note.matches("aria-label=\"Declaration for ").count(), count);
+    }
+    assert!(page.contains("<code>Far</code> <a href=\"../other/src/depth.miz\">new</a>"));
+    assert!(page.contains("<code>Sand</code> <code>View.Sand</code>"));
+    assert!(!page.contains("lemma Sand"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn offline_doc_distinguishes_comment_link_owners_across_modules() {
+    let (root, lock, _) = comment_workspace();
+    fs::write(
+        root.join("bridge/src/back.miz"),
+        "import .front as Next; export Next;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/coast'.miz"),
+        "public theorem North: 1 = 1 proof thus 1 = 1; end;\n\
+         public theorem South: 1 = 1 proof thus 1 = 1; end;",
+    )
+    .unwrap();
+    for (module, sea, land) in [("main", "Map", "Land"), ("reader", "Sea", "Map")] {
+        let source = format!(
+            "import shelf.front as {sea}, .coast' as {land}, shelf.back as Twin;\n\
+             theorem North: 0 = 0 proof thus 0 = 0; end;\n\
+             ::: Local `North`, [compare](Map.North), ambiguous `South`.\n\
+             :::\n::: @see Twin.North\n\
+             theorem Read: 0 = 0 proof thus 0 = 0; end;"
+        );
+        fs::write(root.join(format!("src/{module}.miz")), source).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (index, body) = page
+        .split_once("<h2>Declaration index</h2>")
+        .unwrap()
+        .1
+        .split_once("</ul>")
+        .unwrap();
+    let bay = "atlas 3.2.1 · bay · leaf #1/src/bay.miz:6";
+    for (module, map) in [
+        ("main", bay),
+        ("reader", "harbor 0.1.0 · coast&#39; · src/coast&#39;.miz:1"),
+    ] {
+        let (_, section) = body
+            .split_once(&format!("<section id=\"{module}\">"))
+            .unwrap();
+        let (section, _) = section.split_once("</section>").unwrap();
+        let (_, note) = section.split_once("<h3>theorem Read</h3>").unwrap();
+        let (note, _) = note.split_once("</div>").unwrap();
+        assert!(note.contains("ambiguous <code>South</code>."));
+        let source = if module == "main" {
+            "leaf%20%231/src/bay.miz"
+        } else {
+            "src/coast%27.miz"
+        };
+        assert!(note.contains(&format!("<a href=\"../{source}\">compare</a>")));
+        assert_eq!(note.matches("aria-label=\"Declaration for ").count(), 3);
+        let local = format!("harbor 0.1.0 · {module} · src/{module}.miz:2");
+        for (name, owner) in [
+            ("North", local.as_str()),
+            ("Map.North", map),
+            ("Twin.North", bay),
+        ] {
+            let row = index.lines().find(|row| row.contains(owner)).unwrap();
+            let (_, link) = row.split_once("href=\"#").unwrap();
+            let (anchor, _) = link.split_once("\">North</a>").unwrap();
+            let (_, detail) = body.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+            let (detail, _) = detail.split_once("</div>").unwrap();
+            assert!(detail.contains(&format!("Source: {}", owner.rsplit_once(" · ").unwrap().1)));
+            // Twin always refers to the same original, even across consumers.
+            let suffix = if name == "Twin.North" {
+                String::new()
+            } else {
+                format!(" · theorem · {owner}")
+            };
+            assert!(note.contains(&format!(
+                "aria-label=\"Declaration for {name}{suffix}\"\n  href=\"#{anchor}\">{name}</a> · theorem · {owner}"
+            )), "{note}");
+        }
+    }
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
     fs::remove_dir_all(root).unwrap();
 }
 

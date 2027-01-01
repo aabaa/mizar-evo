@@ -2,6 +2,120 @@ use super::*;
 use mizar_ir::publisher::OutputAuthorization;
 
 #[test]
+fn same_spelling_in_separate_quantifiers_preserves_each_bound_origin() {
+    use mizar_core::{
+        binder_normalization::{
+            BinderContext, NormalizedFormulaKind as F, NormalizedTerm, canonical_formula,
+            normalize_core_formula,
+        },
+        core_ir::{CoreFormulaKind, CoreProofStatus, CoreSourceAnchor, CoreTermKind},
+    };
+    use mizar_frontend::{
+        lexing::{TokenizeRequest, tokenize},
+        parsing::{ParseRequest, ParserInputs},
+    };
+    use mizar_resolve::names::SourceVariableBindingKind;
+    use mizar_resolve::symbols::{
+        source_proof_inputs, source_theorem_module_candidates,
+        source_theorem_module_original_inputs,
+    };
+
+    let text = "theorem North: for Elm being set holds Elm = Elm proof let Oak be set; thus Oak = Oak; end;\n\
+                theorem South: for Elm being set holds Elm = Elm proof let Ash be set; thus Ash = Ash; end;";
+    let id = InMemorySessionIdAllocator::new()
+        .next_source_id(snapshot_id(0x51))
+        .unwrap();
+    let mut bridge = SpanBridge::new();
+    bridge
+        .register_source(id, LineMap::new(id, text), None)
+        .unwrap();
+    let input = mizar_frontend::preprocess::preprocess_loaded(id, text, &mut bridge).unwrap();
+    assert!(input.diagnostics.is_empty());
+    let env = mizar_lexer::build_lexical_environment(&[], &[]).unwrap();
+    let inputs = ParserInputs::from_active_environment(Edition::new("2026"), &env);
+    let plan = inputs
+        .string_required_positions
+        .parser_lexing_plan(input.lexical_text.as_str());
+    let tokens = tokenize(TokenizeRequest::with_plan(&input, &env, plan), &bridge).unwrap();
+    assert!(tokens.diagnostics().is_empty());
+    let parsed = MizarParserSeam.parse(ParseRequest::new(&tokens, inputs));
+    assert!(parsed.diagnostics.is_empty());
+    let ast = parsed.ast.as_ref().unwrap();
+    let module = ResolverModuleId::new(PackageId::new("alpha"), ModulePath::new("main"));
+    let (arena, symbols) = source_theorem_module_original_inputs(ast, &module)
+        .unwrap()
+        .unwrap();
+    assert!(
+        source_theorem_module_candidates(ast, &arena, &symbols)
+            .unwrap()
+            .is_some()
+    );
+    let (scope, _, _) = source_proof_inputs(&arena, &symbols).unwrap();
+    let core = genuine_theorem_core_from_ast(ast, &module).unwrap();
+    let mut origins = scope
+        .bindings()
+        .iter()
+        .filter(|b| b.kind() == SourceVariableBindingKind::Quantifier);
+    let context = BinderContext::new();
+    let mut propositions = core.proofs().iter().map(|(_, proof)| {
+        assert_eq!(proof.status, CoreProofStatus::PendingAutomaticProof);
+        let origin = origins.next().unwrap();
+        let row = core.formulas().get(proof.proposition).unwrap();
+        let CoreFormulaKind::Forall { binders, body } = &row.kind else {
+            panic!()
+        };
+        let [binder] = binders.as_slice() else {
+            panic!()
+        };
+        assert_eq!(binder.var.index(), origin.id().index());
+        assert_eq!(binder.source_name.as_deref(), Some("Elm"));
+        let CoreSourceAnchor::SourceRange(range) = binder.source.anchor else {
+            panic!()
+        };
+        assert_eq!(range.start, origin.range().start);
+        assert_eq!(&text[range.start..range.end], "Elm being set");
+        let CoreFormulaKind::Equals { left, right } = core.formulas().get(*body).unwrap().kind
+        else {
+            panic!()
+        };
+        for term in [left, right] {
+            assert_eq!(
+                core.terms().get(term).unwrap().kind,
+                CoreTermKind::Var(binder.var)
+            );
+        }
+
+        let normalized =
+            normalize_core_formula(&core, proof.proposition, &context, &row.source).unwrap();
+        assert!(normalized.free_variables.is_empty());
+        let F::Forall { binders, body } = &normalized.kind else {
+            panic!()
+        };
+        let [entry] = binders.as_slice() else {
+            panic!()
+        };
+        assert_eq!(entry.frame.original_var, binder.var);
+        assert_eq!(entry.frame.source, binder.source);
+        let F::Equals { left, right } = &body.kind else {
+            panic!()
+        };
+        assert_eq!(left, &NormalizedTerm::bound(0));
+        assert_eq!(right, &NormalizedTerm::bound(0));
+        (
+            binder,
+            canonical_formula(&normalized, &context, &row.source).unwrap(),
+        )
+    });
+    let (first, north) = propositions.next().unwrap();
+    let (second, south) = propositions.next().unwrap();
+    assert!(propositions.next().is_none());
+    assert!(origins.next().is_none());
+    assert_eq!(north, south);
+    assert_ne!(first.var, second.var);
+    assert_ne!(first.source.anchor, second.source.anchor);
+}
+
+#[test]
 fn native_theorem_core_storage_replay_preserves_genuine_outputs() {
     use mizar_core::core_ir::{CoreProofStatus, ObligationSeedStatus};
     use mizar_driver::{native_theorem_core_from_storage_bytes, native_theorem_core_storage_bytes};

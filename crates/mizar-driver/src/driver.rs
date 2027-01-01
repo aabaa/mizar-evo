@@ -1625,6 +1625,7 @@ impl CompilerDriver {
                     });
                 }
             };
+        let mut missing_import = None;
         let dependency_overlay = if discover_imports
             && dependency_overlay.coverage
                 == mizar_build::task_graph::ModuleDependencyCoverage::Unavailable
@@ -1637,7 +1638,7 @@ impl CompilerDriver {
                 module_index: &module_index,
                 allocator,
             }
-            .discover_import_overlay()
+            .discover_import_overlay(&mut missing_import)
             .unwrap_or(dependency_overlay)
         } else {
             dependency_overlay
@@ -1652,7 +1653,20 @@ impl CompilerDriver {
             profile: task_graph_profile,
         }) {
             Ok(task_graph) => task_graph,
-            Err(diagnostics) => {
+            Err(mut diagnostics) => {
+                if let Some((module, detail)) = missing_import {
+                    use mizar_build::task_graph::TaskGraphDiagnosticKind;
+
+                    let mut rows = diagnostics.into_diagnostics();
+                    if let Some(row) = rows.iter_mut().find(|row| {
+                        row.kind == TaskGraphDiagnosticKind::MissingModuleDependencyOverlay
+                            && row.module.as_ref() == Some(&module)
+                    }) && let Some(value) = &mut row.value
+                    {
+                        value.push_str(&detail);
+                    }
+                    diagnostics = TaskGraphDiagnostics::new(rows);
+                }
                 session.finish(BuildSessionOutcome::Failed);
                 let failed_session = session.clone();
                 let publication_decision = self.lanes.publication_decision(snapshots, &session);

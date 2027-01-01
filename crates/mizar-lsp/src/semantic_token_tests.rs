@@ -239,6 +239,30 @@ fn comments_unicode_bom_and_mixed_raw_newlines_use_utf16_coordinates() {
 }
 
 #[test]
+fn multiline_comment_and_unclassified_names_leave_gaps_in_raw_token_positions() {
+    let mut server = Server::default();
+    initialize(&mut server);
+    let uri = "file:///gaps.miz";
+    open(
+        &mut server,
+        uri,
+        "import Base ;\r\ntheorem\r\n  Gap\r\n  : 12::= by 9\r\n\r\n😀 =::= 12 by Witness ;",
+    );
+
+    // Base, Gap and Witness have no class. The two line jumps skip Gap and
+    // the empty comment line. The '=' after '😀 =::' starts at UTF-16 column 6.
+    assert_eq!(
+        tokens(&mut server, 2, Some(uri)),
+        json!({"data":[
+            0,0,6,0,0, 0,12,1,1,0,
+            1,0,7,0,0,
+            2,2,1,1,0, 0,2,2,2,0, 0,2,8,3,0,
+            2,0,6,3,0, 0,6,1,1,0, 0,2,2,2,0, 0,3,2,0,0, 0,11,1,1,0
+        ]})
+    );
+}
+
+#[test]
 fn long_conjunction_keeps_raw_utf16_deltas_and_resets_after_line_breaks() {
     let mut server = Server::default();
     initialize(&mut server);
