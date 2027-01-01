@@ -1647,6 +1647,65 @@ mod tests {
         )?;
         SourceRedefinitionHandoff::build(Arc::new(roots))
     }
+
+    #[test]
+    fn resolved_debug_preserves_declaration_targets_and_pending_correctness_sites() {
+        use crate::typed_ast::tests::task257b5_native_assemble as assemble;
+
+        let predicate = fixture("predicate", 3).unwrap();
+        let original = predicate.roots.original.as_ref();
+        let bare = assemble(original, vec![]).unwrap();
+        assert!(!bare.debug_text().contains("source-redefinition "));
+        let typed = original
+            .clone()
+            .with_source_redefinition(predicate.clone())
+            .unwrap();
+        let debug = assemble(&typed, vec![]).unwrap().debug_text();
+        let (symbol, target, owner, id) = predicate.targets().next().unwrap();
+        assert_eq!(target, predicate.roots().roots().nth(1).unwrap().0);
+        let mut rows = debug
+            .lines()
+            .filter(|line| line.starts_with("source-redefinition "));
+        assert_eq!(
+            rows.next().unwrap(),
+            format!(
+                "source-redefinition symbol={:?} target={:?} coherence=node#{} obligation#{} status=Pending",
+                symbol.fqn().as_str(),
+                target.fqn().as_str(),
+                owner.node().index(),
+                id.index()
+            )
+        );
+        assert!(rows.next().is_none());
+
+        let registration = crate::source_registration::tests::fixture();
+        let original = registration.original();
+        let bare = assemble(original, vec![]).unwrap();
+        assert!(!bare.debug_text().contains("source-registration "));
+        let typed = original
+            .clone()
+            .with_source_registration(registration.clone())
+            .unwrap();
+        let debug = assemble(&typed, vec![]).unwrap().debug_text();
+        let validation = &registration.validations()[0];
+        let (site, id, _) = registration.correctness().next().unwrap();
+        assert_ne!(site, validation.owner());
+        let mut rows = debug
+            .lines()
+            .filter(|line| line.starts_with("source-registration "));
+        assert_eq!(
+            rows.next().unwrap(),
+            format!(
+                "source-registration registration#{} owner=node#{} pattern=Existential correctness=node#{} obligation#{} status=Pending",
+                validation.resolver_registration().index(),
+                validation.owner().node().index(),
+                site.node().index(),
+                id.index()
+            )
+        );
+        assert!(rows.next().is_none());
+    }
+
     #[test]
     fn task279a_private_fresh_replay_rejects_coherent_and_structural_corruptions() {
         assert!(fixture("functor", 1).is_err());
