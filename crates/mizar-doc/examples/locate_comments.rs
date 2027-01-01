@@ -1,6 +1,11 @@
 //! Find detached prose in a saved file. Run from the repository root.
 //!
 //!     cargo run --locked -p mizar-doc --example locate_comments -- /path/to/package src/garden.miz
+//!     cargo run --locked -p mizar-doc --example locate_comments -- --orphan-queue /path/to/package src/garden.miz
+//!
+//! `--orphan-queue` lists only interrupted and end-of-file documentation blocks
+//! by original line, byte range and reason, without prose or declaration names.
+//! Blocks with no public preview target contribute only to the unknown count.
 //!
 //! Use a locked Cargo package at the workspace root. Positions are one-based
 //! lines and Unicode scalar columns (including a BOM), followed by zero-based,
@@ -15,7 +20,7 @@
 //! The first block is an interrupted orphan. Remove the blank line to include
 //! it in the block attached to Bud. Rerun after saving. A file prefix belongs
 //! to the module. Only public theorem and lemma source previews supply targets.
-//! Other adjacent blocks may be private or unsupported. This local report can
+//! Other adjacent blocks may be private or unsupported. The default report can
 //! contain private prose and makes no claim about publication or proof status.
 
 use mizar_lexer::CommentKind;
@@ -35,15 +40,27 @@ use std::{collections::BTreeMap, error::Error, fmt::Write, fs, path::Path};
 mod source;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args().skip(1);
-    let (Some(root), Some(file), None) = (args.next(), args.next(), args.next()) else {
-        return Err("usage: locate_comments PACKAGE_ROOT src/FILE.miz".into());
-    };
-    print!("{}", locate(Path::new(&root), &file)?);
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    print!("{}", run(&args)?);
     Ok(())
 }
 
-fn locate(root: &Path, file: &str) -> Result<String, Box<dyn Error>> {
+fn run(args: &[String]) -> Result<String, Box<dyn Error>> {
+    match args {
+        [flag, root, file] if flag == "--orphan-queue" => {
+            // Resolver diagnostics may contain source details.
+            locate(Path::new(root), file, true).map_err(|_| "orphan queue unavailable".into())
+        }
+        [root, file] if root != "--orphan-queue" => locate(Path::new(root), file, false),
+        _ => Err("usage: locate_comments [--orphan-queue] PACKAGE_ROOT src/FILE.miz".into()),
+    }
+}
+
+fn locate(root: &Path, file: &str, queue: bool) -> Result<String, Box<dyn Error>> {
+    const EOF: &str = "orphan (end of file)";
+    const INTERRUPTED: &str = "orphan (interrupted)";
+    const UNKNOWN: &str = "no public preview target";
+
     let root = root.canonicalize()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode package path")?);
     let locked = LockedWorkspace::read(&workspace, None)?;
@@ -130,11 +147,11 @@ fn locate(root: &Path, file: &str) -> Result<String, Box<dyn Error>> {
                 } else if next == 0 {
                     "module prefix"
                 } else if next == tokens.len() {
-                    "orphan (end of file)"
+                    EOF
                 } else if !source::adjacent(text, end, tokens[next].span.start) {
-                    "orphan (interrupted)"
+                    INTERRUPTED
                 } else {
-                    "no public preview target"
+                    UNKNOWN
                 };
                 blocks.push(((start, end), status));
             }
@@ -161,14 +178,18 @@ fn locate(root: &Path, file: &str) -> Result<String, Box<dyn Error>> {
         let pos = lines
             .line_column_for_source(saved.source_id, original.start)
             .map_err(|_| "invalid original position")?;
-        let location = format!(
-            "{}:{}:{} [{}..{})",
-            saved.normalized_path.as_str(),
-            pos.line,
-            pos.column,
-            original.start,
-            original.end
-        );
+        let location = if queue {
+            format!("line {} [{}..{})", pos.line, original.start, original.end)
+        } else {
+            format!(
+                "{}:{}:{} [{}..{})",
+                saved.normalized_path.as_str(),
+                pos.line,
+                pos.column,
+                original.start,
+                original.end
+            )
+        };
         Ok((
             location,
             raw.get(original.start..original.end)
@@ -204,19 +225,35 @@ fn locate(root: &Path, file: &str) -> Result<String, Box<dyn Error>> {
         }
     }
     let mut report = String::new();
-    if blocks.is_empty() {
+    let (mut orphans, mut unknown) = (0usize, 0usize);
+    if !queue && blocks.is_empty() {
         report.push_str("No comments.\n");
     }
     for ((start, end), status) in blocks {
         let (here, prose) = position(TextRange::new(start, end))?;
         if let Some((target, signature)) = attached.remove(&(start, end)) {
-            writeln!(report, "{here} attached -> {target} {signature} {prose:?}")?;
+            if !queue {
+                writeln!(report, "{here} attached -> {target} {signature} {prose:?}")?;
+            }
+        } else if queue {
+            match status {
+                INTERRUPTED | EOF => {
+                    writeln!(report, "{here} {status}")?;
+                    orphans += 1;
+                }
+                UNKNOWN => unknown += 1,
+                _ => {}
+            }
         } else {
             writeln!(report, "{here} {status} {prose:?}")?;
         }
     }
     if !attached.is_empty() || !graph.documentation_current(snapshot.id) {
         return Err("inconsistent or stale source".into());
+    }
+    if queue {
+        writeln!(report, "confirmed orphans: {orphans}")?;
+        writeln!(report, "unknown ({UNKNOWN}): {unknown}")?;
     }
     Ok(report)
 }
@@ -247,7 +284,7 @@ fn locate_original_blocks_in_a_locked_package() -> Result<(), Box<dyn Error>> {
         "::: Last",
     );
     fs::write(root.join(file), raw)?;
-    let report = locate(&root, file)?;
+    let report = locate(&root, file, false)?;
     assert_eq!(fs::read_to_string(root.join(file))?, raw);
     assert_eq!(
         report,
@@ -260,6 +297,54 @@ src/tree.miz:11:1 [178..189) no public preview target "::: Quiet\r\n"
 src/tree.miz:13:1 [239..247) orphan (end of file) "::: Last"
 "#
     );
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn orphan_queue_keeps_private_and_unsupported_blocks_unknown() -> Result<(), Box<dyn Error>> {
+    let root = std::env::temp_dir().join(format!("mizar-queue-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    fs::create_dir(root.join("src"))?;
+    fs::write(root.join("src/lib.rs"), "")?;
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='queue'\nversion='0.1.0'\nedition='2024'\n[package.metadata.mizar]\nedition='2026'\n",
+    )?;
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname = \"queue\"\nversion = \"0.1.0\"\n",
+    )?;
+    let file = "src/notes.miz";
+    let raw = concat!(
+        "\u{feff}::: Overview\r\n",
+        "theorem First: 1 = 1 proof thus 1 = 1; end;\r\n",
+        "  ::: 未整理\r\n  ::: continuation\r\n\r\n",
+        "::: For the reader\r\n",
+        "public theorem Second: 2 = 2 proof thus 2 = 2; end;\r\n",
+        "::: Review\r\n:: Internal note\r\n",
+        "::: Local only\r\n",
+        "private lemma Detail: 4 = 4 proof thus 4 = 4; end;\r\n",
+        "definition\r\nlet x, y be set;\r\n",
+        "::: Outside preview\r\npublic func Infix: x combine y -> set equals x;\r\nend;\r\n",
+        "::: Pending",
+    );
+    fs::write(root.join(file), raw)?;
+    let report = run(&[
+        "--orphan-queue".into(),
+        root.to_str().ok_or("non-Unicode root")?.into(),
+        file.into(),
+    ])?;
+    assert_eq!(fs::read_to_string(root.join(file))?, raw);
+    assert_eq!(
+        report,
+        "line 3 [64..99) orphan (interrupted)\n\
+         line 8 [174..186) orphan (interrupted)\n\
+         line 17 [378..389) orphan (end of file)\n\
+         confirmed orphans: 3\n\
+         unknown (no public preview target): 2\n"
+    );
+    print!("{report}");
     fs::remove_dir_all(root)?;
     Ok(())
 }
