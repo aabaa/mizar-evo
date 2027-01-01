@@ -7,6 +7,7 @@ key including its package suffix from the list (keys can contain spaces).
     python3 /path/to/examples/analysis_consumers.py graph.json 'path@version#package'
     python3 /path/to/examples/analysis_consumers.py --layers graph.json 'path@version#package'
     python3 /path/to/examples/analysis_consumers.py --entries graph.json "$id1" "$id2" "$id3"
+    python3 /path/to/examples/analysis_consumers.py --reverse-diff before.json after.json "$target"
 
 For a narrower graph, capture with --file src/example.miz instead of --all.
 Use a package-relative path for all queries. The report omits the package
@@ -18,6 +19,18 @@ The one-key query shows all shortest routes to the target. Each consumer
 appears in just one group. Large diamonds can produce exponentially many
 equally short routes.
 Use a trusted, unedited report. Its snapshot cannot be authenticated offline.
+
+With --reverse-diff, use two complete deps or deps-check reports with the
+same package, selector and core identity. Keep both original exit codes,
+including policy failures. Copy the target's full key from either edge
+table. The query compares all common nodes, including external modules.
+For each caller that lost or gained reachability, lost gives a shortest
+path before the change or new gives one after it. Each path starts at the
+caller. Ties use canonical module path then full key. A caller stays in
+maintained even if its route changed. Only nonempty paths count, so the
+target and virtual core fall in neither. One-sided keys stay separate.
+If one report lacks the target, target_missing_from replaces the four
+groups. No cause, actual use, deletion safety or policy verdict is inferred.
 
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
@@ -241,6 +254,51 @@ def shortest_steps(report, order, target):
     return distance, steps
 
 
+def reverse_diff(before, after, target):
+    # Use the layers reader for complete graphs even on a policy failure.
+    left, selected_left, order_left, _ = read_capture(before, "layers")
+    right, selected_right, order_right, _ = read_capture(after, "layers")
+    a, b = left["nodes"], right["nodes"]
+    owner_left = a[next(iter(selected_left))]
+    owner_right = b[next(iter(selected_right))]
+    if (left["scope"] != right["scope"] or owner_left["package"] != owner_right["package"]
+            or owner_left["version"] != owner_right["version"]
+            or owner_left["path"].split(".")[0] != owner_right["path"].split(".")[0]
+            or a["core"]["interface_digest"] != b["core"]["interface_digest"]):
+        raise ValueError("expected the same package, selector and core identity")
+    if target == "core" or (target not in a and target not in b):
+        raise ValueError("expected an exact non-core target key reported on at least one side")
+    result = {
+        "target": target, "scope": left["scope"],
+        "before_graph_id": left["graph_id"], "after_graph_id": right["graph_id"],
+        "before_only": sorted(a.keys() - b.keys()), "after_only": sorted(b.keys() - a.keys()),
+    }
+    if target not in a or target not in b:
+        result["target_missing_from"] = "before" if target not in a else "after"
+        return result
+
+    _, before_steps = shortest_steps(left, order_left, target)
+    _, after_steps = shortest_steps(right, order_right, target)
+    common = a.keys() & b.keys()
+    callers = common - {target}
+    reached_before = callers & before_steps.keys()
+    reached_after = callers & after_steps.keys()
+
+    def path(source, steps):
+        route = [source]
+        while route[-1] != target:
+            route.append(steps[route[-1]][0])
+        return route
+
+    result.update({
+        "lost": [path(n, before_steps) for n in sorted(reached_before - reached_after)],
+        "new": [path(n, after_steps) for n in sorted(reached_after - reached_before)],
+        "maintained": sorted(reached_before & reached_after),
+        "neither": sorted(common - reached_before - reached_after),
+    })
+    return result
+
+
 def show_layers(filename, target):
     report, selected, order, reachable = read_capture(filename, "layers", [target])
     nodes, edges = report["nodes"], report["edges"]
@@ -434,6 +492,9 @@ def policy_index(filename, check):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if len(args) == 4 and args[0] == "--reverse-diff":
+            print(json.dumps(reverse_diff(*args[1:]), indent=2))
+            sys.exit(0)
         if len(args) == 3 and args[0] == "--layers":
             show_layers(args[1], args[2])
             sys.exit(0)
@@ -443,8 +504,9 @@ if __name__ == "__main__":
         if len(args) == 3 and args[1] == "--policy":
             print(json.dumps(policy_index(args[0], args[2]), indent=2, allow_nan=False))
             sys.exit(0)
-        if len(args) != 2 or args[0] in ("--layers", "--entries"):
+        if len(args) != 2 or args[0] in ("--layers", "--entries", "--reverse-diff"):
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
+                     "--reverse-diff BEFORE AFTER ID | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
         report, selected, distance, steps = read_graph(filename, target)
