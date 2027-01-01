@@ -1861,7 +1861,7 @@ mod tests {
         TypedSiteRef::Node(TypedNodeId::new(index))
     }
 
-    fn binding_env(source: SourceId, module: &ModuleId) -> BindingEnv {
+    fn module_contexts() -> BindingContextTable {
         let mut contexts = BindingContextTable::new();
         contexts.insert(BindingContextDraft {
             owner: BindingContextOwner::Module,
@@ -1872,6 +1872,11 @@ mod tests {
             visible_bindings: Vec::new(),
             recovery: BindingContextRecovery::Normal,
         });
+        contexts
+    }
+
+    fn binding_env(source: SourceId, module: &ModuleId) -> BindingEnv {
+        let contexts = module_contexts();
         BindingEnv::try_new(BindingEnvParts {
             source_id: source,
             module_id: module.clone(),
@@ -2427,16 +2432,7 @@ mod tests {
         let source = source_id("c5");
         let module = module("source.application.nested");
         let scope = LocalTermScope::new(vec![0]);
-        let mut contexts = BindingContextTable::new();
-        contexts.insert(BindingContextDraft {
-            owner: BindingContextOwner::Module,
-            parent: None,
-            layer: BindingContextLayer::Module,
-            lexical_scope: None,
-            bindings: Vec::new(),
-            visible_bindings: Vec::new(),
-            recovery: BindingContextRecovery::Normal,
-        });
+        let mut contexts = module_contexts();
         contexts.insert(BindingContextDraft {
             owner: BindingContextOwner::Generated("definition".to_owned()),
             parent: Some(BindingContextId::new(0)),
@@ -2952,16 +2948,7 @@ mod tests {
         );
 
         let mut context = fixture();
-        let mut contexts = BindingContextTable::new();
-        contexts.insert(BindingContextDraft {
-            owner: BindingContextOwner::Module,
-            parent: None,
-            layer: BindingContextLayer::Module,
-            lexical_scope: None,
-            bindings: Vec::new(),
-            visible_bindings: Vec::new(),
-            recovery: BindingContextRecovery::Normal,
-        });
+        let mut contexts = module_contexts();
         contexts.insert(BindingContextDraft {
             owner: BindingContextOwner::Generated("other".to_owned()),
             parent: Some(BindingContextId::new(0)),
