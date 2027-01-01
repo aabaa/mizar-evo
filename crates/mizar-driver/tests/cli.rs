@@ -1038,6 +1038,216 @@ dependency policy violation: {limit}
 }
 
 #[test]
+fn cargo_deps_check_direct_and_transitive_same_owner() {
+    use serde_json::{Value, from_slice, json};
+
+    let f = locked_lemma_versions();
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]
+deny=[{{from='client.entry',to='algebra.laws'}}]\n"
+        ),
+    );
+    let file = "src/entry.miz";
+    f.write(file, "import older.laws; import .lane; import .peer;");
+    f.write("src/lane.miz", "import .bridge; import newer.laws;");
+    f.write("src/bridge.miz", "import older.laws as L; export L;");
+    f.write("src/peer.miz", "import newer.laws;");
+    let read = |path: &str, code| {
+        from_slice::<Value>(&f.cargo(&["mizar", "deps-check", "--file", path, "--json"], code, ""))
+            .unwrap()
+    };
+    let report = read(file, 1);
+    assert_eq!(report["complete"], true, "{report}");
+    let source = report["modules"][0]["module"].as_str().unwrap();
+    let package = source.strip_prefix("client.entry@1.0.0#").unwrap();
+    let id = |name: &str| format!("client.{name}@1.0.0#{package}");
+    let old = report["violations"][0]["target"].as_str().unwrap();
+    let new = report["violations"][1]["target"].as_str().unwrap();
+    assert!(old.starts_with("algebra.laws@1.0.0#"));
+    assert!(new.starts_with("algebra.laws@2.0.0#"));
+    let rule = "deny client.entry -> algebra.laws";
+    assert_eq!(
+        report["violations"],
+        json!([
+            {"rule":rule,"source":source,"target":old,"witness":[source,old]},
+            {"rule":rule,"source":source,"target":new,"witness":[source,id("lane"),new]}
+        ])
+    );
+    let errors = format!(
+        "dependency policy violation: {rule}
+  source: {source}
+  target: {old}
+  witness: {source} -> {old}
+dependency policy violation: {rule}
+  source: {source}
+  target: {new}
+  witness: {source} -> {} -> {new}
+additional route for {rule} (source: {source}): {} -> {old}
+additional route for {rule} (source: {source}): {} -> {new}\n",
+        id("lane"),
+        id("bridge"),
+        id("peer")
+    );
+    let check = ["mizar", "deps-check", "--file", file];
+    let output = f.cargo(&check, 1, &errors);
+    assert_eq!(output, f.cargo(&["mizar", "deps", "--file", file], 0, ""));
+    // Under --all, api imports both versions but entry cannot reach it.
+    f.cargo(&["mizar", "deps-check", "--all"], 1, &errors);
+    f.write(file, "import .lane; import .peer;");
+    assert_eq!(
+        read(file, 1)["violations"][0]["witness"],
+        json!([source, id("lane"), id("bridge"), old])
+    );
+    let clear = read("src/lane.miz", 0);
+    assert_eq!(clear["complete"], true);
+    assert_eq!(clear["policy_active"], true);
+    assert_eq!(clear["violations"], json!([]));
+    let lane = ["mizar", "deps-check", "--file", "src/lane.miz"];
+    assert_eq!(
+        f.cargo(&lane, 0, ""),
+        f.cargo(&["mizar", "deps", "--file", "src/lane.miz"], 0, "")
+    );
+    f.write("src/bridge.miz", "import .missing;");
+    let incomplete = read("src/lane.miz", 1);
+    assert_eq!(incomplete["complete"], false);
+    assert_eq!(incomplete["error"], "path.UnknownModule");
+    f.cargo(
+        &lane,
+        1,
+        "cargo mizar: path.UnknownModule\ndependency policy result unavailable: incomplete analysis",
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+}
+
+#[test]
+fn cargo_deps_check_extra_route_follows_all_violations() {
+    let f = locked_lemma_versions();
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]
+deny=[{{from='client.start',to='algebra.laws'}}]
+limit=[{{from='client.start',max_direct_modules=2}}]\n"
+        ),
+    );
+    let file = "src/start.miz";
+    f.write(file, "import .detour; import .api;");
+    f.write("src/detour.miz", "import .relay;");
+    f.write("src/relay.miz", "import older.laws;");
+    let report: serde_json::Value =
+        serde_json::from_slice(&f.cargo(&["mizar", "deps-check", "--file", file, "--json"], 1, ""))
+            .unwrap();
+    let source = report["modules"][0]["module"].as_str().unwrap();
+    let package = source.strip_prefix("client.start@1.0.0#").unwrap();
+    let api = format!("client.api@1.0.0#{package}");
+    let relay = format!("client.relay@1.0.0#{package}");
+    let old = report["violations"][0]["target"].as_str().unwrap();
+    let new = report["violations"][1]["target"].as_str().unwrap();
+    assert!(old.starts_with("algebra.laws@1.0.0#"));
+    assert!(new.starts_with("algebra.laws@2.0.0#"));
+    let human = std::process::Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+        .current_dir(f.root())
+        .env("CARGO_TARGET_DIR", f.root().join("target"))
+        .args(["mizar", "deps-check", "--file", file])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(human.stderr).unwrap(),
+        format!(
+            "dependency policy violation: deny client.start -> algebra.laws
+  source: {source}
+  target: {old}
+  witness: {source} -> {api} -> {old}
+dependency policy violation: deny client.start -> algebra.laws
+  source: {source}
+  target: {new}
+  witness: {source} -> {api} -> {new}
+dependency policy violation: limit client.start max_direct_modules: 3 > 2
+  source: {source}
+additional route for deny client.start -> algebra.laws (source: {source}): {relay} -> {old}\n"
+        )
+    );
+}
+
+#[test]
+fn cargo_deps_check_extra_routes_identify_each_source_and_rule() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]
+[package]
+name='mill'
+version='1.0.0'
+edition='2024'
+[package.metadata.mizar]
+edition='2026'
+[package.metadata.mizar.dependency_policy]
+deny=[{from='mill.desk',to='mill.grain.**'},{from='mill.desk',to='mill.grain'},{from='mill.panel',to='mill.grain'}]
+limit=[{from='mill.panel',max_direct_modules=3}]\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write("src/grain.miz", "type Scalar = set;");
+    f.write("src/relay.miz", "import .grain;");
+    f.write("src/side.miz", "import .grain;");
+    f.write("src/desk.miz", "import .grain; import .relay;");
+    f.write(
+        "src/panel.miz",
+        "import .grain; import .side; import .relay;",
+    );
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let metadata: serde_json::Value = serde_json::from_slice(&f.cargo(
+        &["metadata", "--format-version", "1", "--locked", "--offline"],
+        0,
+        "",
+    ))
+    .unwrap();
+    let package = metadata["packages"][0]["id"].as_str().unwrap();
+    let desk = format!("mill.desk@1.0.0#{package}");
+    let panel = format!("mill.panel@1.0.0#{package}");
+    let grain = format!("mill.grain@1.0.0#{package}");
+    let relay = format!("mill.relay@1.0.0#{package}");
+    let side = format!("mill.side@1.0.0#{package}");
+    let human = std::process::Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar")])
+        .current_dir(f.root())
+        .env("CARGO_TARGET_DIR", f.root().join("target"))
+        .args(["mizar", "deps-check", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(human.stderr).unwrap(),
+        format!(
+            "dependency policy violation: deny mill.desk -> mill.grain
+  source: {desk}
+  target: {grain}
+  witness: {desk} -> {grain}
+dependency policy violation: deny mill.desk -> mill.grain.**
+  source: {desk}
+  target: {grain}
+  witness: {desk} -> {grain}
+dependency policy violation: deny mill.panel -> mill.grain
+  source: {panel}
+  target: {grain}
+  witness: {panel} -> {grain}
+dependency policy violation: limit mill.panel max_direct_modules: 4 > 3
+  source: {panel}
+additional route for deny mill.desk -> mill.grain (source: {desk}): {relay} -> {grain}
+additional route for deny mill.desk -> mill.grain.** (source: {desk}): {relay} -> {grain}
+additional route for deny mill.panel -> mill.grain (source: {panel}): {relay} -> {grain}
+additional route for deny mill.panel -> mill.grain (source: {panel}): {side} -> {grain}\n"
+        )
+    );
+}
+
+#[test]
 fn cargo_deps_human_forwarded_footprints() {
     use serde_json::{Value, from_slice, json};
 
@@ -1466,6 +1676,80 @@ fn lemma_gate(f: &SourcePathFixture, code: i32) -> serde_json::Value {
 }
 
 #[test]
+fn cargo_analysis_distinguishes_reports_from_checks() {
+    let mut f = locked_lemma_versions();
+    let root = f.base.join("星 図");
+    fs::rename(f.root(), &root).unwrap();
+    f.root = root;
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    assert_eq!(
+        f.cargo(
+            &["mizar", "deps-check"],
+            0,
+            "--all (default), no active policy"
+        ),
+        f.cargo(
+            &["mizar", "deps-check", "--all"],
+            0,
+            "--all, no active policy"
+        )
+    );
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]\nlimit=[{{from='client.api',max_direct_modules=3}}]\n"
+        ),
+    );
+    let source = f.root().join("src/api.miz");
+    let file = source.to_str().unwrap();
+    let direct = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let deps = ["mizar", "deps", "--file", file];
+    let message = format!("cargo mizar deps: --file {file:?}, report only (policy not checked)");
+    let graph = f.cargo(&deps, 0, &message);
+    let output = direct(&deps);
+    assert!(output.status.success());
+    assert_eq!(output.stderr, format!("{message}\n").as_bytes());
+    assert_eq!(output.stdout, graph);
+    let check = ["mizar", "deps-check", "--file", file];
+    let checked = format!("cargo mizar deps-check: --file {file:?}, no policy violations");
+    assert_eq!(f.cargo(&check, 0, &checked), graph);
+    let json = direct(&["mizar", "deps-check", "--json", "--file", file]);
+    assert!(json.status.success() && json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["scope"], file);
+    assert_eq!(report["policy_active"], true);
+    let empty = ["mizar", "deps", "--file", ""];
+    assert!(
+        f.cargo(&empty, 2, "expected a non-empty value for --file")
+            .is_empty()
+    );
+    assert_eq!(direct(&empty).status.code(), Some(2));
+    let space = f.cargo(&["mizar", "deps", "--file", " ", "--json"], 1, "");
+    let error: serde_json::Value = serde_json::from_slice(&space).unwrap();
+    assert_eq!(error["scope"], " ");
+    assert_eq!(error["success"], false);
+
+    f.write("src/api.miz", "import older.laws as A; export A;");
+    let report = lemma_gate(&f, 1);
+    let commit = report["commit"].as_str().unwrap();
+    let baseline = format!("--baseline \"HEAD\" ({commit})");
+    let advisory = ["mizar", "semver-check", "--baseline", "HEAD"];
+    let gate = ["mizar", "semver-check", "--check", "--baseline", "HEAD"];
+    assert_eq!(
+        f.cargo(&advisory, 0, &format!("{baseline}, advisory only")),
+        f.cargo(&gate, 1, &format!("{baseline}, --check enabled"))
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+}
+
+#[test]
 fn cargo_semver_public_lemma_locked_owners() {
     use serde_json::json;
 
@@ -1649,6 +1933,113 @@ fn cargo_semver_forwarded_lemma_source_and_module_boundary() {
 }
 
 #[test]
+fn cargo_semver_human_distinguishes_module_boundaries_and_missing_evidence() {
+    let f = SourcePathFixture::new();
+    let route = |dir: &str, module: &str| {
+        f.write(
+            "Cargo.toml",
+            &format!(
+                "[workspace]\nexclude=['ridge','ridge.west']\n\
+                 [package]\nname='map'\nversion='1.0.0'\nedition='2024'\n\
+                 [package.metadata.mizar]\nedition='2026'\n\
+                 [dependencies]\natlas={{path='{dir}'}}\n"
+            ),
+        );
+        f.write(
+            "src/api.miz",
+            &format!(
+                "import atlas.{module} as A; import .types as T; export A; \
+                 public lemma Same: for x being T.Pool holds x = x;"
+            ),
+        );
+    };
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args(["-c", "user.name=Fixture"])
+            .args(["-c", "user.email=test@example.org"])
+            .args(["-c", "commit.gpgSign=false"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    f.write("src/lib.rs", "");
+    f.write("src/types.miz", "type Pool = set;");
+    for (dir, module) in [("ridge", "west/laws"), ("ridge.west", "laws")] {
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            "[package]\nname='atlas'\nversion='3.0.0'\nedition='2024'\n\
+             [package.metadata.mizar]\nedition='2026'\n",
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        f.write(
+            &format!("{dir}/src/{module}.miz"),
+            "public lemma Same: for x being set holds x = x;",
+        );
+    }
+    route("ridge", "west.laws");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    git(&["init", "-b", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-m", "nested module"]);
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    let check = ["mizar", "semver-check", "--baseline", "HEAD", "--check"];
+    assert_eq!(
+        f.cargo(&check, 0, ""),
+        b"1.0.0 -> 1.0.0: no MAJOR/MINOR bump required\n"
+    );
+
+    // The two forwarded identities have identical element text in schema 1.
+    route("ridge.west", "laws");
+    f.write("src/types.miz", "type Pool = object;");
+    let report = lemma_gate(&f, 1);
+    let changes = report["changes"].as_array().unwrap();
+    let element = "map.api export atlas@3.0.0#ridge.west.laws lemma Same";
+    assert_eq!(changes.len(), 7, "{report}");
+    for (index, change) in [(1, "removed"), (5, "added")] {
+        assert_eq!(changes[index]["element"], element);
+        assert_eq!(changes[index]["change"], change);
+    }
+    let mixed = String::from_utf8(f.cargo(&check, 1, "")).unwrap();
+    assert_eq!(f.cargo(&check[..4], 0, ""), mixed.as_bytes());
+
+    assert_eq!(
+        mixed,
+        format!(
+            "1.0.0 -> 1.0.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
+             W0301 removed map.api export atlas@3.0.0#ridge.west.laws (module west.laws) (requires MAJOR)\n\
+             W0301 removed {element} (module west.laws) (requires MAJOR)\n\
+             W0301 changed map.api lemma Same (requires MAJOR)\n\
+             W0301 changed map.types type-alias Pool (requires MAJOR)\n\
+             W0302 added map.api export atlas@3.0.0#ridge.west.laws (module laws) (requires MINOR)\n\
+             W0302 added {element} (module laws) (requires MINOR)\n\
+             W0304 insufficient Cargo.toml (requires MAJOR)\n"
+        )
+    );
+
+    // Reverse the same pair of inputs. Only the visibility of Pool differs.
+    route("ridge", "west.laws");
+    let refused = |side: &str| {
+        let reason = format!("compatibility unknown ({side}): checker.alias.unresolved");
+        assert!(f.cargo(&check, 1, &reason).is_empty());
+        assert!(f.cargo(&check[..4], 1, &reason).is_empty());
+        assert_eq!(
+            lemma_gate(&f, 1),
+            serde_json::json!({"schema_version":1,"command":"semver-check",
+                "complete":false,"success":false,"error":"checker.alias.unresolved"})
+        );
+    };
+    f.write("src/types.miz", "private type Pool = set;");
+    refused("current");
+    git(&["commit", "-am", "hide the qualifier"]);
+    f.write("src/types.miz", "type Pool = set;");
+    refused("baseline");
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+}
+
+#[test]
 fn cargo_semver_mixed_public_changes_report_each_required_bump() {
     let f = SourcePathFixture::new();
     fs::create_dir(f.root().join("scratch")).unwrap();
@@ -1724,6 +2115,51 @@ fn cargo_semver_mixed_public_changes_report_each_required_bump() {
         "1.2.0 -> 2.0.0: required MAJOR, minimum 2.0.0 (declared bump sufficient)\n{changes}"
     );
     assert_eq!(f.cargo(&check, 0, ""), sufficient.as_bytes());
+}
+
+#[test]
+fn cargo_semver_human_direct_and_reexported_owner() {
+    let f = SourcePathFixture::new();
+    fs::create_dir(f.root().join("scratch")).unwrap();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname='atlas'\nversion='1.4.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    );
+    f.write("src/lib.rs", "");
+    f.write("src/grid.miz", "type Axis = set;");
+    f.write("src/peer.miz", "type Axis = set;");
+    f.write("src/reader.miz", "import .grid;");
+    f.write("src/map.miz", "import .grid as G; export G;");
+    f.write("src/api.miz", "import .map as M; export M;");
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", "-f", "Cargo.toml", "Cargo.lock", "src"],
+        &["commit", "-m", "atlas baseline"],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(f.root())
+            .args(["-c", "user.name=Fixture"])
+            .args(["-c", "user.email=test@example.org"])
+            .args(["-c", "commit.gpgSign=false"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    f.write("src/grid.miz", "type Axis = object;");
+    let args = ["mizar", "semver-check", "--baseline", "HEAD", "--check"];
+    assert_eq!(
+        String::from_utf8(f.cargo(&args, 1, "")).unwrap(),
+        "1.4.0 -> 1.4.0: required MAJOR, minimum 2.0.0 (declared bump insufficient)\n\
+         W0301 changed atlas.api export atlas.grid type-alias Axis (requires MAJOR)\n\
+         W0301 changed atlas.grid type-alias Axis (requires MAJOR)\n\
+         W0301 changed atlas.map export atlas.grid type-alias Axis (requires MAJOR)\n\
+         W0304 insufficient Cargo.toml (requires MAJOR)\n"
+    );
 }
 
 #[test]
@@ -3036,6 +3472,117 @@ fn cargo_fmt_check_reports_first_source_reasons_without_writing() {
         )),
     );
     check("", ":: blue\n", &[], None);
+}
+
+#[test]
+fn cargo_check_distinguishes_member_start_and_dependency_only_names() {
+    let f = SourcePathFixture::new();
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers=['tools/front','map']\nexclude=['v1','v2','old']\nresolver='3'\n",
+    );
+    for (dir, name, version) in [
+        ("tools/front", "pilot", 1),
+        ("map", "route", 3),
+        ("old", "route", 1),
+        ("v2", "chart", 2),
+        ("v1", "chart", 1),
+    ] {
+        let deps = if name == "pilot" {
+            "[dependencies]
+             legacy={package='route',path='../../old'}
+             newer={package='chart',path='../../v2'}
+             older={package='chart',path='../../v1'}"
+        } else {
+            ""
+        };
+        // Only the member named route has an edition that check rejects.
+        let edition = if dir == "map" { 2025 } else { 2026 };
+        f.write(
+            &format!("{dir}/Cargo.toml"),
+            &format!(
+                "[package]\nname='{name}'\nversion='{version}.0.0'\nedition='2024'\n[package.metadata.mizar]\nedition='{edition}'\n{deps}\n"
+            ),
+        );
+        f.write(&format!("{dir}/src/lib.rs"), "");
+        f.write(&format!("{dir}/src/local.miz"), "type Scalar = set;\n");
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let root = f.root();
+    let lock = fs::read(root.join("Cargo.lock")).unwrap();
+    let member = root.join("tools/front");
+    let args = [
+        "metadata",
+        "--locked",
+        "--offline",
+        "--format-version=1",
+        "--manifest-path=map/Cargo.toml",
+    ];
+    let metadata: serde_json::Value = serde_json::from_slice(&f.cargo(&args, 0, "")).unwrap();
+    assert_eq!(metadata["workspace_root"], root.to_str().unwrap());
+    let target = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == metadata["resolve"]["root"])
+        .unwrap();
+    assert_eq!(target["name"], "route");
+    assert_eq!(target["version"], "3.0.0");
+    let check = |cwd: &Path, name: &str, format: &str| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(cwd)
+            .args(["mizar", "check", "--package", name])
+            .args(["--message-format", format])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        if format == "json" {
+            assert!(output.stderr.is_empty(), "{output:?}");
+            let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            status["error"].as_str().unwrap().to_owned()
+        } else {
+            assert!(output.stdout.is_empty(), "{output:?}");
+            String::from_utf8(output.stderr).unwrap()
+        }
+    };
+    let route = ["mizar", "check", "--package", "route"];
+    f.cargo(
+        &route,
+        1,
+        "route src/local.miz: expected a top-level 2026 module",
+    );
+    f.cargo(
+        &["mizar", "check", "--package", "route", "--package", "route"],
+        2,
+        "usage",
+    );
+    assert_eq!(
+        check(&member, "route", "human"),
+        format!("cargo mizar: started in member pilot@1.0.0. Run from workspace root {root:?}\n")
+    );
+    // An excluded package below the same root is not a member.
+    let old = root.join("old");
+    assert!(
+        check(&old, "route", "human")
+            .starts_with(&format!("cargo mizar: {}/Cargo.lock:", old.display()))
+    );
+    assert!(
+        check(&member, "route", "json").starts_with(member.join("Cargo.lock").to_str().unwrap())
+    );
+
+    let mismatch = "expected a matching Mizar workspace member";
+    assert_eq!(
+        check(root, "chart", "human"),
+        format!("cargo mizar: {mismatch} (non-member packages: chart@1.0.0, chart@2.0.0)\n")
+    );
+    assert_eq!(check(root, "chart", "json"), mismatch);
+    assert_eq!(
+        check(root, "older", "human"),
+        format!("cargo mizar: {mismatch}\n")
+    );
+    assert_eq!(fs::read(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!member.join("Cargo.lock").exists());
+    assert!(!old.join("Cargo.lock").exists());
 }
 
 #[test]

@@ -1275,15 +1275,13 @@ impl Server {
                 };
                 let version = i32::try_from(*actual_version).ok()?;
                 if self.document(uri) != Some((version, text.as_ref()))
-                    || by_source
-                        .insert(loaded.source_id, (loaded, input, uri))
-                        .is_some()
+                    || by_source.contains_key(&loaded.source_id)
                     || by_uri.insert(uri, (version, Vec::new())).is_some()
                 {
                     return None;
                 }
-                // Clean captures must also have valid original maps and version context.
-                crate::lsp_range_from_open_buffer(
+                // Validate even clean captures and reuse their maps for this publication.
+                let (ranges, _) = crate::range_mapper::open_buffer_ranges(
                     &loaded.line_map,
                     loaded.loading_map.as_ref(),
                     &input.origin,
@@ -1294,6 +1292,7 @@ impl Server {
                     },
                 )
                 .ok()?;
+                by_source.insert(loaded.source_id, (ranges, uri));
                 let mut tasks = graph.tasks().iter().filter(|task| {
                     task.kind == TaskKind::Frontend
                         && matches!(&task.unit, WorkUnit::Module { module }
@@ -1322,14 +1321,8 @@ impl Server {
                 if span.freshness() != SpanFreshness::Current {
                     return None;
                 }
-                let (loaded, input, uri) = by_source.get(&span.range().source_id)?;
-                let range = crate::lsp_range_from_open_buffer(
-                    &loaded.line_map,
-                    loaded.loading_map.as_ref(),
-                    &input.origin,
-                    span.range(),
-                )
-                .ok()?;
+                let (ranges, uri) = by_source.get(&span.range().source_id)?;
+                let range = ranges.project(span.range()).ok()?;
                 Some((
                     *uri,
                     json!({
@@ -9028,6 +9021,76 @@ mod native_payload_producer_tests {
             "id":record.handle().id.get()
         });
         assert_eq!(full[1]["params"]["diagnostics"], json!([indexed]));
+    }
+
+    #[test]
+    fn current_formula_diagnostic_navigates_primary_and_related_origin() {
+        use mizar_build::module_index::{
+            StaticSourceLayout, WorkspaceSourceFile, WorkspaceSourcePackage,
+        };
+
+        let mut fixture = RegistryFixture::new();
+        fixture.sources.truncate(1);
+        let uri = fixture.sources[0].2.clone();
+        let mut input = fixture.driver_input();
+        input.source_layout = StaticSourceLayout::new(vec![WorkspaceSourcePackage {
+            package_id: fixture.sources[0].1.clone(),
+            files: vec![WorkspaceSourceFile::new("src/main.miz", "main.miz")],
+        }]);
+        input.vc_descriptors.truncate(1);
+        // Both comments contain decoys for a client searching by token.
+        let raw = "\u{feff}theorem Reef: ::=🪸(;=:: (c = c\r\n  ::=🐟水(;=:: ;\r\n";
+        fixture.did_change_text(&uri, 2, raw.into());
+        fixture.driver = fixture.frontend_only_driver();
+        let capture = fixture.capture();
+        let (_, selected) = fixture
+            .server
+            .submit_originating_diagnostic_publication(
+                &mut fixture.driver,
+                capture,
+                &fixture.ids,
+                &fixture.snapshots,
+                input,
+            )
+            .unwrap();
+        assert!(selected);
+
+        let [frame]: [Value; 1] = notifications(&fixture).try_into().unwrap();
+        assert_eq!(frame["method"], "textDocument/publishDiagnostics");
+        let params = &frame["params"];
+        assert_eq!(params["uri"], uri);
+        let (version, text) = fixture.server.document(&uri).unwrap();
+        assert_eq!((version, text), (2, raw));
+        assert_eq!(params["version"], version);
+        let [diagnostic] = params["diagnostics"].as_array().unwrap().as_slice() else {
+            panic!("expected one diagnostic")
+        };
+        assert_eq!(diagnostic["code"], "E0048");
+        let [related] = diagnostic["relatedInformation"]
+            .as_array()
+            .unwrap()
+            .as_slice()
+        else {
+            panic!("expected one related opener")
+        };
+        let origin = &related["location"];
+        assert_eq!(origin["uri"], params["uri"]);
+        for (range, expected, bytes, token) in [
+            (&diagnostic["range"], [(1, 14), (1, 15)], 56..57, ";"),
+            (&origin["range"], [(0, 26), (0, 27)], 30..31, "("),
+        ] {
+            let endpoints = crate::diagnostics::code_action_range(text, range).unwrap();
+            assert_eq!(endpoints, expected);
+            let [start, end] = endpoints.map(|(line, character)| {
+                let position = crate::LspPosition {
+                    line: line.try_into().unwrap(),
+                    character: character.try_into().unwrap(),
+                };
+                completion::byte_offset(text, position).unwrap()
+            });
+            assert_eq!(start..end, bytes);
+            assert_eq!(&text[start..end], token);
+        }
     }
 
     #[test]

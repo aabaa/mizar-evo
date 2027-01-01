@@ -8138,13 +8138,13 @@ pub(crate) fn source_function_binder_candidates(
 pub(crate) fn computation_scope_declarations(
     ast: &SurfaceAst,
     module: &ModuleId,
-) -> Result<Vec<SourceVariableBinding>, SourceVariableScopeError> {
+) -> Result<(Vec<SourceVariableBinding>, VariableSurfaceValidation), SourceVariableScopeError> {
     let scopes = validate_variable_surface_with_mode(ast, true)?;
     let mut state = VariableResolveState::new(ast, module, scopes, true, true);
     state.proof_bindings = true;
     state.collect_declarations()?;
     state.validate_declarations()?;
-    Ok(state.bindings)
+    Ok((state.bindings, (state.scopes, state.parents)))
 }
 
 pub(crate) fn validate_variable_surface_with_mode(

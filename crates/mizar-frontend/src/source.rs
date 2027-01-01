@@ -1166,6 +1166,50 @@ mod tests {
     }
 
     #[test]
+    fn open_buffer_projection_retains_encoded_uri_and_displays_decoded_path() {
+        let package = PackageFixture::new();
+        package.write("src/prism.miz", "");
+        let loader = DiskSourceLoader::new(package.root());
+        let uri = package.file_uri("src/pr%69sm.miz");
+        let input = SourceInput {
+            package_id: PackageId::new("mml"),
+            module_path: ModulePath::new("prism"),
+            normalized_path: loader.normalize_open_buffer_uri(&uri).unwrap(),
+            edition: Edition::new("2026"),
+            origin: SourceOriginInput::OpenBuffer {
+                uri: uri.clone(),
+                expected_version: 12,
+                actual_version: 12,
+                text: Arc::from(":: prism\r\n"),
+            },
+        };
+        let loaded = loader
+            .load(
+                snapshot_id(12),
+                input.clone(),
+                &InMemorySessionIdAllocator::new(),
+            )
+            .unwrap();
+        let map = loaded.loading_map.as_ref().expect("CRLF loading map");
+        assert_eq!(map.source_id, loaded.source_id);
+        assert_eq!(
+            map.origin,
+            LoadingOrigin::OpenBufferText { uri, version: 12 }
+        );
+
+        let source = source_unit_from_loaded(loaded.clone(), super::diagnostic_file_path(&input));
+        assert_eq!(source.source_id, loaded.source_id);
+        assert_eq!(source.source_hash, loaded.source_hash);
+        assert_eq!(source.loading_map, loaded.loading_map);
+        assert_eq!(source.package_id, input.package_id);
+        assert_eq!(source.module_path, input.module_path);
+        assert_eq!(source.edition, input.edition);
+        assert_eq!(source.normalized_path, loaded.normalized_path);
+        assert_eq!(source.normalized_path.as_str(), "src/prism.miz");
+        assert_eq!(source.file_path, package.path("src/prism.miz"));
+    }
+
+    #[test]
     fn source_unit_from_loaded_preserves_sentinel_session_fields_without_recomputing() {
         let package = PackageFixture::new();
         package.write("src/groups/sentinel.miz", "");

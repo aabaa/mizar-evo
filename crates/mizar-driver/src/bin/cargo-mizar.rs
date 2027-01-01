@@ -103,6 +103,8 @@ fn main() -> ExitCode {
         return ExitCode::from(CliExitCode::UnavailableOwner.process_code() as u8);
     }
     let tool = TOOLS.iter().find(|(name, _)| *name == command);
+    let deps = matches!(command, "deps" | "deps-check");
+    let analysis = deps || command == "semver-check";
     let list = command == "--help" && args.len() == 0;
     if list || tool.is_some() && args.clone().eq([Some("--help")]) {
         if list {
@@ -130,8 +132,6 @@ fn main() -> ExitCode {
             }
             println!();
         }
-        let deps = matches!(command, "deps" | "deps-check");
-        let analysis = deps || command == "semver-check";
         if list || analysis {
             println!("\nRead-only analysis");
             println!("  Run at the workspace root with a Mizar package and Cargo.lock.");
@@ -193,6 +193,11 @@ fn main() -> ExitCode {
                 _ => true,
             };
             if !valid {
+                if analysis {
+                    eprintln!(
+                        "cargo mizar {command}: expected a non-empty value for {flag} that does not start with '-'"
+                    );
+                }
                 return usage();
             }
             continue;
@@ -238,18 +243,21 @@ fn main() -> ExitCode {
         return usage();
     }
 
-    if matches!(command, "deps" | "deps-check" | "semver-check") && Path::new("Cargo.lock").exists()
-    {
+    if analysis && Path::new("Cargo.lock").exists() {
+        let human_semver = command == "semver-check" && !seen.contains("--json");
         let result = (|| -> AnalysisResult<Value> {
             let root = env::current_dir()?;
             let graph =
-                Analysis::load(&root, &root, selector.filter(|_| command != "semver-check"))?;
+                Analysis::load(&root, &root, selector.filter(|_| command != "semver-check"))
+                    .map_err(|e| semver_error(human_semver, "current", e))?;
             let report = if command == "semver-check" {
-                graph.compare(&root, selector, seen.contains("--check"))?
+                graph.compare(&root, selector, seen.contains("--check"), human_semver)?
             } else {
                 graph.dependencies(command == "deps-check")?
             };
-            graph.current(&root)?;
+            graph
+                .current(&root)
+                .map_err(|e| semver_error(human_semver, "current", e))?;
             Ok(report)
         })();
         let mut report = result
@@ -263,7 +271,20 @@ fn main() -> ExitCode {
             println!("{report}");
         } else if let Some(error) = report["error"].as_str() {
             eprintln!("cargo mizar: {error}");
+            if command == "deps-check" && report["complete"] == false {
+                eprintln!("dependency policy result unavailable: incomplete analysis");
+            }
         } else if command == "semver-check" {
+            let mode = if seen.contains("--check") {
+                "--check enabled"
+            } else {
+                "advisory only"
+            };
+            eprintln!(
+                "cargo mizar {command}: --baseline {:?} ({}), {mode}",
+                selector.unwrap(),
+                report["commit"].as_str().unwrap()
+            );
             print!(
                 "{} -> {}: ",
                 report["baseline"].as_str().unwrap(),
@@ -293,10 +314,26 @@ fn main() -> ExitCode {
                 );
             }
         } else {
+            if report["success"] == true {
+                let scope = match selector {
+                    Some(file) => format!("--file {file:?}"),
+                    None if seen.contains("--all") => "--all".to_owned(),
+                    None => "--all (default)".to_owned(),
+                };
+                let mode = if command == "deps" {
+                    "report only (policy not checked)"
+                } else if report["policy_active"] == true {
+                    "no policy violations"
+                } else {
+                    "no active policy"
+                };
+                eprintln!("cargo mizar {command}: {scope}, {mode}");
+            }
             if report["policy_active"] == false {
                 println!("No active dependency policy.");
             }
-            for module in report["modules"].as_array().unwrap() {
+            let modules = report["modules"].as_array().unwrap();
+            for module in modules {
                 println!(
                     "{}: {} direct, {} reachable",
                     module["module"].as_str().unwrap(),
@@ -344,6 +381,7 @@ fn main() -> ExitCode {
             for (name, node) in report["nodes"].as_object().unwrap() {
                 println!("  {} {name}", node["reverse_count"]);
             }
+            let mut extra_routes = Vec::new();
             for violation in report["violations"].as_array().unwrap() {
                 let rule = violation["rule"].as_str().unwrap();
                 let source = violation["source"].as_str().unwrap();
@@ -358,7 +396,25 @@ fn main() -> ExitCode {
                         .collect::<Vec<_>>()
                         .join(" -> ");
                     eprintln!("  witness: {path}");
+                    // Other final edges must start inside this source's closure, even under --all.
+                    if let [.., last, target] = witness.as_slice() {
+                        let target = target.as_str().unwrap();
+                        let module = modules.iter().find(|m| m["module"] == source).unwrap();
+                        for via in module["reachable"].as_array().unwrap() {
+                            if via == last {
+                                continue;
+                            }
+                            let via = via.as_str().unwrap();
+                            if report["edges"][via][target].is_array() {
+                                extra_routes.push((source, rule, via, target));
+                            }
+                        }
+                    }
                 }
+            }
+            // Keep the original violation and witness lines contiguous.
+            for (source, rule, via, target) in extra_routes {
+                eprintln!("additional route for {rule} (source: {source}): {via} -> {target}");
             }
         }
         return ExitCode::from(u8::from(report["success"] != true));
@@ -421,7 +477,7 @@ fn main() -> ExitCode {
         let result = match &before {
             _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
             Some(Err(error) | Ok((_, Err(error)))) => Err(error.clone().into()),
-            _ => dispatch(if watch { "check" } else { command }, package, json),
+            _ => dispatch(command, package, json),
         };
         if watch && before != Some(observe()) {
             continue;
@@ -604,6 +660,18 @@ fn watch_source_read_transitions() {
 }
 
 type AnalysisResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn semver_error(
+    human: bool,
+    side: &str,
+    error: Box<dyn std::error::Error>,
+) -> Box<dyn std::error::Error> {
+    if human {
+        format!("compatibility unknown ({side}): {error}").into()
+    } else {
+        error
+    }
+}
 
 // One locked selection. Retain the source owners through the last currentness check.
 struct Analysis {
@@ -1119,7 +1187,13 @@ impl Analysis {
         Ok(api)
     }
 
-    fn compare(&self, root: &Path, baseline: Option<&str>, check: bool) -> AnalysisResult<Value> {
+    fn compare(
+        &self,
+        root: &Path,
+        baseline: Option<&str>,
+        check: bool,
+        human: bool,
+    ) -> AnalysisResult<Value> {
         let git = |args: &[&str]| -> AnalysisResult<Vec<u8>> {
             let out = Command::new("git").args(args).output()?;
             if !out.status.success() {
@@ -1203,27 +1277,48 @@ impl Analysis {
                 )?;
             }
             let base_root = scratch.join(root.strip_prefix(&checkout)?);
-            let old = Self::load(&base_root, &base_root, None)?;
+            let baseline_error = |e| semver_error(human, "baseline", e);
+            let old = Self::load(&base_root, &base_root, None).map_err(baseline_error)?;
             if old.owner.name != self.owner.name {
                 return Err("different baseline package".into());
             }
             if requested.is_some_and(|version| old.owner.version != version) {
                 return Err("baseline version mismatch".into());
             }
-            let before = old.surface(&scratch)?;
-            let now = self.surface(&checkout)?;
-            old.current(&base_root)?;
+            let before = old.surface(&scratch).map_err(baseline_error)?;
+            let now = self
+                .surface(&checkout)
+                .map_err(|e| semver_error(human, "current", e))?;
+            old.current(&base_root).map_err(baseline_error)?;
+            // Schema 1 flattens the package location and declaring module.
+            // Equal labels are adjacent in each surface, even across a module move.
+            let element = |(label, module): &(String, &str)| {
+                let ambiguous = || {
+                    [&before, &now].into_iter().any(|surface| {
+                        surface
+                            .range((label.clone(), "")..)
+                            .take_while(|((name, _), _)| name == label)
+                            .any(|((_, other), _)| other != module)
+                    })
+                };
+                if human && ambiguous() {
+                    format!("{label} (module {module})")
+                } else {
+                    label.clone()
+                }
+            };
             let mut changes = Vec::new();
             let mut major = false;
             for (key, hash) in &before {
                 if now.get(key) != Some(hash) {
                     major = true;
-                    changes.push(json!({"code":"W0301","element":key.0,"change":if now.contains_key(key) {"changed"} else {"removed"},"bump":"MAJOR"}));
+                    changes.push(json!({"code":"W0301","element":element(key),"change":if now.contains_key(key) {"changed"} else {"removed"},"bump":"MAJOR"}));
                 }
             }
             for key in now.keys().filter(|k| !before.contains_key(*k)) {
-                changes
-                    .push(json!({"code":"W0302","element":key.0,"change":"added","bump":"MINOR"}));
+                changes.push(
+                    json!({"code":"W0302","element":element(key),"change":"added","bump":"MINOR"}),
+                );
             }
             if self.packages[&self.owner].edition.as_str()
                 > old.packages[&old.owner].edition.as_str()
@@ -1523,11 +1618,52 @@ fn dispatch(
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
     let toolchain = env!("CARGO_PKG_VERSION").parse()?;
     let inputs = default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
-    let selection = LockedWorkspace::read(&workspace, package)?;
+    let explain = !json && command != "watch";
+    let selection = LockedWorkspace::read(&workspace, package).map_err(|error| {
+        // The enclosing manifest/lock pair is only a hint. Require Cargo to
+        // confirm this directory is a member before suggesting a different root.
+        if explain
+            && root
+                .join("Cargo.lock")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            && let Some(parent) = root
+                .ancestors()
+                .skip(1)
+                .find(|dir| dir.join("Cargo.toml").is_file() && dir.join("Cargo.lock").is_file())
+            && let Some(path) = parent.to_str()
+            && let Ok(graph) = read_cargo_workspace(&WorkspaceRoot::new(path), &toolchain)
+            && let Some((key, _)) = graph
+                .iter()
+                .find(|(_, p)| p.workspace_member && p.root == root)
+        {
+            return format!(
+                "started in member {}@{}. Run from workspace root {path:?}",
+                key.name, key.version
+            );
+        }
+        error
+    })?;
     let packages = selection.packages();
     let members = selection.members().collect::<Vec<_>>();
     if members.is_empty() || package.is_some() && members.len() != 1 {
-        return Err("expected a matching Mizar workspace member".into());
+        let message = "expected a matching Mizar workspace member";
+        if explain
+            && members.is_empty()
+            && let Some(name) = package
+        {
+            let excluded = packages
+                .iter()
+                .filter(|(key, p)| key.name == name && !p.workspace_member)
+                .map(|(key, _)| format!("{}@{}", key.name, key.version))
+                .collect::<Vec<_>>();
+            if !excluded.is_empty() {
+                return Err(
+                    format!("{message} (non-member packages: {})", excluded.join(", ")).into(),
+                );
+            }
+        }
+        return Err(message.into());
     }
 
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());

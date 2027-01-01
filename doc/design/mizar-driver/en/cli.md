@@ -54,6 +54,10 @@ Diagnostics runs the same checks. Report the first failure with available
 package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
 Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
+On a missing local lock, human errors identify the current member and enclosing
+root only when the locked Cargo graph confirms membership. If `--package`
+matches only non-members, list their names and versions in Build key order.
+Neither hint changes selection or appears in Watch or JSON.
 
 `cargo mizar --help` lists the commands. Each analysis or refinement tool
 accepts `--help` alone and the options in [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)
@@ -64,6 +68,11 @@ commands retain that refusal without a lock. Otherwise run at a locked package
 root. Reject incomplete required inputs with exit 1. Report on stdout, with
 one schema-versioned record for `--json`. No client compilation or proof search.
 
+In human mode, successful dependency reports identify the requested file or
+explicit/default `--all` on stderr and distinguish display only, inactive policy
+and a check with no violations. Completed version comparisons identify the
+requested baseline, resolved commit and advisory or `--check` mode on stderr.
+
 `deps` and `deps-check` use the selected sources and their resolved closure.
 List canonical import and re-export edges, shortest witnesses in path order,
 and distinct reaching modules within that closure. Bind the graph identifier
@@ -71,8 +80,12 @@ to the snapshot, sources and edges. Count visible rows and canonical summary
 JSON bytes once per origin. Include the implicit `core` edge, its authenticated
 TG record bytes and predicate once, preserving explicit aliases. Null means
 unavailable, including proof-use data.
-Only `deps-check` gates violations. Native builds also check active rules for
-each selected member and retain the inputs through staging.
+Only `deps-check` gates violations. After listing all violations and their
+shortest witnesses, stderr lists other final edges to each locked target
+within the violating source's closure. Incomplete analysis leaves the
+policy result unavailable.
+Native builds also check active rules for each selected member and retain
+the inputs through staging.
 
 `semver-check` reads ordinary locked Cargo, Rust and Mizar blobs at a local
 Git ref or version tag. For a bare SemVer, peel the exact tag and its
@@ -93,6 +106,9 @@ in the prelude summary's source hash. Authenticate the declaration against
 that digest and fingerprint its edition, digest, module and selector.
 Aliases only provide access paths. Real modules named `core` retain their locked origins.
 Report structural changes, edition increases and short bumps under §22.6.6.
+When distinct comparison keys share a label, the human report names the
+declaring module. If an input lacks checked evidence, report compatibility
+as unknown and identify the baseline or current input. Keep schema 1 unchanged.
 Only `--check` gates an insufficient increment. Exercise both output modes,
 edited versions, unresolved graphs and policy failures in CLI process tests.
 
