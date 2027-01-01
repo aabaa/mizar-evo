@@ -2,7 +2,12 @@
 //! ```text
 //! cargo run --frozen -p mizar-lexer --example original_positions -- crates/mizar-lexer/examples/fixtures/tide.miz --at 55
 //! ```
-//! Omit `--at BYTE` for the whole file. The cursor is an original byte offset.
+//! Omit the option for the whole file. The cursor is an original byte offset.
+//! Use `--neighbors 50 54 55` to navigate gaps in one scan. It uses
+//! half-open fragments. At 50 the neighbors are different tokens,
+//! at 54 they share a stream index, and 55 is covered by the second fragment.
+//!
+//! With `--at`, the cursor selects a single point.
 //! Both sides of a seam qualify. A hit shows the entire projection, including
 //! other fragments and alternative anchors. Anchors need not spell the token.
 //! Byte 55 selects the second CRLF of one two-fragment layout token. Byte 50
@@ -20,21 +25,26 @@ use std::{collections::BTreeSet, env, fs};
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE]";
-    let (path, at) = match args.as_slice() {
-        [path] => (path, None),
-        [path, flag, byte] if flag == "--at" => {
-            let offset = byte
-                .to_str()
-                .and_then(|s| s.parse::<usize>().ok())
-                .ok_or(usage)?;
-            (path, Some(offset))
-        }
+    let usage =
+        "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE...]";
+    let offset = |byte: &std::ffi::OsString| {
+        byte.to_str()
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or(usage)
+    };
+    let (path, at, neighbors) = match args.as_slice() {
+        [path] => (path, None, vec![]),
+        [path, flag, byte] if flag == "--at" => (path, Some(offset(byte)?), vec![]),
+        [path, flag, bytes @ ..] if flag == "--neighbors" && !bytes.is_empty() => (
+            path,
+            None,
+            bytes.iter().map(offset).collect::<Result<Vec<_>, _>>()?,
+        ),
         _ => return Err(usage.into()),
     };
     let bytes = fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
     let loaded = load_source_text_from_bytes(&bytes).map_err(|e| format!("load {e:?}: {e}"))?;
-    if at.is_some_and(|byte| byte > bytes.len()) {
+    if at.iter().chain(&neighbors).any(|&byte| byte > bytes.len()) {
         return Err(format!("original byte outside 0..={}", bytes.len()));
     }
 
@@ -52,8 +62,128 @@ fn main() -> Result<(), String> {
             map.original_offset_for_loaded(span.end)?,
         )
     };
-    let touches = |span: SourceRange| at.is_none_or(|p| span.start <= p && p <= span.end);
     println!("file={path:?} half-open bytes, zero-based line:byte:utf16");
+    if !neighbors.is_empty() {
+        struct Fragment {
+            token: usize,
+            lexical: SourceRange,
+            original: SourceRange,
+        }
+        let map = &pre.preprocess_map;
+        let mut fragments = Vec::new();
+        let mut removed = Vec::new();
+        // Project each piece separately. A whole-token projection can include
+        // a removed comment that subsumes its preserved newline anchors.
+        for segment in &map.segments {
+            let lexical = match *segment {
+                SourcePreprocessMapSegment::Original { lexical, .. } => lexical,
+                SourcePreprocessMapSegment::SyntheticWhitespace { lexical, anchor } => {
+                    // Inserted separators point to a comment, retained LFs to real bytes.
+                    if loaded.text[anchor.start..anchor.end]
+                        != pre.lexical_text[lexical.start..lexical.end]
+                    {
+                        continue;
+                    }
+                    lexical
+                }
+                SourcePreprocessMapSegment::RemovedComment { source, kind } => {
+                    removed.push((kind, project(source).ok_or("unprojectable comment")?));
+                    continue;
+                }
+                _ => return Err("unprojectable preprocess segment".into()),
+            };
+            let first = raw.tokens.partition_point(|t| t.span.end <= lexical.start);
+            for (id, token) in raw.tokens.iter().enumerate().skip(first) {
+                if token.span.start >= lexical.end {
+                    break;
+                }
+                let piece = SourceRange::new(
+                    token.span.start.max(lexical.start),
+                    token.span.end.min(lexical.end),
+                );
+                let ranges = map
+                    .source_ranges_for_lexical(piece)
+                    .ok_or("unprojectable token")?;
+                let [source] = ranges.as_slice() else {
+                    return Err(format!("unprojectable token #{id} piece {piece:?}"));
+                };
+                fragments.push(Fragment {
+                    token: id,
+                    lexical: piece,
+                    original: project(*source).ok_or("unprojectable fragment")?,
+                });
+            }
+        }
+        let location = |span| position(original, &file_lines, span);
+        let show_fragment = |side: &str, fragment: &Fragment| {
+            let id = fragment.token;
+            let token = &raw.tokens[id];
+            println!(
+                "{side} original={} token=#{id} {:?} {:?} preprocessed={}",
+                location(fragment.original),
+                token.kind,
+                token.lexeme,
+                position(&pre.lexical_text, &lex_lines, token.span)
+            );
+            for part in fragments.iter().filter(|f| f.token == id) {
+                println!(
+                    "  token=#{id} fragment original={}",
+                    location(part.original)
+                );
+            }
+        };
+        for byte in neighbors {
+            println!("neighbors original={byte}");
+            let i = fragments.partition_point(|f| f.original.end <= byte);
+            let left = fragments[..i].last();
+            let right = fragments.get(i);
+            if let Some(f) = right
+                && f.original.contains(byte)
+            {
+                show_fragment("covered", f);
+                continue;
+            }
+            for &(kind, span) in &removed {
+                if span.contains(byte) {
+                    println!("removed {kind:?} original={}", location(span));
+                }
+            }
+            for (side, fragment) in [("left", left), ("right", right)] {
+                match fragment {
+                    Some(f) => show_fragment(side, f),
+                    None => println!("{side} absent"),
+                }
+            }
+            if let (Some(l), Some(r)) = (left, right) {
+                let relation = if l.token == r.token {
+                    "same-token"
+                } else {
+                    "distinct-tokens"
+                };
+                println!("relation={relation}");
+            }
+            let seams: BTreeSet<_> = [left.map(|f| f.lexical.end), right.map(|f| f.lexical.start)]
+                .into_iter()
+                .flatten()
+                .collect();
+            for seam in seams {
+                let anchors = map
+                    .source_ranges_for_lexical(SourceRange::new(seam, seam))
+                    .ok_or("unprojectable boundary")?;
+                if anchors.len() > 1 {
+                    for anchor in anchors {
+                        let span = project(anchor).ok_or("unprojectable anchor")?;
+                        println!(
+                            "alternative anchor preprocessed={seam} original={}",
+                            location(span)
+                        );
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
+    let touches = |span: SourceRange| at.is_none_or(|p| span.start <= p && p <= span.end);
     if let Some(p) = at {
         println!(
             "cursor original={p} utf8_boundary={}",
