@@ -2790,6 +2790,97 @@ public lemma Seed: 8 = 8 proof thus 8 = 8; end;",
 }
 
 #[test]
+fn offline_doc_marks_only_local_api_rows_without_displayed_descriptions() {
+    let (root, _, _) = comment_workspace();
+    let source = "\u{feff}import shelf.front as Map;\r\n\
+                  public theorem North: 0 = 0 by Map.North;\r\n\
+                  ::: Private bearings\r\n\
+                  private lemma Compass: 0 = 0 proof thus 0 = 0; end;\r\n\
+                  ::: Compare **潮** with [north](North).\r\n\
+                  public theorem Flood: 0 = 0 by Compass;\r\n\
+                  :::\r\n\
+                  public lemma Slack: 0 = 0 by Flood;\r\n\
+                  public lemma South: 0 = 0 by Map.South;\r\n";
+    fs::write(root.join("src/main.miz"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    println!("{page}");
+    let missing = " · No description block on this page (source comment unknown)";
+    let empty = " · Empty description block on this page";
+    let (_, section) = page
+        .split_once("<nav aria-label=\"Public API of main\">")
+        .unwrap();
+    let (api, details) = section.split_once("</nav>").unwrap();
+    assert_eq!(api.matches("<li>").count(), 4);
+    assert_eq!(page.matches(missing).count(), 2);
+    assert_eq!(page.matches(empty).count(), 1);
+    for (kind, name, line, note) in [
+        ("theorem", "North", 2, missing),
+        ("theorem", "Flood", 6, ""),
+        ("lemma", "Slack", 8, empty),
+        ("lemma", "South", 9, missing),
+    ] {
+        let (_, group) = api.split_once(&format!("<h4>{kind}</h4>")).unwrap();
+        let (group, _) = group.split_once("</ul>").unwrap();
+        let (_, row) = group
+            .split_once(&format!("aria-label=\"{kind} {name} in main\"\n  href=\"#"))
+            .unwrap();
+        let (anchor, row) = row.split_once("\">").unwrap();
+        assert!(row.starts_with(&format!("{name}</a>{note}</li>")));
+        assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+        let (_, detail) = details
+            .split_once(&format!("<div id=\"{anchor}\">\n"))
+            .unwrap();
+        let (detail, _) = detail.split_once("</div>").unwrap();
+        let start = source.find(&format!("{kind} {name}:")).unwrap();
+        let end = start + source[start..].find(';').unwrap() + 1;
+        assert!(detail.starts_with(&format!(
+            "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{kind} {name}</h3>"
+        )));
+        let (_, preview) = detail
+            .split_once(&format!(
+                "<a href=\"../src/main.miz\">Source: src/main.miz:{line}</a></article>\n"
+            ))
+            .unwrap();
+        match name {
+            "Flood" => {
+                assert!(preview.starts_with("<blockquote><p>Compare <strong>潮</strong> with <a href=\"../src/main.miz\">north</a>.</p>\n</blockquote>"));
+                assert!(
+                    preview.contains(">North</a> · theorem · harbor 0.1.0 · main · src/main.miz:2")
+                );
+            }
+            "Slack" => assert_eq!(preview, "<blockquote></blockquote>\n"),
+            _ => assert!(preview.is_empty()),
+        }
+    }
+    assert!(page.contains("Map.South</a> (re-export via front)"));
+    assert!(page.contains("Map.North</a> from atlas 3.2.1 · bay"));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    for hidden in [
+        "Private bearings",
+        "Compass",
+        "Secret",
+        "hidden prose",
+        "proof",
+        "thus",
+        "<script",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    assert_eq!(
+        fs::read(root.join("src/main.miz")).unwrap(),
+        source.as_bytes()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_navigates_external_originals_and_workspace_paths() {
     let root = std::env::temp_dir().join(format!("mizar-doc-canal-{}", std::process::id()));
     fs::create_dir(&root).unwrap();

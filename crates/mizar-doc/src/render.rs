@@ -307,6 +307,7 @@ pub fn source_documentation(
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
             let mut external_anchor = None;
+            let mut api_row = None;
             if from.is_none() || id.package() != graph.entry().package() {
                 let (target, display) = match &from {
                     Some((target, display)) => (*target, display.clone()),
@@ -326,11 +327,13 @@ pub fn source_documentation(
                     .unwrap();
                     // Only the root package has module sections on this page.
                     if from.is_none() {
-                        writeln!(
-                            module_kinds.entry(kind.clone()).or_default(),
-                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a></li>"
+                        let row = module_kinds.entry(kind.clone()).or_default();
+                        write!(
+                            row,
+                            "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a>"
                         )
                         .unwrap();
+                        api_row = Some(row);
                         write!(
                             navigation,
                             " · <a\n  aria-label=\"Owning module {module}\"\n  href=\"{href}\">Module {module}</a>"
@@ -407,6 +410,7 @@ pub fn source_documentation(
             } else {
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
+            let mut note = " · No description block on this page (source comment unknown)";
             if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
                 && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
             {
@@ -420,9 +424,17 @@ pub fn source_documentation(
                     })
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
+                note = if html.trim().is_empty() {
+                    " · Empty description block on this page"
+                } else {
+                    ""
+                };
                 if !targets.is_empty() {
                     pending_links.push((body.len(), targets, None));
                 }
+            }
+            if let Some(row) = api_row {
+                writeln!(row, "{note}</li>").unwrap();
             }
             if !navigation.is_empty() {
                 body.push_str("</div>\n");
