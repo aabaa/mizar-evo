@@ -173,6 +173,12 @@ pub fn source_documentation(
                 &owner.module_path,
                 imports.as_ref().map(|_| BTreeMap::new()),
             );
+            let imports_href = encode_doc_href("", Some(&format!("imports-{}", owner.module_path)));
+            writeln!(
+                body,
+                "<p><a\n  href=\"{imports_href}\">Imports in {module}</a></p>"
+            )
+            .unwrap();
         }
         if let Some(imports) = &imports {
             let root = source
@@ -526,7 +532,13 @@ pub fn source_documentation(
         }
     }
     for (consumer, filter) in &filters {
+        let href = encode_doc_href("", Some(consumer));
         let consumer = escape(consumer, true);
+        writeln!(
+            page,
+            "<h2 id=\"imports-{consumer}\">Imports · <a href=\"{href}\">Module {consumer}</a></h2>"
+        )
+        .unwrap();
         writeln!(page, "<details><summary>Imports in {consumer}</summary>").unwrap();
         match filter {
             None => page.push_str("<p>Import paths unavailable.</p>\n"),

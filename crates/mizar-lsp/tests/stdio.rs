@@ -2971,6 +2971,122 @@ fn offline_doc_links_adjacent_public_declarations_of_the_same_kind() {
 }
 
 #[test]
+fn offline_doc_links_module_sections_to_their_own_import_lists() {
+    let root = std::env::temp_dir().join(format!("mizar-doc-solstice-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let src = root.join("src");
+    fs::create_dir_all(src.join("coast")).unwrap();
+    fs::create_dir(src.join("polar")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='solstice'\nversion='0.6.0'\nedition='2024'\n\
+         [package.metadata.mizar]\nedition='2026'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n[[package]]\nname='solstice'\nversion='0.6.0'\n",
+    )
+    .unwrap();
+    for (file, text) in [
+        ("lib.rs", ""),
+        ("coast/map'.miz", "import ..horizon as Near;"),
+        (
+            "polar/map'.miz",
+            "import .sky as Near, ..horizon as Far;\n\
+             public theorem Track: 7 = 7 proof thus 7 = 7; end;",
+        ),
+        (
+            "polar/sky.miz",
+            "public theorem Ray: 8 = 8 proof thus 8 = 8; end;",
+        ),
+        (
+            "horizon.miz",
+            "public theorem Ray: 9 = 9 proof thus 9 = 9; end;",
+        ),
+        (
+            "vault.miz",
+            "private theorem Secret: 6 = 6 proof thus 6 = 6; end;",
+        ),
+        (
+            "empty.miz",
+            "import .vault as Key; theorem Page: 0 = 0 proof thus 0 = 0; end;",
+        ),
+        ("reader.miz", "import .empty as Book;"),
+    ] {
+        fs::write(src.join(file), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    println!("{page}");
+    let (views, body) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let section = |module: &str| {
+        let marker = format!("<section id=\"{module}\">");
+        assert_eq!(body.matches(&marker).count(), 1);
+        let (_, section) = body.split_once(&marker).unwrap();
+        section.split_once("</section>").unwrap().0
+    };
+    let imports = |module: &str| {
+        let fragment = module.replace("&#39;", "%27");
+        assert!(section(module).contains(&format!(
+            "href=\"#imports-{fragment}\">Imports in {module}</a>"
+        )));
+        let id = format!("id=\"imports-{module}\"");
+        assert_eq!(page.matches(&id).count(), 1);
+        let (before, after) = views.split_once(&format!("<h2 {id}>")).unwrap();
+        assert_eq!(
+            before.matches("<details>").count(),
+            before.matches("</details>").count()
+        );
+        let (heading, list) = after.split_once("</h2>\n").unwrap();
+        assert!(heading.contains(&format!("href=\"#{fragment}\">Module {module}</a>")));
+        let summary = format!("<details><summary>Imports in {module}</summary>");
+        let list = list.strip_prefix(&summary).unwrap();
+        list.split_once("</details>").unwrap().0.trim()
+    };
+    assert_eq!(imports("empty"), "<p>No public imports.</p>");
+    assert_eq!(imports("reader"), "<p>Import paths unavailable.</p>");
+    assert!(!section("horizon").contains("#imports-"));
+    assert_eq!(views.matches("<summary>Imports in ").count(), 4);
+    assert_eq!(views.matches("id=\"access-").count(), 3);
+    let coast = imports("coast.map&#39;");
+    let polar = imports("polar.map&#39;");
+    assert!(polar.contains("<dt>Ray (ambiguous name)</dt>"));
+    assert!(!coast.contains("ambiguous") && !coast.contains("Far.Ray"));
+    for (list, alias, owner, value, position) in [
+        (coast, "Near", "horizon", 9, 0),
+        (polar, "Near", "polar.sky", 8, 0),
+        (polar, "Far", "horizon", 9, 1),
+    ] {
+        let (before, _) = list.split_once(&format!("\">{alias}.Ray</a>")).unwrap();
+        let (row, anchor) = before.rsplit_once("href=\"#").unwrap();
+        assert!(anchor.starts_with("source-"));
+        assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+        let target = format!("access-{anchor}-{position}");
+        assert!(row.ends_with(&format!("id=\"{target}\" ")));
+        assert_eq!(page.matches(&format!("id=\"{target}\"")).count(), 1);
+        let (_, detail) = section(owner)
+            .split_once(&format!("<div id=\"{anchor}\">"))
+            .unwrap();
+        let (detail, _) = detail.split_once("</div>").unwrap();
+        assert!(detail.contains("<h3>theorem Ray</h3>"));
+        assert!(detail.contains(&format!("theorem Ray : {value} = {value}")));
+        let file = format!("src/{}.miz", owner.replace('.', "/"));
+        assert!(detail.contains(&format!("href=\"../{file}\">Source: {file}:1</a>")));
+    }
+    assert!(page.contains("Actual usage: unavailable"));
+    for hidden in ["Secret", "Book.Page", "<script", root.to_str().unwrap()] {
+        assert!(!page.contains(hidden));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_navigates_external_originals_and_workspace_paths() {
     let root = std::env::temp_dir().join(format!("mizar-doc-canal-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
