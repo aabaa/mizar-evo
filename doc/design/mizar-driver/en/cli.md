@@ -80,8 +80,12 @@ to the snapshot, sources and edges. Count visible rows and canonical summary
 JSON bytes once per origin. Include the implicit `core` edge, its authenticated
 TG record bytes and predicate once, preserving explicit aliases. Null means
 unavailable, including proof-use data.
-Only `deps-check` gates violations. Native builds also check active rules for
-each selected member and retain the inputs through staging.
+Only `deps-check` gates violations. After listing all violations and their
+shortest witnesses, stderr lists other final edges to each locked target
+within the violating source's closure. Incomplete analysis leaves the
+policy result unavailable.
+Native builds also check active rules for each selected member and retain
+the inputs through staging.
 
 `semver-check` reads ordinary locked Cargo, Rust and Mizar blobs at a local
 Git ref or version tag. For a bare SemVer, peel the exact tag and its
