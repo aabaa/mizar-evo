@@ -1,4 +1,4 @@
-"""Query a saved import graph with Python 3.9+.
+"""Query saved import graphs with Python 3.9+.
 
 At a locked package root, keep a successful capture and copy a full node
 key including its package suffix from the list (keys can contain spaces).
@@ -44,6 +44,19 @@ its direct targets and kinds. The core table lists edges to implicit core
 by source. Footprints describe each module's own imports, with null for
 unavailable metrics or an entire missing selection row. Interfaces can
 overlap, so there is no sum. Reachability alone cannot show theorem use.
+
+With --diff, supply two complete deps or deps-check captures in order.
+
+    python3 /path/to/examples/analysis_consumers.py --diff before.json after.json
+
+A complete policy failure is usable. Keep the original exit statuses.
+The graphs must have distinct IDs, the same scope and virtual core, and
+at least one selected module with the same full key. The comparison covers
+the whole reported closure. Only shared endpoints count for direct edge
+changes. A re-export change on an existing import is one kind change.
+Each side's unreported keys and their incident edges are listed separately.
+Absence from a closure doesn't establish deletion. Source hashes come from
+shared non-core nodes. No cause, actual use, policy or edit safety is inferred.
 
 To find shared policy witnesses, save both reports from the same unchanged
 package with the same selector. Keep the exit codes. A complete check with
@@ -355,6 +368,56 @@ def show_entries(filename, entries):
     }, sort_keys=True, indent=2))
 
 
+def graph_diff(before, after):
+    # Reuse the complete graph checks that accept both deps and deps-check.
+    old, old_selected, _, _ = read_capture(before, "layers")
+    new, new_selected, _, _ = read_capture(after, "layers")
+    selected = old_selected & new_selected
+    if old["graph_id"] == new["graph_id"]:
+        raise ValueError("expected distinct graph IDs")
+    if old["scope"] != new["scope"] or not selected:
+        raise ValueError("expected the same scope and a shared selected module key")
+    if old["nodes"]["core"]["interface_digest"] != new["nodes"]["core"]["interface_digest"]:
+        raise ValueError("different virtual core identities")
+
+    left, right = old["edges"], new["edges"]
+    missing_before = right.keys() - left.keys()
+    missing_after = left.keys() - right.keys()
+    result = {
+        "before_graph_id": old["graph_id"], "after_graph_id": new["graph_id"],
+        "scope": old["scope"], "shared_selected": sorted(selected),
+        "unreported_before": {"keys": sorted(missing_before), "edges_after": []},
+        "unreported_after": {"keys": sorted(missing_after), "edges_before": []},
+        "source_hash_changed": [], "added": [], "removed": [], "kind_changed": [],
+    }
+    for source in sorted(left.keys() | right.keys()):
+        if source in left and source in right:
+            a = old["nodes"][source]["source_hash"]
+            b = new["nodes"][source]["source_hash"]
+            if a != b:
+                result["source_hash_changed"].append({"module": source, "before": a, "after": b})
+        previous, current = left.get(source, {}), right.get(source, {})
+        for target in sorted(previous.keys() | current.keys()):
+            edge = {"source": source, "target": target}
+            if target not in previous:
+                edge["kinds"] = current[target]
+                if source in missing_before or target in missing_before:
+                    result["unreported_before"]["edges_after"].append(edge)
+                else:
+                    result["added"].append(edge)
+            elif target not in current:
+                edge["kinds"] = previous[target]
+                if source in missing_after or target in missing_after:
+                    result["unreported_after"]["edges_before"].append(edge)
+                else:
+                    result["removed"].append(edge)
+            elif previous[target] != current[target]:
+                result["kind_changed"].append({
+                    **edge, "before": previous[target], "after": current[target],
+                })
+    return result
+
+
 def policy_index(filename, check):
     graph, selected, order, _ = read_capture(filename, "policy")
     policy = read_report(check)
@@ -440,15 +503,20 @@ if __name__ == "__main__":
         if len(args) >= 4 and args[0] == "--entries":
             show_entries(args[1], args[2:])
             sys.exit(0)
+        if len(args) == 3 and args[0] == "--diff":
+            print(json.dumps(graph_diff(args[1], args[2]), indent=2, allow_nan=False))
+            sys.exit(0)
         if len(args) == 3 and args[1] == "--policy":
             print(json.dumps(policy_index(args[0], args[2]), indent=2, allow_nan=False))
             sys.exit(0)
-        if len(args) != 2 or args[0] in ("--layers", "--entries"):
+        if len(args) != 2 or args[0] in ("--layers", "--entries", "--diff"):
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
-                     "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
+                     "--entries REPORT ID ID [ID ...] | --diff BEFORE AFTER | REPORT --policy CHECK")
         filename, target = args
         report, selected, distance, steps = read_graph(filename, target)
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+        if args[:1] == ["--diff"]:
+            sys.exit(f"cannot compare graphs: {error}")
         sys.exit(f"unknown reachability: {error}")
 
     nodes, edges = report["nodes"], report["edges"]
