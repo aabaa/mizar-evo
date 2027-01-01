@@ -7,6 +7,14 @@
 //! an identifier and a nested proof. Select 135 to jump back to that inner
 //! opener. The following semicolon belongs to the surrounding statement.
 //!
+//! To expand each selection just enough to include missing partners, run
+//!
+//!     cargo run --locked -q -p mizar-frontend --example proof_boundary -- examples/proof-boundary/src/Steps.miz --select 116..138 21..135 113..137
+//!
+//! The first selection expands to 111..138, the second to 21..168. The
+//! third cuts both inner keywords. Partial keywords are reported separately
+//! and never trigger expansion on their own.
+//!
 //! Use an import-free edition 2026 file under src/. All positions are
 //! zero-based UTF-8 bytes in the saved file, counting BOM and CRLF. Ranges
 //! exclude the end. This standalone syntax example does not check proofs.
@@ -27,7 +35,7 @@ use mizar_session::{
     SourceRange, TextRange, ToolchainInfo, WorkspaceRoot, hash_text, normalize_path,
 };
 use mizar_syntax::SurfaceTokenKind;
-use std::{error::Error, fmt::Write, path::Path};
+use std::{error::Error, fmt::Write, ops::Range, path::Path};
 
 struct Standalone;
 
@@ -52,15 +60,28 @@ impl LexicalSummaryProvider for Standalone {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("expected a file under src/")?;
+    let mut args = args.peekable();
+    if args.next_if(|arg| arg == "--select").is_some() {
+        let ranges = args.collect::<Vec<_>>();
+        if ranges.is_empty() {
+            return Err("expected --select START..END [START..END ...]".into());
+        }
+        print!("{}", inspect(Path::new(&path), &[], &ranges)?);
+        return Ok(());
+    }
     let bytes = args.map(|arg| arg.parse()).collect::<Result<Vec<_>, _>>()?;
     if bytes.is_empty() {
-        return Err("usage: proof_boundary FILE.miz BYTE [BYTE ...]".into());
+        return Err("expected BYTE [BYTE ...] or --select START..END [START..END ...]".into());
     }
     print!("{}", navigate(Path::new(&path), &bytes)?);
     Ok(())
 }
 
 fn navigate(file: &Path, bytes: &[usize]) -> Result<String, Box<dyn Error>> {
+    inspect(file, bytes, &[])
+}
+
+fn inspect(file: &Path, bytes: &[usize], selections: &[String]) -> Result<String, Box<dyn Error>> {
     let path = file.canonicalize()?;
     let root = path
         .ancestors()
@@ -142,6 +163,70 @@ fn navigate(file: &Path, bytes: &[usize]) -> Result<String, Box<dyn Error>> {
         Ok::<_, &str>(range.start..range.end)
     };
     let mut report = String::new();
+    if !selections.is_empty() {
+        // Validate endpoints in the same snapshot, including EOF and bytes
+        // on either side of a normalized line break.
+        let boundary = |byte: usize| match &source.loading_map {
+            None => source.source_text.is_char_boundary(byte),
+            Some(map) => map.segments.iter().any(|segment| match segment {
+                LoadingMapSegment::Original { original, loaded } => {
+                    (original.start..=original.end).contains(&byte)
+                        && source
+                            .source_text
+                            .is_char_boundary(loaded.start + (byte - original.start))
+                }
+                LoadingMapSegment::RemovedLeadingBom { original } => {
+                    byte == original.start || byte == original.end
+                }
+                LoadingMapSegment::NormalizedNewline { original, .. } => {
+                    (original.start..=original.end).contains(&byte)
+                }
+                _ => false,
+            }),
+        };
+        let mut keywords = Vec::new();
+        for &(side, mate, _) in &pairs {
+            let word = &source.source_text[side.start..side.end];
+            let partner = &source.source_text[mate.start..mate.end];
+            keywords.push((word, original(side)?, partner, original(mate)?));
+        }
+        keywords.sort_by_key(|(_, side, ..)| side.start);
+        for arg in selections {
+            let (start, end) = arg.split_once("..").ok_or("expected START..END")?;
+            let selected = start.parse::<usize>()?..end.parse::<usize>()?;
+            if selected.is_empty() || !boundary(selected.start) || !boundary(selected.end) {
+                return Err(format!("expected a nonempty UTF-8 range in the source: {arg}").into());
+            }
+            writeln!(report, "selection {selected:?}")?;
+            let mut expanded = selected.clone();
+            loop {
+                // Compare every pair against the same interval for this pass:
+                // expanding an outer proof must not hide a split inner pair.
+                let current = expanded.clone();
+                let contains =
+                    |span: &Range<usize>| current.start <= span.start && span.end <= current.end;
+                for (word, side, partner, mate) in &keywords {
+                    if contains(side) {
+                        if !contains(mate) {
+                            writeln!(report, "  {word} {side:?} -> {partner} {mate:?}")?;
+                            expanded.start = expanded.start.min(mate.start);
+                            expanded.end = expanded.end.max(mate.end);
+                        }
+                    } else if current == selected
+                        && side.start < current.end
+                        && current.start < side.end
+                    {
+                        writeln!(report, "  partial {word} {side:?}")?;
+                    }
+                }
+                if expanded == current {
+                    break;
+                }
+            }
+            writeln!(report, "expanded {expanded:?}")?;
+        }
+        return Ok(report);
+    }
     for &byte in bytes {
         // Never move a cursor in a stripped BOM or a CRLF onto a nearby token.
         let offset = match &source.loading_map {
