@@ -9,6 +9,8 @@
 //! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
 //!   examples/skiff.jsonl 4b8369e818de9c97ef3dd157a8d8abd5c4bf71370ea60bf8cd26e24e7c6bfc49 12 utf16 3 4
 //! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
+//!   examples/skiff.jsonl 4b8369e818de9c97ef3dd157a8d8abd5c4bf71370ea60bf8cd26e24e7c6bfc49 12 overlaps
+//! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
 //!   examples/skiff.jsonl 4b8369e818de9c97ef3dd157a8d8abd5c4bf71370ea60bf8cd26e24e7c6bfc49 12 edits 29 31 47 47
 //! cargo run --offline --locked -p mizar-lsp --example diagnostic_lookup -- \
 //!   examples/atoll.jsonl 9fd8f0e1e90a8368db849ea435173139920587d6a6d737eb5f634ea6cd891376 12 project 13 14 35 14 35
@@ -22,6 +24,13 @@
 //! Exclusive ends are listed separately even when another row matches.
 //! Two empty lists mean a valid position outside every diagnostic. An
 //! inexact or unavailable position fails without printing a result.
+//!
+//! `overlaps` lists all rows of one publication in order. Each overlap pair
+//! gives the two row numbers and their shared raw bytes. Skiff v12 has two
+//! pairs at `[30, 31)` and `[47, 48)`. Groups bound rows connected by one or
+//! more overlaps. Touching nonempty ranges and zero-width rows are listed
+//! separately and never connect groups. Group membership alone cannot establish
+//! a common intersection, diagnostic identity, shared cause or successful edit.
 //!
 //! `edits` takes raw start/end pairs in one version, in input order. Each
 //! pair reports every related row. A zero-width edit is an insertion at
@@ -54,6 +63,7 @@ use std::{cmp::Ordering, fs};
 enum Query<'a> {
     Raw(usize),
     Utf16(u32, u32),
+    Overlaps,
     Edits(&'a [(usize, usize)]),
     Project(u32, (usize, usize), (usize, usize)),
 }
@@ -61,7 +71,7 @@ enum Query<'a> {
 fn main() -> Result<(), &'static str> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let usage = "diagnostic_lookup CAPTURE BLAKE3 VERSION (raw BYTE | utf16 LINE CHARACTER | \
-        edits START END ... | project NEW_VERSION OLD_START OLD_END NEW_START NEW_END)";
+        overlaps | edits START END ... | project NEW_VERSION OLD_START OLD_END NEW_START NEW_END)";
     let [path, digest, version, mode, rest @ ..] = args.as_slice() else {
         return Err(usage);
     };
@@ -69,6 +79,7 @@ fn main() -> Result<(), &'static str> {
     let edits;
     let query = match (mode.as_str(), rest) {
         ("raw", [offset]) => Query::Raw(byte(offset)?),
+        ("overlaps", []) => Query::Overlaps,
         ("utf16", [line, character]) => Query::Utf16(
             line.parse().map_err(|_| usage)?,
             character.parse().map_err(|_| usage)?,
@@ -91,7 +102,9 @@ fn main() -> Result<(), &'static str> {
     if blake3::hash(capture.as_bytes()).to_hex().as_str() != digest {
         return Err("capture changed");
     }
-    let result = lookup(&capture, version.parse().map_err(|_| usage)?, query).ok_or(match query {
+    let version = version.parse().map_err(|_| usage)?;
+    let result = lookup(&capture, version, query).ok_or(match query {
+        Query::Overlaps => "invalid capture or unavailable version",
         Query::Edits(_) => "invalid capture, version or edit interval",
         Query::Project(..) => "projection requires valid versions and unique identical intervals",
         _ => "invalid capture, unavailable version or inexact position",
@@ -115,6 +128,59 @@ fn relation((a, b): (usize, usize), (s, e): (usize, usize)) -> Option<&'static s
     } else {
         (b == s || e == a).then_some("touch")
     }
+}
+
+fn overlap_report(spans: &[(usize, usize)]) -> Value {
+    let mut pairs = Vec::new();
+    let mut touches = Vec::new();
+    let mut points = Vec::new();
+    let mut component: Vec<_> = (0..spans.len()).collect();
+    for (i, &(a, b)) in spans.iter().enumerate() {
+        if a == b {
+            points.push(i + 1);
+            continue;
+        }
+        for (j, &(s, e)) in spans.iter().enumerate().skip(i + 1) {
+            if s == e {
+                continue;
+            }
+            let rows = [i + 1, j + 1];
+            let start = a.max(s);
+            let end = b.min(e);
+            if start == end {
+                touches.push(rows);
+            } else if start < end {
+                pairs.push(json!({"rows": rows, "raw_start": start, "raw_end": end}));
+                // Label each connected component by its earliest publication row.
+                let (left, right) = (component[i], component[j]);
+                if left != right {
+                    for label in &mut component {
+                        if *label == left.max(right) {
+                            *label = left.min(right);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut groups = Vec::new();
+    for (i, &(mut start, mut end)) in spans.iter().enumerate() {
+        if component[i] != i {
+            continue;
+        }
+        let mut members = vec![i + 1];
+        for (j, &(s, e)) in spans.iter().enumerate().skip(i + 1) {
+            if component[j] == i {
+                members.push(j + 1);
+                start = start.min(s);
+                end = end.max(e);
+            }
+        }
+        if members.len() > 1 {
+            groups.push(json!({"rows": members, "raw_start": start, "raw_end": end}));
+        }
+    }
+    json!({"overlap_pairs": pairs, "groups": groups, "touching_pairs": touches, "point_rows": points})
 }
 
 fn lookup(capture: &str, version: u32, query: Query<'_>) -> Option<Value> {
@@ -263,7 +329,7 @@ fn lookup(capture: &str, version: u32, query: Query<'_>) -> Option<Value> {
                 exact(if selected { old } else { new })?;
                 None
             }
-            Query::Edits(_) => None,
+            Query::Overlaps | Query::Edits(_) => None,
             _ if selected => Some(locate(query)?),
             _ => None,
         };
@@ -335,6 +401,14 @@ fn lookup(capture: &str, version: u32, query: Query<'_>) -> Option<Value> {
             }
         }
         prior_snapshot = snapshot;
+        if selected && matches!(query, Query::Overlaps) {
+            let (spans, reported): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+            let mut report = overlap_report(&spans);
+            report["version"] = json!(v);
+            report["rows"] = Value::Array(reported);
+            result = Some(report);
+            continue;
+        }
         if let Query::Edits(edits) = query {
             if !selected {
                 continue;
@@ -536,6 +610,45 @@ mod intervals {
     const ATOLL: &str = include_str!("../../../examples/atoll.jsonl");
     const COVE: &str = include_str!("../../../examples/cove.jsonl");
     const SKIFF: &str = include_str!("../../../examples/skiff.jsonl");
+
+    #[test]
+    fn ds1_chain_keeps_only_direct_pairs_and_bounds_the_component() {
+        let report = overlap_report(&[(6, 9), (1, 4), (3, 7), (12, 13)]);
+        assert_eq!(
+            report["overlap_pairs"],
+            json!([
+                {"rows": [1, 3], "raw_start": 6, "raw_end": 7},
+                {"rows": [2, 3], "raw_start": 3, "raw_end": 4}
+            ])
+        );
+        assert_eq!(
+            report["groups"],
+            json!([
+                {"rows": [1, 2, 3], "raw_start": 1, "raw_end": 9}
+            ])
+        );
+    }
+
+    #[test]
+    fn ds1_points_and_touches_never_connect_groups() {
+        let report = overlap_report(&[(5, 8), (2, 5), (5, 5), (3, 3), (6, 7), (2, 5)]);
+        assert_eq!(report["point_rows"], json!([3, 4]));
+        assert_eq!(report["touching_pairs"], json!([[1, 2], [1, 6]]));
+        assert_eq!(
+            report["overlap_pairs"],
+            json!([
+                {"rows": [1, 5], "raw_start": 6, "raw_end": 7},
+                {"rows": [2, 6], "raw_start": 2, "raw_end": 5}
+            ])
+        );
+        assert_eq!(
+            report["groups"],
+            json!([
+                {"rows": [1, 5], "raw_start": 5, "raw_end": 8},
+                {"rows": [2, 6], "raw_start": 2, "raw_end": 5}
+            ])
+        );
+    }
 
     #[test]
     fn edits_keep_order_and_flag_only_overlapping_pairs() {

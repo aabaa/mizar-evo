@@ -15,7 +15,7 @@
 | Find direct and indirect consumers of a versioned module | [Query a saved deps graph offline](../examples/analysis_consumers.py) |
 | Compare workspace and package diagnostics offline | [Which member failed?](../examples/selected-diagnostics/README.md) |
 | Inspect a saved editor diagnostic in its original text | [Rust example](../crates/mizar-lsp/examples/diagnostic_context.rs) · [Cove capture](../examples/cove.jsonl) |
-| Find saved diagnostics by position or edit interval and project ranges across versions | [Rust example](../crates/mizar-lsp/examples/diagnostic_lookup.rs) · [Skiff capture](../examples/skiff.jsonl) · [Atoll capture](../examples/atoll.jsonl) |
+| Find saved diagnostics by position or edit interval, inspect overlaps and project ranges across versions | [Rust example](../crates/mizar-lsp/examples/diagnostic_lookup.rs) · [Skiff capture](../examples/skiff.jsonl) · [Atoll capture](../examples/atoll.jsonl) |
 | Find implementation status | [Design index](design/README.md) · [Task roadmap](design/todo.md) |
 | Explore library sources | [Base and Stdlib](https://github.com/aabaa/mizar-evo-base) · [MML](https://github.com/aabaa/mizar-evo-mml) |
 | Understand independent validation | [Formal](https://github.com/aabaa/mizar-evo-formal) |
