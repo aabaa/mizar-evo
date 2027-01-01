@@ -13,6 +13,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     enum Query<'a> {
         At(usize),
         Boundaries(usize, usize),
+        Uses(&'a str, usize, usize),
         Selection(&'a str, &'a [String]),
     }
 
@@ -23,12 +24,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         [root, flag, start, end] if flag == "--binding-boundaries" => {
             (root, Some(Query::Boundaries(start.parse()?, end.parse()?)))
         }
+        [root, flag, name, start, end] if flag == "--binding-uses" => {
+            (root, Some(Query::Uses(name, start.parse()?, end.parse()?)))
+        }
         [root, flag, selected, candidates @ ..] if flag == "--binding-selection" => {
             (root, Some(Query::Selection(selected, candidates)))
         }
         _ => {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
                         [--binding-at BYTE | --binding-boundaries START END | \
+                        --binding-uses NAME START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
                 .into());
         }
@@ -122,9 +127,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(span)
         };
         let span = |r: &TextRange| format!("[{}, {})", r.start, r.end);
-        let (byte, end) = match query {
-            Query::At(byte) => (byte, None),
-            Query::Boundaries(start, end) => (start, Some(end)),
+        let (byte, end, spelling) = match query {
+            Query::At(byte) => (byte, None, None),
+            Query::Boundaries(start, end) => (start, Some(end), None),
+            Query::Uses(name, start, end) => (start, Some(end), Some(name)),
             Query::Selection(start, candidates) => {
                 let mut sites = Vec::new();
                 let mut guards = Vec::new();
@@ -221,18 +227,24 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             let inside = |r: TextRange| byte <= r.start && r.end <= end;
             let outside = |r: TextRange| r.end <= byte || end <= r.start;
+            let prefix = if spelling.is_some() { "excluded " } else { "" };
             let mut groups = Vec::new();
             let mut partial = Vec::new();
             let mut guards = Vec::new();
             for (id, name, _, binder) in checked.bindings() {
+                if spelling.is_some_and(|wanted| wanted != name) {
+                    continue;
+                }
                 let origin = project(binder)?;
                 let label = format!("#{id} {name} declared at {}", span(&origin));
-                if !inside(origin) && !outside(origin) {
+                if spelling.is_none() && !inside(origin) && !outside(origin) {
                     partial.push(format!(
                         "partial declaration #{id} {name} at {}",
                         span(&origin)
                     ));
                 }
+                let include_inside = spelling.is_some() || outside(origin);
+                let include_outside = spelling.is_none() && inside(origin);
                 let mut uses = Vec::new();
                 for (_, range, binding) in checked.terms() {
                     if binding != id {
@@ -240,33 +252,43 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     if range == binder {
                         if !outside(origin) {
-                            guards.push(format!("guard for {label}"));
+                            guards.push(format!("{prefix}guard for {label}"));
                         }
                         continue;
                     }
                     let site = project(range)?;
                     if !inside(site) && !outside(site) {
-                        partial.push(format!("partial written use {} of {label}", span(&site)));
-                    } else if (outside(origin) && inside(site)) || (inside(origin) && outside(site))
+                        partial.push(format!(
+                            "{prefix}partial written use {} of {label}",
+                            span(&site)
+                        ));
+                    } else if (include_inside && inside(site)) || (include_outside && outside(site))
                     {
-                        uses.push(span(&site));
+                        uses.push(site);
                     }
                 }
                 if !uses.is_empty() {
-                    let (kind, side) = if inside(origin) {
+                    let (kind, side) = if spelling.is_some() {
+                        uses.sort_by_key(|r| (r.start, r.end));
+                        ("selected", "inside")
+                    } else if inside(origin) {
                         ("internal", "outside")
                     } else {
                         ("external", "inside")
                     };
                     groups.push(format!(
                         "{kind} binding {label}\n  {side} written uses {}",
-                        uses.join(", ")
+                        uses.iter().map(span).collect::<Vec<_>>().join(", ")
                     ));
                 }
             }
             println!("{display} [{byte}, {end}) (exact original bytes, no proof checked)");
             if groups.is_empty() {
-                println!("no recorded written uses cross the boundary");
+                if let Some(name) = spelling {
+                    println!("no recorded written uses of {name} in selection");
+                } else {
+                    println!("no recorded written uses cross the boundary");
+                }
             }
             for row in groups.iter().chain(&partial).chain(&guards) {
                 println!("{row}");

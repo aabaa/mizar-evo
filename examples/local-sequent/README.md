@@ -112,6 +112,32 @@ site exactly. The report lists the partial `253..256`, the two matches for
 Ambiguous selections yield no binding choice. Guards never count as written
 uses. The reader makes no edits and cannot determine whether a rename is safe.
 
+## Which uses of `Inner` belong together in a selection?
+
+Give the declaration spelling and one nonempty range of original UTF-8
+bytes. The reader finds the written uses directly from the check.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-uses Inner 57 256
+```
+
+```text
+examples/local-sequent/src/boxes.miz [57, 256) (exact original bytes, no proof checked)
+selected binding #0 Inner declared at [17, 22)
+  inside written uses [57, 62), [115, 120)
+selected binding #3 Inner declared at [175, 180)
+  inside written uses [229, 234)
+excluded partial written use [253, 258) of #3 Inner declared at [175, 180)
+excluded guard for #3 Inner declared at [175, 180)
+```
+
+Both uses of `#0` point back to [line 2](src/boxes.miz#L2), outside the
+selection. The use on [line 9](src/boxes.miz#L9) belongs to the
+declaration on [line 8](src/boxes.miz#L8). Each binding ID groups only whole
+uses in source order, leaving the gaps untouched. The guard at the declaration
+and the cut-off use on [line 10](src/boxes.miz#L10) are shown separately.
+These locations establish neither edit impact nor rename safety.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
