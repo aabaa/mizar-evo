@@ -2006,6 +2006,79 @@ lemma South: 0 = 0 proof thus 0 = 0 by North; end;",
 }
 
 #[test]
+fn offline_doc_escapes_japanese_summaries() {
+    let (root, lock, _) = comment_workspace();
+    let source = r#"import shelf.front as Map;
+::: [北の基準点](Map.North)を「原点」と呼び、"O" と書く。北西は `x < 0 & y > 0` で表す。
+:::
+::: > 図の注記：「<em>O'</em> は移動後の原点」
+public theorem Origin': 0 = 0 by Map.North;
+::: 原点については `Origin'` を参照。
+public theorem Chart: 0 = 0 by Origin';"#;
+    let file = root.join("src/map'.miz");
+    fs::rename(root.join("src/main.miz"), &file).unwrap();
+    fs::write(&file, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    let (_, declarations) = page.split_once("<h2>Declaration index</h2>").unwrap();
+    let (index, body) = declarations.split_once("</ul>").unwrap();
+    let row = index
+        .split("<li>")
+        .find(|s| s.contains(">Origin&#39;</a>"))
+        .unwrap();
+    let (_, link) = row.split_once("href=\"#").unwrap();
+    let (anchor, _) = link.split_once('"').unwrap();
+    assert!(!index.contains("北の基準点"));
+    let (_, section) = body.split_once("<section id=\"map&#39;\">").unwrap();
+    let (api, details) = section.split_once("</nav>").unwrap();
+    assert!(api.contains(&format!(
+        "href=\"#{anchor}\">Origin&#39;</a> · 北の基準点を「原点」と呼び、&quot;O&quot; と書く。北西は x &lt; 0 &amp; y &gt; 0 で表す。</li>"
+    )));
+    assert!(api.contains(">Chart</a> · 原点については Origin&#39; を参照。</li>"));
+    assert!(!api.contains("図の注記"));
+    assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+    assert_eq!(page.matches(&format!("id=\"index-{anchor}\"")).count(), 1);
+    assert!(row.contains(&format!("id=\"index-{anchor}\"")));
+    let (_, detail) = details.split_once(&format!("<div id=\"{anchor}\">")).unwrap();
+    let (detail, _) = detail.split_once("</div>").unwrap();
+    assert!(detail.contains("<h3>theorem Origin&#39;</h3>"));
+    assert!(detail.contains(&format!("href=\"#index-{anchor}\">Declaration index</a>")));
+    assert!(detail.contains("href=\"#map%27\">Module map&#39;</a>"));
+    assert!(detail.contains("href=\"../src/map%27.miz\">Source: src/map&#39;.miz:5</a>"));
+    let north = "../leaf%20%231/src/bay.miz";
+    assert!(detail.contains(&format!(
+        "<a href=\"{north}\">北の基準点</a>を「原点」と呼び、&quot;O&quot;"
+    )));
+    assert!(detail.contains("<code>x &lt; 0 &amp; y &gt; 0</code>"));
+    assert!(detail.contains("<blockquote>\n<p>図の注記：「&lt;em&gt;O&#39;&lt;/em&gt; は移動後の原点」"));
+    assert!(body.contains(&format!("href=\"{north}\">Map.North</a> from atlas")));
+    let (_, chart) = details.split_once("<h3>theorem Chart</h3>").unwrap();
+    let (chart, _) = chart.split_once("</div>").unwrap();
+    assert!(chart.contains("href=\"../src/map%27.miz\"><code>Origin&#39;</code></a>"));
+    assert!(chart.contains("aria-label=\"Declaration for Origin&#39;\""));
+    assert!(chart.contains(&format!("href=\"#{anchor}\">Origin&#39;</a>")));
+    assert!(page.contains("Verification: unknown · Used by: unavailable"));
+    for hidden in [
+        "<em>",
+        "Origin'",
+        "hidden prose",
+        "Secret",
+        root.to_str().unwrap(),
+    ] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), source);
+    assert_eq!(fs::read_to_string(root.join("Cargo.lock")).unwrap(), lock);
+    assert!(!root.join("artifacts").exists() && !root.join("target").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_filters_import_names_by_consumer_and_distinct_owner() {
     let (root, _, _) = comment_workspace();
     let src = root.join("src");
