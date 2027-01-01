@@ -2,6 +2,8 @@
 //!
 //! One dependency-free source. Select original UTF-8 bytes (N..N for a
 //! cursor). The innermost case/suppose containing the whole selection wins.
+//! Use FILE --siblings POSITION to start at a branch and follow previous
+//! and next introductions and bodies within its own per cases group.
 //! Use FILE --compare LEFT RIGHT with two original byte offsets in the
 //! same innermost proof to jump to their shared case/suppose path and
 //! first distinct introductions. This says nothing about proof success.
@@ -34,6 +36,7 @@ struct View<'a> {
     source: &'a SourceUnit,
     original: &'a str,
     selection: Option<Range<usize>>,
+    sibling_position: Option<usize>,
     contexts: Option<[(usize, Vec<Node<'a>>); 2]>,
     current: Option<usize>,
     path: String,
@@ -47,14 +50,18 @@ impl<'a> View<'a> {
         surface::bytes(self.source, node.range())
     }
 
-    fn link(&mut self, label: &str, node: Node<'_>) -> Result<Range<usize>, String> {
-        let span = self.span(node)?;
+    fn source_link(&mut self, label: &str, span: &Range<usize>) -> String {
         // Close before opening. For shared boundaries open the outer span
         // first (compact statement and proposition) and close it last.
         self.jumps.insert((span.start, true, Reverse(span.end)));
         self.jumps.insert((span.end, false, Reverse(span.start)));
-        self.tree
-            .push_str(&format!(" <a href='#s{span:?}'>{label} {span:?}</a>"));
+        format!(" <a href='#s{span:?}'>{label} {span:?}</a>")
+    }
+
+    fn link(&mut self, label: &str, node: Node<'_>) -> Result<Range<usize>, String> {
+        let span = self.span(node)?;
+        let link = self.source_link(label, &span);
+        self.tree.push_str(&link);
         Ok(span)
     }
 
@@ -175,18 +182,28 @@ impl<'a> View<'a> {
         let span = self.span(branch)?;
         let start = span.start;
         // The first direct semicolon follows the proposition or condition list.
-        let delimiter = branch
-            .child_views()
+        let mut parts = branch.child_views();
+        let delimiter = parts
             .nth(2)
             .filter(|n| n.as_token().is_some_and(|t| t.text.as_ref() == ";"))
             .ok_or("missing branch introduction boundary")?;
         let end = self.span(delimiter)?.end;
-        self.jumps.insert((start, true, Reverse(end)));
-        self.jumps.insert((end, false, Reverse(start)));
+        let introduction = self.source_link("introduction", &(start..end));
         let text = escape(&self.original[start..end]);
-        Ok(format!(
-            "<a href='#b{start}'>branch {span:?}</a> <a href='#s{start}..{end}'>introduction {start}..{end}</a> <code>{text}</code>"
-        ))
+        let mut links =
+            format!("<a href='#b{start}'>branch {span:?}</a>{introduction} <code>{text}</code>");
+        if self.sibling_position.is_some() {
+            // Direct statements exclude the closing end and semicolon.
+            let mut body = parts.filter(|n| n.as_token().is_none());
+            if let Some(first) = body.next() {
+                let last = body.last().unwrap_or(first);
+                let range = self.span(first)?.start..self.span(last)?.end;
+                links.push_str(&self.source_link("body", &range));
+            } else {
+                links.push_str(" (empty body)");
+            }
+        }
+        Ok(links)
     }
 
     fn comparison(&mut self) -> Result<String, String> {
@@ -240,6 +257,11 @@ impl<'a> View<'a> {
         let span = self.span(node)?;
         let start = span.start;
         let branch = matches!(node.kind(), Kind::CaseItem | Kind::SupposeItem);
+        // A deeper scope containing the cursor supersedes the outer branch,
+        // even on a nested proof or per cases header with no branch selected.
+        if self.sibling_position.is_some_and(|p| span.contains(&p)) {
+            self.current = branch.then_some(start);
+        }
         if let Some(contexts) = &mut self.contexts {
             for (position, path) in contexts {
                 if !span.contains(position) {
@@ -292,6 +314,14 @@ impl<'a> View<'a> {
         }
         if branch {
             for (label, neighbor) in [("previous", previous), ("next", next)] {
+                if self.sibling_position.is_some() {
+                    let links = match neighbor {
+                        Some(other) => self.branch_link(other)?,
+                        None => "none".to_owned(),
+                    };
+                    self.tree.push_str(&format!("<p>{label}: {links}</p>"));
+                    continue;
+                }
                 if let Some(other) = neighbor {
                     let offset = self.span(other)?.start;
                     self.tree
@@ -407,13 +437,18 @@ impl<'a> View<'a> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut sibling_position = None;
     let (file, range, positions) = match args.as_slice() {
         [file] => (file, None, None),
         [file, range] => (file, Some(range), None),
+        [file, flag, p] if flag == "--siblings" => {
+            sibling_position = Some(p.parse::<usize>()?);
+            (file, None, None)
+        }
         [file, flag, a, b] if flag == "--compare" => {
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --compare LEFT RIGHT]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -435,13 +470,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             .ok_or("invalid original UTF-8 byte range")?;
         selection = Some(span);
     }
-    if positions.is_some_and(|pair| pair.iter().any(|&p| !original.is_char_boundary(p))) {
+    if sibling_position.is_some_and(|p| !original.is_char_boundary(p))
+        || positions.is_some_and(|pair| pair.iter().any(|&p| !original.is_char_boundary(p)))
+    {
         return Err("invalid original UTF-8 byte position".into());
     }
     let mut view = View {
         source: &output.source,
         original: &original,
         selection,
+        sibling_position,
         contexts: positions.map(|pair| pair.map(|p| (p, Vec::new()))),
         current: None,
         path: String::new(),
@@ -467,7 +505,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             view.chapter(item, None, None, None)?;
         }
     }
-    let comparison = view.comparison()?;
+    let navigation = if let Some(p) = sibling_position {
+        let start = view
+            .current
+            .ok_or("position outside a case or suppose branch")?;
+        format!("<a href='#b{start}'>Current branch for position {p}</a>")
+    } else {
+        view.comparison()?
+    };
     println!(
         r#"<!doctype html><meta charset="utf-8"><title>Proof navigation</title>
 <style>
@@ -483,7 +528,7 @@ nav ol{{margin:0 0 .5em}} nav :target>a,:target>summary,pre :target{{background:
 <p>{} · Surface syntax only · Original UTF-8 byte ranges</p>"#,
         escape(file)
     );
-    print!("{comparison}");
+    print!("{navigation}");
     if let Some(s) = view.selection {
         match view.current {
             Some(start) => println!("<a href='#b{start}'>Current branch for {s:?}</a>"),
