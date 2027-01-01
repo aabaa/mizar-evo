@@ -7,6 +7,8 @@ key including its package suffix from the list (keys can contain spaces).
     python3 /path/to/examples/analysis_consumers.py graph.json 'path@version#package'
     python3 /path/to/examples/analysis_consumers.py --layers graph.json 'path@version#package'
     python3 /path/to/examples/analysis_consumers.py --entries graph.json "$id1" "$id2" "$id3"
+    python3 /path/to/examples/analysis_consumers.py --common graph.json "$entry1" "$entry2"
+    python3 /path/to/examples/analysis_consumers.py --sources graph.json "$target1" "$target2"
 
 For a narrower graph, capture with --file src/example.miz instead of --all.
 Use a package-relative path for all queries. The report omits the package
@@ -44,6 +46,15 @@ its direct targets and kinds. The core table lists edges to implicit core
 by source. Footprints describe each module's own imports, with null for
 unavailable metrics or an entire missing selection row. Interfaces can
 overlap, so there is no sum. Reachability alone cannot show theorem use.
+
+For --common and --sources give at least two distinct ordinary keys.
+--common requires selected entries and includes each entry in its own
+closure. Start at the common modules no other common module reaches.
+Each route is one example. Other routes can bypass a reading start.
+--sources accepts targets anywhere in the closure. It starts with the
+most downstream selected users reaching every target by nonempty paths.
+Follow each route backwards to an upstream selected user. A user can
+appear under several starts. Routes may cross unselected dependencies.
 
 To find shared policy witnesses, save both reports from the same unchanged
 package with the same selector. Keep the exit codes. A complete check with
@@ -309,6 +320,61 @@ def show_layers(filename, target):
             print(" ", star, "->", labels[d], kinds)
 
 
+def show_frontier(filename, keys, reverse):
+    report, selected, order, reachable = read_capture(filename, "entries", keys)
+    edges, nodes = report["edges"], report["nodes"]
+    requested = set(keys)
+    if reverse:
+        # The validated rows include paths through unselected dependencies.
+        rows = {row["module"]: row["reachable"] for row in report["modules"]}
+        sources = {n for n in selected if requested.issubset(rows[n])}
+        starts = {n for n in sources if sources.isdisjoint(rows[n])}
+    else:
+        if not requested <= selected:
+            raise ValueError("expected selected entries")
+        sources = requested
+        common = reachable[keys[0]] | {keys[0]}
+        for n in keys[1:]:
+            common.intersection_update(reachable[n] | {n})
+        common.remove("core")
+        # Every intermediate below a common module is common too, so a
+        # direct incoming edge suffices to exclude a downstream module.
+        starts = common.difference(*(edges[n] for n in common))
+        covered = starts.copy()
+        for n in reversed(order):
+            if n in covered:
+                covered.update(edges[n].keys() - {"core"})
+        if covered != common:
+            raise ValueError("reading starts do not cover the common modules")
+
+    def ordered(group):
+        return sorted(group, key=lambda n: (nodes[n]["path"], n))
+
+    print(f'graph_id={report["graph_id"]} scope={json.dumps(report["scope"])} complete=true')
+    for n in ordered(requested):
+        print("Target" if reverse else "Entry (self included)", json.dumps(n))
+    if reverse:
+        print("Downstream selected users reaching all targets by nonempty paths:", len(starts))
+    else:
+        print("Common ordinary modules (starts and their dependencies):", len(common))
+        for n in ordered(common):
+            print(" ", json.dumps(n))
+        print("Implicit core is separate." if common else "Only implicit core is shared.")
+    for start in ordered(starts):
+        print("Reading start", json.dumps(start))
+        if reverse and len(starts) == len(sources):
+            continue
+        distance, steps = shortest_steps(report, order, start)
+        upstream = (sources & distance.keys()) - {start} if reverse else sources
+        for n in ordered(upstream):
+            route = [json.dumps(n)]
+            while n != start:
+                dest = steps[n][0]
+                route.extend((f"--{'+'.join(edges[n][dest])}-->", json.dumps(dest)))
+                n = dest
+            print("  Example path", " ".join(route))
+
+
 def show_entries(filename, entries):
     report, _, _, reachable = read_capture(filename, "entries", entries)
     modules, edges = report["modules"], report["edges"]
@@ -436,6 +502,11 @@ if __name__ == "__main__":
         args = sys.argv[1:]
         if len(args) == 3 and args[0] == "--layers":
             show_layers(args[1], args[2])
+            sys.exit(0)
+        if args and args[0] in ("--common", "--sources"):
+            if len(args) < 4:
+                sys.exit(f"usage: analysis_consumers.py {args[0]} REPORT ID ID [ID ...]")
+            show_frontier(args[1], args[2:], args[0] == "--sources")
             sys.exit(0)
         if len(args) >= 4 and args[0] == "--entries":
             show_entries(args[1], args[2:])
