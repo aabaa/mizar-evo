@@ -44,3 +44,21 @@ unresolved. The comparison uses resolved local identities in one theorem
 and requires a single label per owner. Repeating a citation preserves its
 sites without creating another branch. Sharing a step says nothing about
 whether either citation is redundant.
+
+## Read prerequisites before the steps that cite them
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-order 6:3
+```
+
+Select one local label or a resolved citation to it. From `Join`, read
+`Base` (3:26) once, then `Left` (4:3), `Right` (5:3) and `Join` (6:3).
+Under `Base`, follow the citations back to 4:18 and 5:19. The next two
+steps link back to 6:18 and 6:24 in `Join`. The citation of theorem
+`Seed` at 4:24 and unresolved `Missing` at 6:31 remain open.
+
+The query follows explicit citations as far as they resolve to uniquely
+owned steps in the same theorem. Among ready steps the earliest declaration
+comes first. Every citing site within this graph is retained. External,
+unresolved, ambiguous and unknown-owner references stay open. A cycle
+withholds the order. This view cannot establish proof completeness.
