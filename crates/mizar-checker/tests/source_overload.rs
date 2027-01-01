@@ -22,6 +22,12 @@ use mizar_syntax::{SurfaceNodeId, SurfaceNodeKind};
 use std::collections::BTreeMap;
 use support::{SourceFixture, ordinary_overloads, single_ordinary, source_view, template_overload};
 
+impl SourceFixture {
+    fn parse_with_context(source_text: &str, module_name: &str, bind_disk: bool) -> Self {
+        Self::parse_inner(source_text, module_name, bind_disk).0
+    }
+}
+
 fn checked_site(
     fixture: &SourceFixture,
     kind: SurfaceNodeKind,

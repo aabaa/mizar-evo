@@ -60,11 +60,11 @@ impl SourceFixture {
         Self::parse_inner(source_text, module_name, false)
     }
 
-    pub fn parse_with_context(source_text: &str, module_name: &str, bind_disk: bool) -> Self {
-        Self::parse_inner(source_text, module_name, bind_disk).0
-    }
-
-    fn parse_inner(source_text: &str, module_name: &str, bind_disk: bool) -> (Self, SourceUnit) {
+    pub(super) fn parse_inner(
+        source_text: &str,
+        module_name: &str,
+        bind_disk: bool,
+    ) -> (Self, SourceUnit) {
         let id = FIXTURE_ID.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("checker278-{id}"));
         std::fs::create_dir_all(root.join("src")).expect("create parser fixture directory");
