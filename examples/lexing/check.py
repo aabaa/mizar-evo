@@ -50,6 +50,26 @@ class Lexing(unittest.TestCase):
         self.assertEqual(uses.count("    NonAssociative precedence=64"), 1)
         self.assertEqual(uses.count("    Left precedence=80"), 3)
 
+    def test_operator_declaration_visibility(self):
+        report = self.inspect("@222..226")
+        self.assertIn('selected "++" at 222..226 Infix(Left) precedence=80 module=sample.demo boundary=238', report)
+        _, visible = report.split("\nvisible tokens=3\n")
+        visible, hidden = visible.split("\nnot-visible tokens=2\n")
+        self.assertTrue(hidden.endswith("unknown tokens=0\n"))
+        self.assertEqual(re.findall(r"^#.*", visible, re.M), [
+            '#84 306..308 UserSymbol "++"', '#88 311..313 UserSymbol "++"', '#119 408..410 UserSymbol "++"',
+        ])
+        self.assertEqual(re.findall(r"^  InfixExpression (\S+) recovered=false$", visible, re.M),
+                         ["305..311", "305..314", "406..411"])
+        selected = "available Infix(Left) precedence=80 at 222..226"
+        default = "available Infix(NonAssociative) precedence=64 at 94..96"
+        for row in re.split(r"(?m)^#", visible)[1:]:
+            self.assertIn(selected, row)
+            self.assertIn(default, row)
+        self.assertEqual(re.findall(r"^#\d+ (\S+)", hidden, re.M), ["94..96", "202..204"])
+        self.assertNotIn(selected, hidden)
+        self.assertIn(default, hidden)
+
     def test_original_bytes_and_inverse_after_file_changes(self):
         raw = b"\xef\xbb\xbf" + DEMO.replace(b"\n", b"\r\n")
         self.path.write_bytes(raw)

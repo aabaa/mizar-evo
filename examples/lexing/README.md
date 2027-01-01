@@ -11,6 +11,7 @@ cargo run --locked -p mizar-frontend --example explain_lexing -- lexing examples
 #84
 222..226
 =++
+@222..226
 ?inspect
 EOF_QUERIES
 ```
@@ -22,6 +23,7 @@ EOF_QUERIES
 | `#84` | Return to line 13 and the exact range of `++`. Follow any non-empty child range in the output with another byte query; zero-width recovery nodes are not byte-query targets. |
 | `222..226` | Follow the `available Infix(Left)` entry back to the quoted spelling. Here the final token is a string inside an operator declaration. |
 | `=++` | Compare the declaration pattern, the earlier non-associative use at precedence 64 and later left-associative uses at 80. |
+| `@222..226` | Select the quoted `"++"` declaration. Tokens `#84`, `#88` and `#119` see both its left-associative metadata and the default. Tokens `#21` and `#54` precede its activation. |
 | `?inspect` | The text exists in a comment and has no final token. A missing literal reports `no source match`. |
 
 Pass the package name and an import-free UTF-8 file under its `src/` directory.
@@ -46,6 +48,14 @@ preprocessed text, where removing comments can shift offsets.
   Missing metadata is reported separately. The `parser input` rows show all
   fixities passed to the parser, including defaults. `available` gives the
   metadata visible for that spelling at this token, with declaration ranges.
+- For `@START..END`, copy the exact original range from one local `operator`
+  row. A missing or ambiguous range or missing metadata rejects the query.
+  Visibility requires the same declaration span, activation point, module,
+  spelling, fixity (including associativity) and precedence at the final token.
+  Each group lists tokens in source order. `not-visible` has the same spelling
+  without that candidate. `unknown` means the token lacks a direct inverse to
+  lexical bytes. Comments, string literals and longer tokens like `++~` do
+  not count as occurrences of `++`.
 - Grammar parents and ordered children come from the parser's surface tree.
   A dangling operator can survive as a token without a direct grammar parent.
   Read diagnostics alongside the tree, including recovery children. These

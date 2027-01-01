@@ -10,7 +10,10 @@ use mizar_frontend::{
     source::{register_source_unit, source_unit_from_loaded},
     span_bridge::{LexerByteSpan, SpanBridge, SpanBridgeError},
 };
-use mizar_lexer::{SourcePreprocessMapSegment, module_source_name_from_path};
+use mizar_lexer::{
+    ActiveOperatorMetadata, LocalOperatorDeclaration, SourcePreprocessMapSegment,
+    module_source_name_from_path,
+};
 use mizar_session::{
     DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath, PackageId,
     SessionIdAllocator, SnapshotRegistry, SourceInput, SourceOriginInput, SourceRange, TextRange,
@@ -164,19 +167,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     // A collected declaration may have no active functor of the required arity.
     let metadata = env.visible_operator_metadata_at(usize::MAX, locals);
+    let matches = |d: &LocalOperatorDeclaration, m: &ActiveOperatorMetadata| {
+        m.declared_at == d.declared_at
+            && Some(m.operator) == d.operator
+            && m.spelling == d.spelling
+            && m.activation_start == d.activation_start
+            && m.source_module == d.source_module
+    };
+    let mut operators = Vec::new();
     for d in &locals.operator_declarations {
         let at = declaration(d.declared_at.into())?;
+        operators.push((at.clone(), d));
         let Some(op) = d.operator else {
             emit!("operator {:?} at {at} missing metadata", d.spelling);
             continue;
         };
-        let listed = metadata.iter().any(|m| {
-            m.declared_at == d.declared_at
-                && m.operator == op
-                && m.spelling == d.spelling
-                && m.activation_start == d.activation_start
-                && m.source_module == d.source_module
-        });
+        let listed = metadata.iter().any(|m| matches(d, m));
         let from = point(activation(d.activation_start)?)?;
         emit!(
             "operator {:?} at {at} {:?} precedence={} boundary={from} listed={listed}",
@@ -222,12 +228,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(|t| original(t.span.start, t.span.end))
         .collect::<Result<Vec<_>, _>>()?;
     let segments = &pre.source_map.preprocess_map.segments;
-    let explain = |i: usize| -> Result<(), Box<dyn Error>> {
+    let token_metadata = |i: usize| {
         let token = &tokens[i];
         let span = token.span;
-        let TextRange { start, end } = ranges[i];
-        emit!("#{i} {start}..{end} {:?} {:?}", token.kind, token.text);
-
         // Only unchanged segments support a direct inverse into lexical coordinates.
         let offset = segments.iter().find_map(|segment| match segment {
             SourcePreprocessMapSegment::Original { lexical, source }
@@ -237,7 +240,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             _ => None,
         });
-        if let Some(pos) = offset {
+        offset.map(|pos| (pos, env.operator_metadata_at(&token.text, pos, locals)))
+    };
+    let explain_token = |i: usize,
+                         metadata: Option<(usize, Vec<ActiveOperatorMetadata>)>|
+     -> Result<(), Box<dyn Error>> {
+        let token = &tokens[i];
+        let span = token.span;
+        let TextRange { start, end } = ranges[i];
+        emit!("#{i} {start}..{end} {:?} {:?}", token.kind, token.text);
+        if let Some((pos, available)) = metadata {
             let visible = env.user_symbols_at(&token.text, pos, locals);
             let symbols: Vec<_> = visible.iter().map(|c| c.symbol_id.as_str()).collect();
             let mode = stream.parser_lexing_plan.context_at(pos).mode();
@@ -245,7 +257,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .scope_view()
                 .binding_overrides_symbol(&token.text, span.start);
             emit!("  lexical={pos} {mode:?} visible={symbols:?} binding={bound}");
-            for m in env.operator_metadata_at(&token.text, pos, locals) {
+            for m in available {
                 let at = declaration(m.declared_at.into())?;
                 let op = m.operator;
                 emit!(
@@ -300,6 +312,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok(())
     };
 
+    let explain = |i| explain_token(i, token_metadata(i));
+
     // Normal tokens have ordered ends. Keep overlap searches valid during recovery.
     let ordered_ends = ranges.is_sorted_by_key(|r| r.end);
     let show_range = |a, b| -> Result<(), Box<dyn Error>> {
@@ -322,7 +336,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Ok(())
     };
-    const QUERIES: &str = "*, #INDEX, START..END, ?SOURCE or =SPELLING";
+    const QUERIES: &str = "*, #INDEX, START..END, ?SOURCE, =SPELLING or @START..END";
     let show = |q: &str| -> Result<(), Box<dyn Error>> {
         if q == "*" {
             for i in 0..tokens.len() {
@@ -354,6 +368,48 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             for i in hits {
                 explain(i)?;
+            }
+        } else if let Some(at) = q.strip_prefix('@') {
+            let mut hits = operators.iter().filter(|(range, _)| range == at);
+            let &(_, d) = hits
+                .next()
+                .ok_or("expected an exact local operator range")?;
+            if hits.next().is_some() {
+                return Err("ambiguous local operator range".into());
+            }
+            let op = d.operator.ok_or("missing operator metadata")?;
+            emit!(
+                "selected {:?} at {at} {:?} precedence={} module={} boundary={}",
+                d.spelling,
+                op.fixity,
+                op.precedence,
+                d.source_module.as_str(),
+                point(activation(d.activation_start)?)?
+            );
+            let mut visible = Vec::new();
+            let mut hidden = Vec::new();
+            let mut unknown = Vec::new();
+            for (i, token) in tokens.iter().enumerate() {
+                if token.kind == TokenKind::StringLiteral || *token.text != d.spelling {
+                    continue;
+                }
+                let metadata = token_metadata(i);
+                let group = match &metadata {
+                    None => &mut unknown,
+                    Some((_, rows)) if rows.iter().any(|m| matches(d, m)) => &mut visible,
+                    Some(_) => &mut hidden,
+                };
+                group.push((i, metadata));
+            }
+            for (label, group) in [
+                ("visible", visible),
+                ("not-visible", hidden),
+                ("unknown", unknown),
+            ] {
+                emit!("{label} tokens={}", group.len());
+                for (i, metadata) in group {
+                    explain_token(i, metadata)?;
+                }
             }
         } else if let Some((a, b)) = q.split_once("..") {
             show_range(a.parse()?, b.parse()?)?;
