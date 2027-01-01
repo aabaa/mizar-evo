@@ -36,6 +36,19 @@ sources, modules[].module. A re-export shares the import's single edge.
 capture, even on policy failure. Keep the original exit status. This query
 doesn't check policy or use optional footprints (null means unavailable).
 
+To compare two independently saved complete deps or deps-check reports,
+copy distinct full non-core keys for the root and target from both graphs.
+
+    python3 examples/analysis_consumers.py --compare-reachability before.json after.json "$root" "$target"
+
+The scope and selected module keys must match. A missing endpoint makes
+the comparison unknown. For each reachable side, follow one shortest path
+of saved edges, breaking ties by module path then full key. For example,
+in the narrow-import lesson's two --all graphs, course.intro reaches
+reader.sets via reader.collection only before the edit. Both graphs still
+contain reader.sets. The comparison says nothing about actual use, policy,
+the cause of a change or whether an import can be removed safely.
+
 With --entries, supply two or more distinct non-core keys from one graph.
 Use --all or a canonical src/dir/file.miz selector. The JSON partitions
 dependencies by which entries reach them via one or more edges. An entry
@@ -241,10 +254,42 @@ def shortest_steps(report, order, target):
     return distance, steps
 
 
-def show_layers(filename, target):
-    report, selected, order, reachable = read_capture(filename, "layers", [target])
-    nodes, edges = report["nodes"], report["edges"]
-    core, command = nodes["core"], report["command"]
+def compare_reachability(before, after, root, target):
+    if posixpath.samefile(before, after):
+        raise ValueError("expected two independently saved reports")
+    keys = [root, target]
+    left, selected, left_order, _ = read_layer_graph(before, keys)
+    right, other, right_order, _ = read_layer_graph(after, keys)
+    if left["scope"] != right["scope"] or selected != other:
+        raise ValueError("different scopes or selected modules")
+    for key in selected.union(keys):
+        if any(left["nodes"][key][field] != right["nodes"][key][field]
+               for field in ("path", "version", "package")):
+            raise ValueError("inconsistent module identity across reports")
+    if left["graph_id"] == right["graph_id"] and (
+        left["nodes"] != right["nodes"] or left["edges"] != right["edges"]
+    ):
+        raise ValueError("conflicting graphs with the same graph_id")
+
+    result = {"scope": left["scope"], "root": root, "target": target}
+    for side, graph, order in (("before", left, left_order), ("after", right, right_order)):
+        distance, steps = shortest_steps(graph, order, target)
+        path = []
+        if root in distance:
+            source = root
+            while source != target:
+                dest = steps[source][0]
+                path.append({"from": source, "to": dest, "kinds": graph["edges"][source][dest]})
+                source = dest
+        result[side] = {"graph_id": graph["graph_id"], "reachable": root in distance,
+                        "path": path or None}
+    result["changed"] = result["before"]["reachable"] != result["after"]["reachable"]
+    return result
+
+
+def read_layer_graph(filename, keys):
+    report, selected, order, reachable = read_capture(filename, "layers", keys)
+    edges = report["edges"]
     for row in report["violations"]:
         start, end, path = row["source"], row["target"], row["witness"]
         if start not in selected:
@@ -256,6 +301,13 @@ def show_layers(filename, target):
         if (not isinstance(path, list) or len(path) < 2 or path[0] != start
                 or path[-1] != end or any(b not in edges[a] for a, b in zip(path, path[1:]))):
             raise ValueError("inconsistent saved witness")
+    return report, selected, order, reachable
+
+
+def show_layers(filename, target):
+    report, selected, order, reachable = read_layer_graph(filename, [target])
+    nodes, edges = report["nodes"], report["edges"]
+    core, command = nodes["core"], report["command"]
 
     # A successful topological pass proves every SCC is a singleton
     # (§12.3.4 rejects cycles). Its order also orders the condensation.
@@ -434,6 +486,9 @@ def policy_index(filename, check):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if len(args) == 5 and args[0] == "--compare-reachability":
+            print(json.dumps(compare_reachability(*args[1:]), indent=2))
+            sys.exit(0)
         if len(args) == 3 and args[0] == "--layers":
             show_layers(args[1], args[2])
             sys.exit(0)
@@ -443,8 +498,9 @@ if __name__ == "__main__":
         if len(args) == 3 and args[1] == "--policy":
             print(json.dumps(policy_index(args[0], args[2]), indent=2, allow_nan=False))
             sys.exit(0)
-        if len(args) != 2 or args[0] in ("--layers", "--entries"):
+        if len(args) != 2 or args[0] in ("--layers", "--entries", "--compare-reachability"):
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
+                     "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
         report, selected, distance, steps = read_graph(filename, target)
