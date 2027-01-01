@@ -62,3 +62,19 @@ owned steps in the same theorem. Among ready steps the earliest declaration
 comes first. Every citing site within this graph is retained. External,
 unresolved, ambiguous and unknown-owner references stay open. A cycle
 withholds the order. This view cannot establish proof completeness.
+
+## Continue from one step to another
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-delta 4:3 6:3
+```
+
+Select the step already read, then the next step in the same theorem.
+For `Left` → `Join`, skip the shared steps `Base` and `Left`. Read `Right`
+before `Join`. To revisit `Base` (3:26), follow its citation at 5:19 in
+`Right`. To revisit `Left` (4:3), follow its citation at 6:18 in `Join`.
+
+Both selections follow resolved explicit local citations transitively.
+The external theorem `Seed` at 4:24 stays open on both sides. Unresolved
+`Missing` at 6:31 stays open on the next side only. These references never
+count as read. A cycle on either side withholds the order.

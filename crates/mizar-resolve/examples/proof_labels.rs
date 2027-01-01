@@ -51,13 +51,23 @@ impl LexicalSummaryProvider for LocalOnly {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1).peekable();
     let file = args.next().ok_or("expected a path to src/<module>.miz")?;
-    let mode = args.next_if(|arg| matches!(arg.as_str(), "--shared" | "--reading-order"));
+    let mode = args.next_if(|arg| {
+        matches!(
+            arg.as_str(),
+            "--shared" | "--reading-order" | "--reading-delta"
+        )
+    });
+    let delta = mode.as_deref() == Some("--reading-delta");
+    if delta && args.len() != 2 {
+        return Err("expected --reading-delta READ_LINE:COLUMN NEXT_LINE:COLUMN".into());
+    }
     if let Some(flag) = &mode
+        && !delta
         && args.len() != 1
     {
         return Err(format!("expected {flag} LINE:COLUMN").into());
     }
-    let reading_order = mode.as_deref() == Some("--reading-order");
+    let reading_order = delta || mode.as_deref() == Some("--reading-order");
     let path = Path::new(&file).canonicalize()?;
     let stem = path
         .file_stem()
@@ -241,6 +251,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let lines = source.source_text.lines().collect::<Vec<_>>();
     let context = |range| lines[position(range).start.line as usize - 1];
+    let mut read = None;
     for selection in args {
         let (line, column) = selection.split_once(':').ok_or("expected LINE:COLUMN")?;
         let point = (line.parse::<u32>()?, column.parse::<u32>()?);
@@ -254,6 +265,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             let line = context(entry.site().range());
             println!("citation {}\n    {line}", citation(entry));
             let Some(label) = target(entry) else {
+                if delta {
+                    return Err("select a resolved local proof step".into());
+                }
                 if reading_order {
                     println!("  open reference, no local starting step");
                 }
@@ -267,6 +281,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             label
         } else {
+            if delta {
+                return Err(format!("{selection} outside collected labels and citations").into());
+            }
             println!("{selection} outside collected labels and citations");
             continue;
         };
@@ -295,7 +312,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .then_some(key)
             };
             let Some(start) = unique_owner(root) else {
-                if reading_order {
+                if reading_order && !delta {
                     println!("  open {} (external or unknown owner)", show(declaration));
                     return Ok(());
                 }
@@ -313,7 +330,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
 
             if reading_order {
-                for entry in unowned {
+                if let Some((theorem, _)) = &read
+                    && *theorem != start.0
+                {
+                    return Err("select two local steps in the same theorem".into());
+                }
+                if delta {
+                    let side = if read.is_none() { "Read" } else { "Next" };
+                    println!("{side} step {}", show(declaration));
+                }
+                for entry in &unowned {
                     if entry.origin().structural_path().first() == Some(&start.0) {
                         println!("  open (unknown owner) {}", citation(entry));
                     }
@@ -367,12 +393,41 @@ fn main() -> Result<(), Box<dyn Error>> {
                     println!("  cycle in resolved citations, no reading order");
                     return Ok(());
                 }
+                for uses in cited_by.values_mut() {
+                    uses.sort_by_key(|(_, site)| site.start);
+                }
+                // Check both full closures for cycles before subtracting the read steps.
+                if delta {
+                    let Some((_, read)) = &read else {
+                        read = Some((start.0, order.into_iter().collect::<BTreeSet<_>>()));
+                        continue;
+                    };
+                    let (shared, additional): (Vec<_>, Vec<_>) =
+                        order.into_iter().partition(|id| read.contains(id));
+                    println!("Shared steps already read ({})", shared.len());
+                    for id in shared {
+                        println!("  {}", show(range(id)));
+                        for &(caller, site) in cited_by.get(&id).into_iter().flatten() {
+                            if !read.contains(&caller) {
+                                println!(
+                                    "    return from {} via {}",
+                                    show(range(caller)),
+                                    show(site)
+                                );
+                            }
+                        }
+                    }
+                    println!("Additional reading order ({})", additional.len());
+                    for id in additional {
+                        println!("  {}", show(range(id)));
+                    }
+                    return Ok(());
+                }
                 println!("Reading order for resolved local citations");
                 for id in order {
                     println!("  {}", show(range(id)));
-                    if let Some(uses) = cited_by.get_mut(&id) {
-                        uses.sort_by_key(|(_, site)| site.start);
-                        for &(caller, site) in uses.iter() {
+                    if let Some(uses) = cited_by.get(&id) {
+                        for &(caller, site) in uses {
                             let at = position(site).start;
                             println!(
                                 "    cited at {}:{} by {}",
