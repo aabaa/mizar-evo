@@ -1,9 +1,12 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --compare BYTE BYTE]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
 //! per offset, with one-based actuals in written order. Ranges are half-open.
 //! A degraded application or selected part yields only a candidate.
+//! Use --adjacent to select the previous and next actuals from each byte
+//! independently. A callee leads to the first actual. Only unambiguous Exact
+//! ranges yield selections. Text between selections is quoted from the original.
 //! Use --compare for two distinct actuals of one unambiguous Exact application.
 //! It lists the inclusive argument interval in API order and links each selected
 //! byte to the written callee, without matching actuals to formal parameters.
@@ -27,9 +30,10 @@ fn span(range: &LoadedToOriginalRange) -> String {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    let adjacent = args.get(1).is_some_and(|flag| flag == "--adjacent");
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
-        [root, byte] if !matches!(byte.as_str(), "--at" | "--compare") => {
+        [root, byte] if !adjacent && !matches!(byte.as_str(), "--at" | "--compare") => {
             (root, Some(byte.parse::<usize>()?), vec![], None)
         }
         [root, flag, left, right] if flag == "--compare" => (
@@ -38,7 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             vec![],
             Some((left.parse::<usize>()?, right.parse::<usize>()?)),
         ),
-        [root, flag, bytes @ ..] if flag == "--at" && !bytes.is_empty() => (
+        [root, flag, bytes @ ..] if (adjacent || flag == "--at") && !bytes.is_empty() => (
             root,
             None,
             bytes
@@ -49,7 +53,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --compare BYTE BYTE]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE]".into(),
             );
         }
     };
@@ -159,6 +163,61 @@ fn main() -> Result<(), Box<dyn Error>> {
             let contains = |range: &LoadedToOriginalRange| {
                 (range.original.start..range.original.end).contains(&position)
             };
+            if adjacent {
+                let mut enclosing = calls.iter().filter(|(_, _, app, ..)| contains(app));
+                let (Some((caller, region, application, callee, actuals, state)), None) =
+                    (enclosing.next(), enclosing.next())
+                else {
+                    println!("  Unresolved: expected exactly one enclosing application");
+                    continue;
+                };
+                println!(
+                    "  {} {region:?} {state:?} application {}",
+                    caller.primary_spelling(),
+                    span(application)
+                );
+                // Slot zero is the callee. Actuals keep their one-based API order.
+                let parts = std::iter::once(callee).chain(actuals);
+                let mut hits = parts.clone().enumerate().filter(|(_, part)| contains(part));
+                let (Some((slot, current)), None) = (hits.next(), hits.next()) else {
+                    println!("  expected exactly one callee or actual");
+                    continue;
+                };
+                if parts
+                    .chain([application])
+                    .any(|part| part.kind != LoadedToOriginalRangeKind::Exact)
+                {
+                    println!("  cannot navigate degraded ranges");
+                    continue;
+                }
+                if slot == 0 {
+                    println!("  callee {}", span(current));
+                } else {
+                    println!("  actual {slot} {}", span(current));
+                }
+                for (direction, index) in [("previous", slot.checked_sub(2)), ("next", Some(slot))]
+                {
+                    let Some(i) = index.filter(|&i| i < actuals.len()) else {
+                        println!("  {direction} none");
+                        continue;
+                    };
+                    let neighbor = &actuals[i];
+                    let (left, right) = if i < slot {
+                        (neighbor, current)
+                    } else {
+                        (current, neighbor)
+                    };
+                    let start = left.original.end;
+                    let end = right.original.start;
+                    let between = original.get(start..end).ok_or("invalid argument gap")?;
+                    println!(
+                        "  {direction} actual {} {} between {start}..{end} {between:?}",
+                        i + 1,
+                        span(neighbor)
+                    );
+                }
+                continue;
+            }
             for (caller, region, application, callee, args, state) in &calls {
                 if !contains(application) {
                     continue;
