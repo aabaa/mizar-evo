@@ -15,23 +15,30 @@ use std::{collections::BTreeMap, error::Error, fmt::Write, fs, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let root = Path::new(root).canonicalize()?;
-    let (use_at, refs_at, compare) = match query {
-        [] => (None, None, None),
-        [action, byte] if action == "use" => (Some(byte.parse::<usize>()?), None, None),
+    let (use_at, refs_at, ranges, pick) = match query {
+        [] => (None, None, vec![], None),
+        [action, byte] if action == "use" => (Some(byte.parse::<usize>()?), None, vec![], None),
         [action, file, byte] if action == "refs" => (
             None,
             Some((root.join(file).canonicalize()?, byte.parse::<usize>()?)),
+            vec![],
             None,
         ),
+        [action, a, b, rest @ ..] if action == "trace" && rest.len() <= 1 => {
+            let range = a.parse::<usize>()?..b.parse()?;
+            let pick = rest.first().map(|byte| byte.parse::<usize>()).transpose()?;
+            (None, None, vec![range], pick)
+        }
         [action, a, b, c, d] if action == "compare" => (
             None,
             None,
-            Some([a.parse::<usize>()?..b.parse()?, c.parse()?..d.parse()?]),
+            vec![a.parse::<usize>()?..b.parse()?, c.parse()?..d.parse()?],
+            None,
         ),
         _ => return Err(usage.into()),
     };
@@ -125,7 +132,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut report = String::new();
     let mut boundaries = String::new();
     let mut builtins = String::new();
-    if let Some([left, right]) = &compare {
+    let exact = !ranges.is_empty();
+    let trace = ranges.len() == 1;
+    if exact {
         let original = if source.loading_map.is_some() {
             graph
                 .source_comments(&entry)
@@ -134,24 +143,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             &source.source_text
         };
-        if left == right
-            || [left, right]
-                .iter()
-                .any(|r| r.is_empty() || original.get(r.start..r.end).is_none())
-        {
-            return Err("expected distinct nonempty original UTF-8 byte ranges".into());
+        let invalid = ranges
+            .iter()
+            .any(|r| r.is_empty() || original.get(r.clone()).is_none());
+        if let [range] = ranges.as_slice() {
+            if invalid || pick.is_some_and(|p| p >= original.len() || !original.is_char_boundary(p))
+            {
+                return Err(
+                    "expected a nonempty original UTF-8 range and an optional entry byte".into(),
+                );
+            }
+            writeln!(report, "range [{}..{})", range.start, range.end)?;
+        } else if let [left, right] = ranges.as_slice() {
+            if invalid || left == right {
+                return Err("expected distinct nonempty original UTF-8 byte ranges".into());
+            }
+            writeln!(
+                report,
+                "left [{}..{}) | right [{}..{})",
+                left.start, left.end, right.start, right.end
+            )?;
         }
-        writeln!(
-            report,
-            "left [{}..{}) | right [{}..{})",
-            left.start, left.end, right.start, right.end
-        )?;
     }
     // A call and a citation can have different spellings and the same SymbolId.
     let mut owners = BTreeMap::new();
     for (id, row) in checked.iter() {
         let site = row.site();
-        let (at, bytes) = location(&root, source, site.range(), compare.is_some())?;
+        let (at, bytes) = location(&root, source, site.range(), exact)?;
         if use_at.is_some_and(|offset| !bytes.contains(&offset)) {
             continue;
         }
@@ -162,16 +180,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         let line = format!("#{} {at} {text:?}", id.index());
         let mut full = [false; 2];
         let mut partial = Vec::new();
-        if let Some(ranges) = &compare {
-            for (i, range) in ranges.iter().enumerate() {
-                if range.start <= bytes.start && bytes.end <= range.end {
-                    full[i] = true;
-                } else if range.start < bytes.end && bytes.start < range.end {
-                    partial.push(["left", "right"][i]);
-                }
+        for (i, range) in ranges.iter().enumerate() {
+            if range.start <= bytes.start && bytes.end <= range.end {
+                full[i] = true;
+            } else if range.start < bytes.end && bytes.start < range.end {
+                partial.push(if trace { "range" } else { ["left", "right"][i] });
             }
         }
         let side = match full {
+            [true, false] if trace => "inside ",
             [true, true] => "both ",
             [true, false] => "left ",
             [false, true] => "right ",
@@ -179,19 +196,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         match row.resolution() {
             NameResolution::Resolved(target) => {
+                let hit = pick.is_some_and(|p| bytes.contains(&p));
                 owners
                     .entry(target.symbol())
                     .or_insert_with(Vec::new)
-                    .push((id.index(), line, full, side, partial));
+                    .push((id.index(), line, full, side, partial, hit));
             }
             NameResolution::ResolvedBuiltin(target) if refs_at.is_none() => {
-                let dest = if compare.is_some() {
-                    &mut builtins
-                } else {
-                    &mut report
-                };
+                let dest = if exact { &mut builtins } else { &mut report };
                 let name = target.spelling();
-                if compare.is_none() || !side.is_empty() {
+                if !exact || !side.is_empty() {
                     writeln!(dest, "{side}{line} -> builtin {name} (no source)")?;
                 }
                 for side in partial {
@@ -202,7 +216,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             _ => return Err("unsupported reference result".into()),
         }
     }
-    let mut compared = 0;
+    let mut groups = 0;
+    let mut selected = false;
     for (symbol, uses) in owners {
         let (owner, env) = graph.source(symbol.module()).ok_or("missing owner")?;
         let decl = owner
@@ -213,7 +228,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err("missing declaration range".into());
         };
         let owner = owner.source_context().ok_or("missing owner source")?;
-        let (at, bytes) = location(&root, owner, *range, compare.is_some())?;
+        let (at, bytes) = location(&root, owner, *range, exact)?;
         if let Some((file, offset)) = &refs_at
             && (!bytes.contains(offset) || owner.file_path != *file)
         {
@@ -232,13 +247,54 @@ fn main() -> Result<(), Box<dyn Error>> {
             symbol.module().path().as_str(),
             info.primary_spelling()
         );
+        if trace {
+            let mut inside = Vec::new();
+            let mut outside = Vec::new();
+            let mut hits = Vec::new();
+            for (index, line, full, _, partial, hit) in uses {
+                if !partial.is_empty() {
+                    writeln!(boundaries, "partial range {line} -> {name} {at}")?;
+                    continue;
+                }
+                if hit {
+                    hits.push(format!("#{index}"));
+                }
+                if full[0] {
+                    inside.push(line);
+                } else {
+                    outside.push(line);
+                }
+            }
+            if inside.is_empty() {
+                continue;
+            }
+            groups += 1;
+            if let Some(byte) = pick
+                && !outside.is_empty()
+                && !hits.is_empty()
+            {
+                selected = true;
+                write!(report, "Selected at byte {byte} via {} | ", hits.join(", "))?;
+            }
+            writeln!(report, "{:?} {name} {at}", info.kind())?;
+            for line in inside {
+                writeln!(report, "  inside {line}")?;
+            }
+            if outside.is_empty() {
+                writeln!(report, "  no outside checked use")?;
+            }
+            for line in outside {
+                writeln!(report, "  outside {line}")?;
+            }
+            continue;
+        }
         let mut ids = Vec::new();
         let mut sides = [false; 2];
-        for (index, line, full, side, partial) in uses {
+        for (index, line, full, side, partial, _) in uses {
             for edge in partial {
                 writeln!(boundaries, "partial {edge} {line} -> {name} {at}")?;
             }
-            if compare.is_some() && full == [false; 2] {
+            if exact && full == [false; 2] {
                 continue;
             }
             sides[0] |= full[0];
@@ -246,14 +302,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             writeln!(report, "{side}{line} -> {name}")?;
             ids.push(format!("#{index}"));
         }
-        if compare.is_some() {
+        if exact {
             let class = match sides {
                 [true, true] => "shared",
                 [true, false] => "left only",
                 [false, true] => "right only",
                 _ => continue,
             };
-            compared += 1;
+            groups += 1;
             write!(report, "{class} | ")?;
         }
         writeln!(
@@ -263,10 +319,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             ids.join(", ")
         )?;
     }
-    if compare.is_some() {
+    if let Some(byte) = pick
+        && !selected
+    {
         writeln!(
             report,
-            "{compared} source owners\nPartial overlaps (excluded)\n{boundaries}Builtins (no source owner)\n{builtins}"
+            "No symbol used both inside and outside matches byte {byte}."
+        )?;
+    }
+    if exact {
+        writeln!(
+            report,
+            "{groups} source owners\nPartial overlaps (excluded)\n{boundaries}Builtins (no source owner)\n{builtins}"
         )?;
     }
     if !graph.documentation_current(snapshot.id) {
