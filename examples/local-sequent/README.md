@@ -74,6 +74,44 @@ exact ranges in the same original source. It covers only recorded written
 uses and cannot establish a complete free-variable list or whether a
 fragment can safely move. It makes no edits.
 
+## Compare a proposed selection with each `Inner`
+
+Byte 59 selects a written use in the definition. Byte 177 selects the
+theorem's declaration. Compare both with one list of candidate positions
+in the same check.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-selection 59,177 230 17..22 58 59 253..256 115..131 0
+```
+
+Use one byte or comma-separated bytes before the candidate list. For each
+selection, read the `included` and `missing` rows together to get the
+declaration and every recorded written use in original source order.
+`mixed` marks a proposed site with a different binding ID.
+
+```text
+selection at 59 for binding #0
+  included #0 Inner declaration [17, 22)
+  included #0 Inner written use [57, 62)
+  missing #0 Inner written use [115, 120)
+  mixed #3 Inner written use [229, 234)
+  excluded guard #0 [17, 22)
+selection at 177 for binding #3
+  mixed #0 Inner declaration [17, 22)
+  mixed #0 Inner written use [57, 62)
+  missing #3 Inner declaration [175, 180)
+  included #3 Inner written use [229, 234)
+  missing #3 Inner written use [253, 258)
+  excluded guard #3 [175, 180)
+```
+
+Each byte must start a UTF-8 character. Bytes 58 and 59 count once because
+they identify the same use. A candidate `START..END` must match one whole
+site exactly. The report lists the partial `253..256`, the two matches for
+`115..131` and the gap at byte 0 separately. None counts toward the proposal.
+Ambiguous selections yield no binding choice. Guards never count as written
+uses. The reader makes no edits and cannot determine whether a rename is safe.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
