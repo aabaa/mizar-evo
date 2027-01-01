@@ -62,7 +62,12 @@ pub fn source_documentation(
         "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<h1>{title}</h1>\n<p>Public source declarations · Verification: unknown · Used by: unavailable</p>\n<nav><ul>\n"
     );
     let mut body = String::new();
-    let mut pending_links = Vec::new();
+    enum Pending<T> {
+        Next(String),
+        References(Vec<T>),
+        External(String),
+    }
+    let mut pending_links = Vec::<(usize, Pending<_>)>::new();
     let mut declarations = BTreeMap::new();
     let mut by_kind = BTreeMap::<_, String>::new();
     let mut external_modules = BTreeMap::new();
@@ -91,7 +96,7 @@ pub fn source_documentation(
         writeln!(body, "<section id=\"{module}\"><h2>{module}</h2>").unwrap();
         let api_start = body.len();
         let first_link = pending_links.len();
-        let mut module_kinds = BTreeMap::<_, String>::new();
+        let mut module_kinds = BTreeMap::<_, (String, Option<(String, usize)>)>::new();
         let exports = graph
             .public_inventory()
             .ok_or("incomplete public source inventory")?;
@@ -306,6 +311,9 @@ pub fn source_documentation(
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
+            if from.is_none() {
+                write!(navigation, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>").unwrap();
+            }
             let mut external_anchor = None;
             let mut api_row = None;
             if from.is_none() || id.package() != graph.entry().package() {
@@ -327,7 +335,7 @@ pub fn source_documentation(
                     .unwrap();
                     // Only the root package has module sections on this page.
                     if from.is_none() {
-                        let row = module_kinds.entry(kind.clone()).or_default();
+                        let (row, last) = module_kinds.entry(kind.clone()).or_default();
                         write!(
                             row,
                             "<li><a\n  aria-label=\"{kind} {label} in {module}\"\n  href=\"#{anchor}\">{label}</a>"
@@ -339,6 +347,18 @@ pub fn source_documentation(
                             " · <a\n  aria-label=\"Owning module {module}\"\n  href=\"{href}\">Module {module}</a>"
                         )
                         .unwrap();
+                        // Only distinct original rows reach this group. Fill the
+                        // preceding detail's forward link when its successor exists.
+                        if let Some((previous, slot)) =
+                            last.replace((anchor.clone(), pending_links.len()))
+                        {
+                            write!(navigation, " · <a href=\"#{previous}\">Previous {kind}</a>")
+                                .unwrap();
+                            pending_links[slot].1 =
+                                Pending::Next(format!(" · <a href=\"#{anchor}\">Next {kind}</a>"));
+                        }
+                        pending_links
+                            .push((body.len() + navigation.len(), Pending::Next(String::new())));
                     } else {
                         let (_, items) = external_modules
                             .entry(target.clone())
@@ -408,7 +428,11 @@ pub fn source_documentation(
                 writeln!(body, "<p>Imported <a href=\"{link}\">{heading}</a> from {from}<br><code>{signature}</code> · Source: {path}:{line}</p>").unwrap();
                 body.push_str(&navigation);
             } else {
-                writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
+                writeln!(
+                    body,
+                    "{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>"
+                )
+                .unwrap();
             }
             let mut note = " · No description block on this page (source comment unknown)";
             if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
@@ -430,16 +454,16 @@ pub fn source_documentation(
                     ""
                 };
                 if !targets.is_empty() {
-                    pending_links.push((body.len(), targets, None));
+                    pending_links.push((body.len(), Pending::References(targets)));
                 }
             }
-            if let Some(row) = api_row {
+            if let Some(row) = &mut api_row {
                 writeln!(row, "{note}</li>").unwrap();
             }
-            if !navigation.is_empty() {
+            if api_row.is_some() || external_anchor.is_some() {
                 body.push_str("</div>\n");
-                if external_anchor.is_some() {
-                    pending_links.push((body.len(), Vec::new(), external_anchor));
+                if let Some(anchor) = external_anchor {
+                    pending_links.push((body.len(), Pending::External(anchor)));
                 }
             }
         }
@@ -447,7 +471,7 @@ pub fn source_documentation(
         if module_kinds.is_empty() {
             api.push_str("<p>No public declarations in this module.</p>\n");
         }
-        for (kind, links) in module_kinds {
+        for (kind, (links, _)) in module_kinds {
             writeln!(api, "<h4>{kind}</h4>\n<ul>\n{links}</ul>").unwrap();
         }
         api.push_str("</nav>\n");
@@ -569,19 +593,26 @@ pub fn source_documentation(
     page.push_str("</ul>\n");
     // Later modules can supply both comment destinations and additional import paths.
     let mut start = 0;
-    for (end, targets, external) in pending_links {
+    for (end, pending) in pending_links {
         page.push_str(&body[start..end]);
         start = end;
-        if let Some(anchor) = external {
-            if let Some(items) = workspace_paths.get(&anchor) {
-                writeln!(
-                    page,
-                    "<nav aria-label=\"Import paths in this workspace\"><p>Import paths in this workspace</p><ul>{items}</ul></nav>"
-                )
-                .unwrap();
+        let targets = match pending {
+            Pending::References(targets) => targets,
+            Pending::Next(link) => {
+                page.push_str(&link);
+                continue;
             }
-            continue;
-        }
+            Pending::External(anchor) => {
+                if let Some(items) = workspace_paths.get(&anchor) {
+                    writeln!(
+                        page,
+                        "<nav aria-label=\"Import paths in this workspace\"><p>Import paths in this workspace</p><ul>{items}</ul></nav>"
+                    )
+                    .unwrap();
+                }
+                continue;
+            }
+        };
         let mut items = String::new();
         for (name, origin) in targets {
             if let Some((_, anchor, description)) = declarations.get(&origin) {

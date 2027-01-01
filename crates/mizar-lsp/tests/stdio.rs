@@ -2881,6 +2881,96 @@ fn offline_doc_marks_only_local_api_rows_without_displayed_descriptions() {
 }
 
 #[test]
+fn offline_doc_links_adjacent_public_declarations_of_the_same_kind() {
+    let (root, _, _) = comment_workspace();
+    let main = "\u{feff}import shelf.front as Map;\r\n\
+                public theorem Zenith: 0 = 0 by Map.North;\r\n\
+                ::: Hidden transit\r\n\
+                private theorem Meridian: 0 = 0 by Zenith;\r\n\
+                public lemma Arc: 0 = 0 by Meridian;\r\n\
+                ::: Compare [zenith](Zenith).\r\n\
+                public theorem Apex: 0 = 0 by Arc;\r\n\
+                public theorem Horizon: 0 = 0 by Apex;\r\n";
+    fs::write(root.join("src/main.miz"), main).unwrap();
+    fs::write(
+        root.join("src/outer.miz"),
+        "public theorem Apex: 1 = 1 proof thus 1 = 1; end;\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mizar"))
+        .current_dir(&root)
+        .args(["doc", "--locked", "--offline"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let page = fs::read_to_string(root.join("docs/index.html")).unwrap();
+    println!("{page}");
+    assert_eq!(page.matches(">Previous ").count(), 2);
+    assert_eq!(page.matches(">Next ").count(), 2);
+    for (module, kind, expected) in [
+        (
+            "main",
+            "theorem",
+            &[("Zenith", 2), ("Apex", 7), ("Horizon", 8)][..],
+        ),
+        ("main", "lemma", &[("Arc", 5)][..]),
+        ("outer", "theorem", &[("Apex", 1)][..]),
+    ] {
+        let (_, section) = page
+            .split_once(&format!("<section id=\"{module}\">"))
+            .unwrap();
+        let (section, _) = section.split_once("</section>").unwrap();
+        let (api, details) = section.split_once("</nav>").unwrap();
+        assert!(api.contains(&format!("aria-label=\"Public API of {module}\"")));
+        let (_, group) = api.split_once(&format!("<h4>{kind}</h4>")).unwrap();
+        let (group, _) = group.split_once("</ul>").unwrap();
+        let anchors: Vec<_> = group
+            .split("href=\"#")
+            .skip(1)
+            .map(|row| row.split_once('"').unwrap().0)
+            .collect();
+        assert_eq!(anchors.len(), expected.len());
+        for (name, line) in expected {
+            let (_, row) = group
+                .split_once(&format!(
+                    "aria-label=\"{kind} {name} in {module}\"\n  href=\"#"
+                ))
+                .unwrap();
+            let (anchor, _) = row.split_once('"').unwrap();
+            let i = anchors.iter().position(|&id| id == anchor).unwrap();
+            assert_eq!(page.matches(&format!("id=\"{anchor}\"")).count(), 1);
+            let (_, detail) = details
+                .split_once(&format!("<div id=\"{anchor}\">"))
+                .unwrap();
+            let (article, _) = detail.split_once("</article>").unwrap();
+            assert!(article.contains(&format!("<h3>{kind} {name}</h3>")));
+            assert!(article.contains(&format!(
+                "href=\"../src/{module}.miz\">Source: src/{module}.miz:{line}</a>"
+            )));
+            let (_, nav) = article.split_once("<nav>").unwrap();
+            let (nav, _) = nav.split_once("</nav>").unwrap();
+            assert!(nav.contains(&format!("href=\"#index-{anchor}\">Declaration index</a>")));
+            assert!(nav.contains(&format!("href=\"#{module}\">Module {module}</a>")));
+            for (direction, neighbor) in [
+                ("Previous", anchors[..i].last()),
+                ("Next", anchors.get(i + 1)),
+            ] {
+                if let Some(id) = neighbor {
+                    assert_ne!(*id, anchor);
+                    assert!(nav.contains(&format!("href=\"#{id}\">{direction} {kind}</a>")));
+                } else {
+                    assert!(!nav.contains(direction));
+                }
+            }
+        }
+    }
+    for hidden in ["Meridian", "Hidden transit", "proof", "<script"] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn offline_doc_navigates_external_originals_and_workspace_paths() {
     let root = std::env::temp_dir().join(format!("mizar-doc-canal-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
