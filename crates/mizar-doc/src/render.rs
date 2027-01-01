@@ -300,7 +300,7 @@ pub fn source_documentation(
             // Local and replayed symbols have different opaque IDs. Within this
             // snapshot the owning module and original shell identify the declaration.
             let mut navigation = String::new();
-            let mut external_anchor = None;
+            let mut detail = None;
             if from.is_none() || id.package() != graph.entry().package() {
                 let (target, display) = match &from {
                     Some((target, display)) => (*target, display.clone()),
@@ -336,7 +336,6 @@ pub fn source_documentation(
                             .or_insert_with(|| (display.clone(), String::new()));
                         writeln!(items, "<li><a href=\"#{anchor}\">{kind} {label}</a></li>")
                             .unwrap();
-                        external_anchor = Some(anchor.clone());
                     }
                     navigation.push_str("</nav>");
                     // The shell can include a proof. Only reproduce the public signature's
@@ -392,6 +391,7 @@ pub fn source_documentation(
                         "<li><a href=\"#index-{anchor}\">{label} · {scope} · {display}</a></li>"
                     )
                     .unwrap();
+                    detail = Some(entry.key().clone());
                     entry.insert((name, anchor, description));
                 }
             }
@@ -401,11 +401,11 @@ pub fn source_documentation(
             } else {
                 writeln!(body, "<article data-start=\"{start}\" data-end=\"{end}\"><h3>{heading}</h3><pre><code>{signature}</code></pre>{navigation}<a href=\"{link}\">Source: {path}:{line}</a></article>").unwrap();
             }
+            let mut targets = Vec::new();
             if matches!(item.declaration_kind.as_str(), "theorem" | "lemma")
                 && let Some(lines) = crate::comments::source_lines(graph, &id, loaded)
             {
                 let block = MarkdownBlock::from_source_lines(lines);
-                let mut targets = Vec::new();
                 let html = block
                     .source_preview(|name| {
                         let (href, origin) = links.get(&(id.clone(), name.to_owned()))?.as_ref()?;
@@ -414,15 +414,9 @@ pub fn source_documentation(
                     })
                     .map_err(|_| "invalid source comment")?;
                 writeln!(body, "<blockquote>{html}</blockquote>").unwrap();
-                if !targets.is_empty() {
-                    pending_links.push((body.len(), targets, None));
-                }
             }
-            if !navigation.is_empty() {
-                body.push_str("</div>\n");
-                if external_anchor.is_some() {
-                    pending_links.push((body.len(), Vec::new(), external_anchor));
-                }
+            if detail.is_some() || !targets.is_empty() {
+                pending_links.push((body.len(), targets, detail));
             }
         }
         let mut api = format!("<nav aria-label=\"Public API of {module}\"><h3>Public API</h3>\n");
@@ -549,24 +543,23 @@ pub fn source_documentation(
         page.push_str("</li>\n");
     }
     page.push_str("</ul>\n");
-    // Later modules can supply both comment destinations and additional import paths.
-    let mut start = 0;
-    for (end, targets, external) in pending_links {
-        page.push_str(&body[start..end]);
-        start = end;
-        if let Some(anchor) = external {
-            if let Some(items) = workspace_paths.get(&anchor) {
-                writeln!(
-                    page,
-                    "<nav aria-label=\"Import paths in this workspace\"><p>Import paths in this workspace</p><ul>{items}</ul></nav>"
-                )
-                .unwrap();
+    // Reverse resolved occurrences only from the original detail. Replayed rows
+    // keep their forward links, but cannot speak for the owner's description.
+    let mut mentions = BTreeMap::<_, BTreeSet<_>>::new();
+    for (_, targets, detail) in &pending_links {
+        if let Some(source) = detail {
+            for (_, target) in targets {
+                mentions.entry(target).or_default().insert(source);
             }
-            continue;
         }
+    }
+    let mut start = 0;
+    for (end, targets, detail) in &pending_links {
+        page.push_str(&body[start..*end]);
+        start = *end;
         let mut items = String::new();
         for (name, origin) in targets {
-            if let Some((_, anchor, description)) = declarations.get(&origin) {
+            if let Some((_, anchor, description)) = declarations.get(origin) {
                 writeln!(
                     items,
                     "<li><a\n  aria-label=\"Declaration for {name}\"\n  href=\"#{anchor}\">{name}</a> · {description}</li>"
@@ -576,6 +569,29 @@ pub fn source_documentation(
         }
         if !items.is_empty() {
             writeln!(page, "<nav aria-label=\"Comment references\"><p>Referenced declarations</p><ul>\n{items}</ul></nav>").unwrap();
+        }
+        if let Some(origin) = detail {
+            if let Some(sources) = mentions.get(origin) {
+                page.push_str("<nav aria-label=\"Mentioned in public descriptions\"><p>Mentioned in public descriptions</p>\n");
+                for &source in sources {
+                    let (name, anchor, description) = &declarations[source];
+                    let name = escape(name, true);
+                    writeln!(
+                        page,
+                        "<p><a\n  href=\"#{anchor}\">{name} · {description}</a></p>"
+                    )
+                    .unwrap();
+                }
+                page.push_str("</nav>\n");
+            }
+            page.push_str("</div>\n");
+            if let Some(items) = workspace_paths.get(&declarations[origin].1) {
+                writeln!(
+                    page,
+                    "<nav aria-label=\"Import paths in this workspace\"><p>Import paths in this workspace</p><ul>{items}</ul></nav>"
+                )
+                .unwrap();
+            }
         }
     }
     page.push_str(&body[start..]);
