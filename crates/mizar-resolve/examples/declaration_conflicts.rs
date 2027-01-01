@@ -2,6 +2,9 @@
 //! cargo run -p mizar-resolve --example declaration_conflicts -- studio crates/mizar-resolve/examples/conflicts src/optics/lenses.miz 81 229
 //! Supply the local package ID, package root, package-relative path and zero-based original
 //! byte offsets. Select inside a declaration, including at its first byte. Ranges are half-open.
+//! Prefix the offsets with --others (e.g. --others 69 335 145) to jump from every
+//! candidate covering each byte to the other declarations in each of its diagnostics.
+//! Use a destination's first byte to follow it back. Spelling alone gives no destination.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -60,11 +63,15 @@ impl LexicalSummaryProvider for LocalOnly {
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
-        return Err("expected PACKAGE ROOT src/PATH.miz (BYTE ... | --queue)".into());
+        return Err("expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue)".into());
+    };
+    let (others, offsets) = match offsets {
+        [flag, rest @ ..] if flag == "--others" => (true, rest),
+        _ => (false, offsets),
     };
     let offsets = match offsets {
-        [] => return Err("select at least one original byte offset or --queue".into()),
-        [mode] if mode == "--queue" => vec![],
+        [] => return Err("select at least one original byte offset".into()),
+        [mode] if !others && mode == "--queue" => vec![],
         _ => offsets
             .iter()
             .map(|s| s.parse())
@@ -72,7 +79,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     print!(
         "{}",
-        inspect(package, Path::new(root), Path::new(file), &offsets)?
+        inspect(package, Path::new(root), Path::new(file), &offsets, others)?
     );
     Ok(())
 }
@@ -82,6 +89,7 @@ fn inspect(
     root: &Path,
     file: &Path,
     offsets: &[usize],
+    others: bool,
 ) -> Result<String, Box<dyn Error>> {
     let root = root.canonicalize()?;
     let normalized_path = normalize_path(&root, file)?;
@@ -221,12 +229,26 @@ fn inspect(
         Ok(primary)
     };
     // Only an explicit --queue reaches here without offsets.
-    if offsets.is_empty() {
+    if offsets.is_empty() || others {
         if !projections.is_empty() {
             return Err("unmatched source projection".into());
         }
+        let write_shell = |report: &mut String, role: &str, id| {
+            let (p, bytes, text) = &rows[id];
+            writeln!(
+                report,
+                "  {role} shell={} kind={:?} spelling={:?} bytes={}..{} source={:?}",
+                p.shell().index(),
+                p.symbol_kind(),
+                p.primary_spelling(),
+                bytes.start,
+                bytes.end,
+                text
+            )
+        };
         let mut diagnostics = BTreeSet::new();
         let mut distinct = BTreeSet::new();
+        let mut memberships: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for diagnostic in conflicts {
             if !diagnostics.insert(diagnostic.id()) {
                 return Err("ambiguous diagnostic identity".into());
@@ -248,6 +270,13 @@ fn inspect(
                 }
                 spellings.insert(p.primary_spelling());
             }
+            let anchor = anchor.ok_or("missing primary candidate")?;
+            if others {
+                for id in candidates {
+                    memberships.entry(id).or_default().push(diagnostic);
+                }
+                continue;
+            }
             writeln!(
                 report,
                 "diagnostic={} {:?} spelling={:?} candidates={}",
@@ -256,29 +285,47 @@ fn inspect(
                 diagnostic.spelling(),
                 candidates.len()
             )?;
-            let mut write_shell = |role: &str, id| {
-                let (p, bytes, text) = &rows[id];
-                writeln!(
-                    report,
-                    "  {role} shell={} kind={:?} spelling={:?} bytes={}..{} source={:?}",
-                    p.shell().index(),
-                    p.symbol_kind(),
-                    p.primary_spelling(),
-                    bytes.start,
-                    bytes.end,
-                    text
-                )
-            };
-            write_shell("primary", anchor.ok_or("missing primary candidate")?)?;
+            write_shell(&mut report, "primary", anchor)?;
             for id in diagnostic.candidates() {
-                write_shell("candidate", id)?;
+                write_shell(&mut report, "candidate", id)?;
             }
             for (id, (p, _, _)) in &rows {
                 if !candidates.contains(id) && spellings.contains(p.primary_spelling()) {
-                    write_shell("same-spelling", id)?;
+                    write_shell(&mut report, "same-spelling", id)?;
                 }
             }
             distinct.extend(candidates);
+        }
+        if others {
+            for offset in offsets {
+                writeln!(report, "byte={offset}")?;
+                let mut found = false;
+                for (&origin, containing) in &memberships {
+                    let (_, bytes, _) = &rows[origin];
+                    if !(bytes.start..bytes.end).contains(offset) {
+                        continue;
+                    }
+                    found = true;
+                    write_shell(&mut report, "origin", origin)?;
+                    for diagnostic in containing {
+                        writeln!(
+                            report,
+                            "    diagnostic={} {:?}",
+                            diagnostic.id().index(),
+                            diagnostic.class()
+                        )?;
+                        for id in diagnostic.candidates() {
+                            if id != origin {
+                                write_shell(&mut report, "    destination", id)?;
+                            }
+                        }
+                    }
+                }
+                if !found {
+                    writeln!(report, "  no conflict candidate")?;
+                }
+            }
+            return Ok(report);
         }
         writeln!(
             report,
@@ -380,7 +427,7 @@ fn follows_only_diagnostic_candidates_from_either_end() {
         "::",
     ]
     .map(|marker| source.find(marker).unwrap());
-    let report = inspect("studio", &root, file, &offsets).unwrap();
+    let report = inspect("studio", &root, file, &offsets, false).unwrap();
     let parts = report.split("\nbyte=").skip(1).collect::<Vec<_>>();
     let [first, last, other, theorem, lemma, attr, ray, outside] = &parts[..] else {
         panic!("{report}");
