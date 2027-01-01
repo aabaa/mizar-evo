@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END...]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -10,6 +10,9 @@
 //! Use --compare for two distinct actuals of one unambiguous Exact application.
 //! It lists the inclusive argument interval in API order and links each selected
 //! byte to the written callee, without matching actuals to formal parameters.
+//! Use --select for nonempty original ranges. In a single Exact application,
+//! quote the complete run of touched actuals, marking cuts and extra outer text.
+//! A selection wholly in a gap touches neither neighbor.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
 use mizar_resolve::{
@@ -31,10 +34,20 @@ fn span(range: &LoadedToOriginalRange) -> String {
 fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let adjacent = args.get(1).is_some_and(|flag| flag == "--adjacent");
+    let mut selections = Vec::new();
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
-        [root, byte] if !adjacent && !matches!(byte.as_str(), "--at" | "--compare") => {
+        [root, byte]
+            if !adjacent && !matches!(byte.as_str(), "--at" | "--compare" | "--select") =>
+        {
             (root, Some(byte.parse::<usize>()?), vec![], None)
+        }
+        [root, flag, ranges @ ..] if flag == "--select" && !ranges.is_empty() => {
+            for range in ranges {
+                let (start, end) = range.split_once("..").ok_or("expected START..END")?;
+                selections.push((start.parse::<usize>()?, end.parse::<usize>()?));
+            }
+            (root, None, vec![], None)
         }
         [root, flag, left, right] if flag == "--compare" => (
             root,
@@ -53,7 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END...]".into(),
             );
         }
     };
@@ -103,6 +116,68 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     if fs::read(&path)? != original.as_bytes() {
         return Err("source changed during inspection".into());
+    }
+    if !selections.is_empty() {
+        println!("{} (original UTF-8 bytes, end exclusive)", path.display());
+        for (start, end) in selections {
+            if start >= end {
+                return Err("expected a nonempty selection".into());
+            }
+            let selected = original.get(start..end).ok_or("invalid original range")?;
+            println!("selection {start}..{end} {selected:?}");
+            let mut enclosing = calls
+                .iter()
+                .filter(|(_, _, app, ..)| app.original.start <= start && end <= app.original.end);
+            let (Some((caller, region, application, callee, actuals, state)), None) =
+                (enclosing.next(), enclosing.next())
+            else {
+                println!("  Unresolved: expected exactly one enclosing application");
+                continue;
+            };
+            println!(
+                "  {} {region:?} {state:?} application {}",
+                caller.primary_spelling(),
+                span(application)
+            );
+            if actuals
+                .iter()
+                .chain([application, callee])
+                .any(|part| part.kind != LoadedToOriginalRangeKind::Exact)
+            {
+                println!("  cannot select degraded ranges");
+                continue;
+            }
+            let mut touched = actuals
+                .iter()
+                .enumerate()
+                .filter(|(_, arg)| arg.original.start < end && start < arg.original.end);
+            let Some((first, head)) = touched.next() else {
+                println!("  no actual touched");
+                continue;
+            };
+            let (last, tail) = touched.next_back().unwrap_or((first, head));
+            let from = head.original.start;
+            let to = tail.original.end;
+            let text = original.get(from..to).ok_or("invalid argument range")?;
+            println!("  extract {from}..{to} {text:?}");
+            for (offset, arg) in actuals[first..=last].iter().enumerate() {
+                print!("  actual {} {}", first + offset + 1, span(arg));
+                if arg.original.start < start {
+                    print!(" cut start at {start}");
+                }
+                if end < arg.original.end {
+                    print!(" cut end at {end}");
+                }
+                println!();
+            }
+            for (left, right) in [(start, from), (to, end)] {
+                if left < right {
+                    let extra = original.get(left..right).ok_or("invalid outer range")?;
+                    println!("  extra {left}..{right} {extra:?}");
+                }
+            }
+        }
+        return Ok(());
     }
     if let Some((left, right)) = comparison {
         let select = |position| {
