@@ -403,6 +403,65 @@ fn native_stdio_export_terminator_edit_and_explanation_share_publication() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn native_stdio_explains_only_the_selected_export_occurrence() {
+    let mut process = Process::native();
+    let root = format!("file://{}", process.root.display());
+    let uri = format!("{root}/src/Unicode.miz");
+    process.initialize(json!(root));
+    process.send(&frame(
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":uri,"languageId":"mizar","version":1,
+                "text":"export Std\r\nexport Other\r\nexport core"}
+        }}),
+    ));
+    let publication = process.response();
+    assert_eq!(publication["method"], "textDocument/publishDiagnostics");
+    assert_eq!(publication["params"]["uri"], uri);
+    let diagnostics = publication["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 3, "{publication}");
+    let snapshot = &diagnostics[0]["data"]["snapshot"];
+
+    // Query out of order. The EOF error has the same code but no next-item boundary.
+    for (id, line, start, end, offset) in [
+        (2, 2, 0, 6, Some("export Std\nexport Other\n".len())),
+        (3, 2, 11, 11, None),
+        (4, 1, 0, 6, Some("export Std\n".len())),
+    ] {
+        let range =
+            json!({"start":{"line":line,"character":start},"end":{"line":line,"character":end}});
+        let diagnostic = diagnostics.iter().find(|d| d["range"] == range).unwrap();
+        assert_eq!(diagnostic["code"], "E0041");
+        assert_eq!(diagnostic["data"]["snapshot"], *snapshot);
+        process.send(&frame(
+            json!({"jsonrpc":"2.0","id":id,"method":"mizar/explain",
+            "params":{"snapshot":snapshot,"diagnosticId":diagnostic["data"]["id"]}}),
+        ));
+        let reply = process.response();
+        assert_eq!(reply["id"], id);
+        let result = &reply["result"];
+        assert_eq!(result["snapshot"], *snapshot, "{reply}");
+        assert_eq!(result["freshness"], "current");
+        if let Some(offset) = offset {
+            assert_eq!(result["status"], "available");
+            assert_eq!(
+                result["locations"],
+                json!([{"uri":uri,"version":1,"range":range}])
+            );
+            let payload: Value =
+                serde_json::from_str(result["payload"]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(payload["insertion_offset"], offset);
+        } else {
+            assert_eq!(result["status"], "unavailable");
+            assert_eq!(result["reason"], "target_unavailable");
+            assert_eq!(result["locations"], json!([]));
+            assert!(result["payload"].is_null());
+        }
+    }
+    process.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn native_stdio_import_edits_match_fresh_diagnostics() {
     let mut editor = Process::native();
     let root = format!("file://{}", editor.root.display());
