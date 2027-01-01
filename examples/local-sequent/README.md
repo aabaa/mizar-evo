@@ -16,6 +16,34 @@ Uses appear in checker order. The long symbol identities include the local
 package path. The citation on [line 10](src/boxes.miz#L10) points to the same
 predicate identity as the definition on [line 3](src/boxes.miz#L3).
 
+## Find the binding at one byte
+
+Byte 255 is inside the final `Inner` on [line 10](src/boxes.miz#L10).
+From the repository root, select it with a zero-based UTF-8 byte offset
+at the start of a character in the original file.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-at 255
+```
+
+The result links the selected use to the declaration on [line 8](src/boxes.miz#L8).
+
+```text
+examples/local-sequent/src/boxes.miz byte 255 (exact original bytes, no proof checked)
+[253, 258) -> binding #3 Inner declared at [175, 180)
+other written use [229, 234)
+```
+
+Each range includes its start and excludes its end. Binding numbers belong
+to this check. The theorem's other use is on [line 9](src/boxes.miz#L9).
+The definition's `Inner` at `[17, 22)` has a different identity.
+
+Selecting a declaration shows its recorded written uses. Selecting a use
+omits that use. Guard terms at the declaration range are excluded. Only
+checked binding and term ranges count. Overlapping matches yield candidates
+only, and a gap means the check recorded no such range there. The query
+rejects invalid offsets and ranges it cannot map exactly to the same original.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
