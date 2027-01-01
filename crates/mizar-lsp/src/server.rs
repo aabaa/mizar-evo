@@ -1275,15 +1275,13 @@ impl Server {
                 };
                 let version = i32::try_from(*actual_version).ok()?;
                 if self.document(uri) != Some((version, text.as_ref()))
-                    || by_source
-                        .insert(loaded.source_id, (loaded, input, uri))
-                        .is_some()
+                    || by_source.contains_key(&loaded.source_id)
                     || by_uri.insert(uri, (version, Vec::new())).is_some()
                 {
                     return None;
                 }
-                // Clean captures must also have valid original maps and version context.
-                crate::lsp_range_from_open_buffer(
+                // Validate even clean captures and reuse their maps for this publication.
+                let (ranges, _) = crate::range_mapper::open_buffer_ranges(
                     &loaded.line_map,
                     loaded.loading_map.as_ref(),
                     &input.origin,
@@ -1294,6 +1292,7 @@ impl Server {
                     },
                 )
                 .ok()?;
+                by_source.insert(loaded.source_id, (ranges, uri));
                 let mut tasks = graph.tasks().iter().filter(|task| {
                     task.kind == TaskKind::Frontend
                         && matches!(&task.unit, WorkUnit::Module { module }
@@ -1322,14 +1321,8 @@ impl Server {
                 if span.freshness() != SpanFreshness::Current {
                     return None;
                 }
-                let (loaded, input, uri) = by_source.get(&span.range().source_id)?;
-                let range = crate::lsp_range_from_open_buffer(
-                    &loaded.line_map,
-                    loaded.loading_map.as_ref(),
-                    &input.origin,
-                    span.range(),
-                )
-                .ok()?;
+                let (ranges, uri) = by_source.get(&span.range().source_id)?;
+                let range = ranges.project(span.range()).ok()?;
                 Some((
                     *uri,
                     json!({

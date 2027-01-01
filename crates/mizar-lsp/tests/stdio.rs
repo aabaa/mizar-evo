@@ -245,6 +245,71 @@ fn native_stdio_publishes_editor_frontend_errors_and_clean_clearing_while_idle()
 
 #[cfg(target_os = "linux")]
 #[test]
+fn native_stdio_reprojects_shared_conflict_locations_after_bom_removal() {
+    let mut process = Process::native();
+    let root = format!("file://{}", process.root.display());
+    let uri = format!("{root}/src/Unicode.miz");
+    process.initialize(json!(root));
+    let mut imports = String::new();
+    for i in 0..3 {
+        let name = format!("wave{i}.miz");
+        fs::write(process.root.join("src").join(&name), ":: on disk\n").unwrap();
+        let text = format!(
+            "definition\nlet x, y be set;\npublic func Wave{i}: x ripple y -> set equals x;\nend;\n"
+        );
+        process.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":format!("{root}/src/{name}"),"languageId":"mizar","version":1,"text":text}
+        }})));
+        imports.push_str(&format!("::=🦭=:: import editor.wave{i};\r\n"));
+    }
+    process.send(&frame(json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{
+        "textDocument":{"uri":uri,"languageId":"mizar","version":2,"text":format!("\u{feff}{imports}")}
+    }})));
+    // Only the first import moves in raw UTF-16. Both conflicts refer back to it.
+    for (version, first) in [(2, 17), (3, 16)] {
+        if version == 3 {
+            process.send(&frame(
+                json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                    "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":imports}]
+                }}),
+            ));
+        }
+        let module = |i: i32| {
+            format!(
+                "{}\n",
+                json!({"language_edition":"2025","lockfile_identity":null,
+                "module_path":format!("wave{i}"),"package_id":"editor","package_version":"0.1.0"})
+            )
+        };
+        let diagnostics = [1, 2].map(|i| {
+            let message = format!(
+                "user symbol `ripple` imported from module `{}` conflicts with an earlier import from module `{}`; excluding the later import from the active lexical environment",
+                module(i), module(0)
+            );
+            json!({"code":"E0024","severity":1,"message":message,
+                "range":{"start":{"line":i,"character":16},"end":{"line":i,"character":28}},
+                "relatedInformation":[{"message":message,"location":{"uri":uri,"range":{
+                    "start":{"line":0,"character":first},"end":{"line":0,"character":first+12}
+                }}}]})
+        });
+        assert_eq!(
+            process.response(),
+            json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+            "params":{"uri":uri,"version":version,"diagnostics":diagnostics}})
+        );
+        for i in 0..3 {
+            assert_eq!(
+                process.response(),
+                json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics",
+                "params":{"uri":format!("{root}/src/wave{i}.miz"),"version":1,"diagnostics":[]}})
+            );
+        }
+    }
+    process.shutdown();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn native_stdio_export_terminator_edit_and_explanation_share_publication() {
     let mut process = Process::native();
     let uri = format!("file://{}", process.root.join("src/Unicode.miz").display());
