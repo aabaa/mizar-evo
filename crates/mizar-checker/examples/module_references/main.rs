@@ -15,14 +15,21 @@ use std::{collections::BTreeMap, error::Error, fmt::Write, fs, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | spellings BYTE [BYTE ...] | trace START END [BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let root = Path::new(root).canonicalize()?;
+    let mut spellings = BTreeMap::new();
     let (use_at, refs_at, ranges, pick) = match query {
         [] => (None, None, vec![], None),
         [action, byte] if action == "use" => (Some(byte.parse::<usize>()?), None, vec![], None),
+        [action, positions @ ..] if action == "spellings" && !positions.is_empty() => {
+            for byte in positions {
+                spellings.insert(byte.parse::<usize>()?, String::new());
+            }
+            (None, None, vec![], None)
+        }
         [action, file, byte] if action == "refs" => (
             None,
             Some((root.join(file).canonicalize()?, byte.parse::<usize>()?)),
@@ -127,22 +134,29 @@ fn main() -> Result<(), Box<dyn Error>> {
         format!("{reason}: {error}")
     })?;
 
-    let (source, _) = graph.source(&entry).ok_or("missing entry")?;
-    let source = source.source_context().ok_or("missing entry source")?;
+    let (entry_source, _) = graph.source(&entry).ok_or("missing entry")?;
+    let source = entry_source
+        .source_context()
+        .ok_or("missing entry source")?;
     let mut report = String::new();
     let mut boundaries = String::new();
     let mut builtins = String::new();
-    let exact = !ranges.is_empty();
+    let exact = !ranges.is_empty() || !spellings.is_empty();
     let trace = ranges.len() == 1;
+    let original = if exact && source.loading_map.is_some() {
+        graph
+            .source_comments(&entry)
+            .ok_or("missing entry witness")?
+            .original_text()
+    } else {
+        &source.source_text
+    };
     if exact {
-        let original = if source.loading_map.is_some() {
-            graph
-                .source_comments(&entry)
-                .ok_or("missing entry witness")?
-                .original_text()
-        } else {
-            &source.source_text
-        };
+        for &byte in spellings.keys() {
+            if byte >= original.len() || !original.is_char_boundary(byte) {
+                return Err("expected an original UTF-8 entry byte before EOF".into());
+            }
+        }
         let invalid = ranges
             .iter()
             .any(|r| r.is_empty() || original.get(r.clone()).is_none());
@@ -173,11 +187,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         if use_at.is_some_and(|offset| !bytes.contains(&offset)) {
             continue;
         }
-        let text = source
-            .source_text
-            .get(site.range().start..site.range().end)
-            .ok_or("invalid occurrence")?;
-        let line = format!("#{} {at} {text:?}", id.index());
+        let text = if spellings.is_empty() {
+            source.source_text.get(site.range().start..site.range().end)
+        } else {
+            original.get(bytes.clone())
+        }
+        .ok_or("invalid occurrence")?;
+        let mut line = format!("#{} {at} {text:?}", id.index());
+        if !spellings.is_empty() {
+            let node = entry_source
+                .arena()
+                .node(site.node())
+                .ok_or("missing reference node")?;
+            write!(line, " {:?}", node.kind())?;
+        }
         let mut full = [false; 2];
         let mut partial = Vec::new();
         for (i, range) in ranges.iter().enumerate() {
@@ -200,7 +223,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 owners
                     .entry(target.symbol())
                     .or_insert_with(Vec::new)
-                    .push((id.index(), line, full, side, partial, hit));
+                    .push((id.index(), line, full, side, partial, hit, bytes, text));
             }
             NameResolution::ResolvedBuiltin(target) if refs_at.is_none() => {
                 let dest = if exact { &mut builtins } else { &mut report };
@@ -247,11 +270,29 @@ fn main() -> Result<(), Box<dyn Error>> {
             symbol.module().path().as_str(),
             info.primary_spelling()
         );
+        if !spellings.is_empty() {
+            for (_, line, .., bytes, text) in &uses {
+                for (_, out) in spellings.range_mut(bytes.clone()) {
+                    writeln!(out, "  from {line} -> {name} {at}")?;
+                    let mut found = false;
+                    for (_, other, .., written) in &uses {
+                        if written != text {
+                            writeln!(out, "  other {other}")?;
+                            found = true;
+                        }
+                    }
+                    if !found {
+                        writeln!(out, "  no other spelling")?;
+                    }
+                }
+            }
+            continue;
+        }
         if trace {
             let mut inside = Vec::new();
             let mut outside = Vec::new();
             let mut hits = Vec::new();
-            for (index, line, full, _, partial, hit) in uses {
+            for (index, line, full, _, partial, hit, ..) in uses {
                 if !partial.is_empty() {
                     writeln!(boundaries, "partial range {line} -> {name} {at}")?;
                     continue;
@@ -290,7 +331,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let mut ids = Vec::new();
         let mut sides = [false; 2];
-        for (index, line, full, side, partial, _) in uses {
+        for (index, line, full, side, partial, ..) in uses {
             for edge in partial {
                 writeln!(boundaries, "partial {edge} {line} -> {name} {at}")?;
             }
@@ -327,7 +368,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             "No symbol used both inside and outside matches byte {byte}."
         )?;
     }
-    if exact {
+    for (byte, matches) in spellings {
+        writeln!(report, "Selected byte {byte}")?;
+        if matches.is_empty() {
+            writeln!(report, "  no checked source reference")?;
+        } else {
+            report.push_str(&matches);
+        }
+    }
+    if !ranges.is_empty() {
         writeln!(
             report,
             "{groups} source owners\nPartial overlaps (excluded)\n{boundaries}Builtins (no source owner)\n{builtins}"

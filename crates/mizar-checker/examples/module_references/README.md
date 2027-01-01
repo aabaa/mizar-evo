@@ -116,6 +116,30 @@ checked sites in this entry only. It cannot identify proof blocks, establish
 theorem dependencies or proof success, or show that a declaration is unused
 across the workspace or safe to delete.
 
+## Find other spellings of a checked reference
+
+Use `spellings BYTE [BYTE ...]` to start from a UTF-8 boundary inside a
+checked entry occurrence. Each distinct position selects all containing
+sites independently. Follow `from` to the original declaration or use the
+start byte of an `other` site to navigate back. Only sites with the same
+resolved `SymbolId` qualify. Within that group, identical original text is
+skipped. The comparison uses the entire written site, including arguments
+and spacing. The displayed syntax kind comes from the entry node.
+
+With the CRLF `folio` files above, follow both directions in one query.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages spellings 85 168 101 179 158 96
+```
+
+Byte 85 in `W.agrees(x,x)` [83..96) finds `W.AgreeDef` [166..176).
+Byte 168 finds the call in return. Both lead to `src/west.miz` [34..73).
+Bytes 101 and 179 select distinct `Stamp` declarations with no other
+spelling. The builtin at 158 and the excluded end at 96 have no source
+reference. Invalid positions, missing witnesses, inexact mappings or
+changed inputs prevent the whole report.
+
 ## Trace one range to its declarations and other uses
 
 Use `trace START END [BYTE]` to find every checked source reference wholly
