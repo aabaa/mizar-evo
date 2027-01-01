@@ -561,12 +561,22 @@ pub fn source_documentation(
     }
     page.push_str("</ul>\n");
     // Later modules can supply both comment destinations and additional import paths.
+    // In a page-wide list of links the same spelling can name different
+    // declarations. Count resolved originals, never occurrences or routes.
+    let mut reference_owners = BTreeMap::<_, BTreeSet<_>>::new();
+    for (_, targets, _) in &pending_links {
+        for (name, origin) in targets {
+            if let Some((_, anchor, _)) = declarations.get(origin) {
+                reference_owners.entry(name).or_default().insert(anchor);
+            }
+        }
+    }
     let mut start = 0;
-    for (end, targets, external) in pending_links {
-        page.push_str(&body[start..end]);
-        start = end;
+    for (end, targets, external) in &pending_links {
+        page.push_str(&body[start..*end]);
+        start = *end;
         if let Some(anchor) = external {
-            if let Some(items) = workspace_paths.get(&anchor) {
+            if let Some(items) = workspace_paths.get(anchor) {
                 writeln!(
                     page,
                     "<nav aria-label=\"Import paths in this workspace\"><p>Import paths in this workspace</p><ul>{items}</ul></nav>"
@@ -577,10 +587,15 @@ pub fn source_documentation(
         }
         let mut items = String::new();
         for (name, origin) in targets {
-            if let Some((_, anchor, description)) = declarations.get(&origin) {
+            if let Some((_, anchor, description)) = declarations.get(origin) {
+                let owner = if reference_owners[name].len() > 1 {
+                    format!(" · {description}")
+                } else {
+                    String::new()
+                };
                 writeln!(
                     items,
-                    "<li><a\n  aria-label=\"Declaration for {name}\"\n  href=\"#{anchor}\">{name}</a> · {description}</li>"
+                    "<li><a\n  aria-label=\"Declaration for {name}{owner}\"\n  href=\"#{anchor}\">{name}</a> · {description}</li>"
                 )
                 .unwrap();
             }
