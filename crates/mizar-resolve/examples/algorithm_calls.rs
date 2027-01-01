@@ -1,9 +1,12 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE...]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --compare BYTE BYTE]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
 //! per offset, with one-based actuals in written order. Ranges are half-open.
 //! A degraded application or selected part yields only a candidate.
+//! Use --compare for two distinct actuals of one unambiguous Exact application.
+//! It lists the inclusive argument interval in API order and links each selected
+//! byte to the written callee, without matching actuals to formal parameters.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
 use mizar_resolve::{
@@ -24,9 +27,17 @@ fn span(range: &LoadedToOriginalRange) -> String {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    let (root, byte, positions) = match args.as_slice() {
-        [root] => (root, None, vec![]),
-        [root, byte] if byte != "--at" => (root, Some(byte.parse::<usize>()?), vec![]),
+    let (root, byte, positions, comparison) = match args.as_slice() {
+        [root] => (root, None, vec![], None),
+        [root, byte] if !matches!(byte.as_str(), "--at" | "--compare") => {
+            (root, Some(byte.parse::<usize>()?), vec![], None)
+        }
+        [root, flag, left, right] if flag == "--compare" => (
+            root,
+            None,
+            vec![],
+            Some((left.parse::<usize>()?, right.parse::<usize>()?)),
+        ),
         [root, flag, bytes @ ..] if flag == "--at" && !bytes.is_empty() => (
             root,
             None,
@@ -34,8 +45,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .iter()
                 .map(|b| b.parse::<usize>())
                 .collect::<Result<Vec<_>, _>>()?,
+            None,
         ),
-        _ => return Err("usage: algorithm_calls ROOT [BYTE | --at BYTE...]".into()),
+        _ => {
+            return Err(
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --compare BYTE BYTE]".into(),
+            );
+        }
     };
     let workspace = WorkspaceRoot::new(root);
     let locked = LockedWorkspace::read(&workspace, None)?;
@@ -83,6 +99,58 @@ fn main() -> Result<(), Box<dyn Error>> {
         });
     if fs::read(&path)? != original.as_bytes() {
         return Err("source changed during inspection".into());
+    }
+    if let Some((left, right)) = comparison {
+        let select = |position| {
+            let contains = |range: &LoadedToOriginalRange| {
+                (range.original.start..range.original.end).contains(&position)
+            };
+            // Count all enclosing applications before checking precision or role.
+            let mut enclosing = calls.iter().filter(|(_, _, app, ..)| contains(app));
+            let (Some(call), None) = (enclosing.next(), enclosing.next()) else {
+                return Err("expected exactly one enclosing application per byte");
+            };
+            let (.., args, _) = call;
+            let mut actuals = args.iter().enumerate().filter(|(_, arg)| contains(arg));
+            let (Some((index, _)), None) = (actuals.next(), actuals.next()) else {
+                return Err("expected exactly one actual argument per byte");
+            };
+            Ok((call, index))
+        };
+        let (call, a) = select(left)?;
+        let (other, b) = select(right)?;
+        if !std::ptr::eq(call, other) || a == b {
+            return Err("expected distinct actual arguments of the same application".into());
+        }
+        let (caller, region, application, callee, args, state) = call;
+        if application.kind != LoadedToOriginalRangeKind::Exact
+            || callee.kind != LoadedToOriginalRangeKind::Exact
+            || args
+                .iter()
+                .any(|arg| arg.kind != LoadedToOriginalRangeKind::Exact)
+        {
+            return Err("cannot compare degraded ranges".into());
+        }
+        println!("{} (original UTF-8 bytes, end exclusive)", path.display());
+        println!(
+            "{} {region:?} {state:?} application {}",
+            caller.primary_spelling(),
+            span(application)
+        );
+        let first = a.min(b);
+        for (offset, arg) in args[first..=a.max(b)].iter().enumerate() {
+            let i = first + offset;
+            print!("  actual {} {}", i + 1, span(arg));
+            if i == a || i == b {
+                print!(
+                    " byte {} -> callee {}",
+                    if i == a { left } else { right },
+                    span(callee)
+                );
+            }
+            println!();
+        }
+        return Ok(());
     }
     if !positions.is_empty() {
         println!("{} (original UTF-8 bytes, end exclusive)", path.display());
