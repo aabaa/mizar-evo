@@ -6,6 +6,10 @@
 //! Use `--neighbors 50 54 55` to navigate gaps in one scan. It uses
 //! half-open fragments. At 50 the neighbors are different tokens,
 //! at 54 they share a stream index, and 55 is covered by the second fragment.
+//! Use `--select 46 63` to split a nonempty original byte range. Read the
+//! escaped raw bytes once per part, in order. Each candidate shows its full
+//! fragment and the token's other pieces, even outside the selection.
+//! A hole means only that no fragment directly covers those bytes.
 //!
 //! With `--at`, the cursor selects a single point.
 //! Both sides of a seam qualify. A hit shows the entire projection, including
@@ -21,30 +25,42 @@ use mizar_lexer::{
     SourceRange, build_scope_skeleton, load_source_text_from_bytes, preprocess_source_for_lexing,
     scan_import_prelude, scan_raw_recoverable,
 };
-use std::{collections::BTreeSet, env, fs};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+};
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage =
-        "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE...]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END]";
     let offset = |byte: &std::ffi::OsString| {
         byte.to_str()
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or(usage)
     };
-    let (path, at, neighbors) = match args.as_slice() {
-        [path] => (path, None, vec![]),
-        [path, flag, byte] if flag == "--at" => (path, Some(offset(byte)?), vec![]),
+    let (path, at, neighbors, selection) = match args.as_slice() {
+        [path] => (path, None, vec![], None),
+        [path, flag, byte] if flag == "--at" => (path, Some(offset(byte)?), vec![], None),
         [path, flag, bytes @ ..] if flag == "--neighbors" && !bytes.is_empty() => (
             path,
             None,
             bytes.iter().map(offset).collect::<Result<Vec<_>, _>>()?,
+            None,
         ),
+        [path, flag, start, end] if flag == "--select" => {
+            let (start, end) = (offset(start)?, offset(end)?);
+            if start >= end {
+                return Err("selection requires START < END".into());
+            }
+            (path, None, vec![], Some(SourceRange::new(start, end)))
+        }
         _ => return Err(usage.into()),
     };
     let bytes = fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
     let loaded = load_source_text_from_bytes(&bytes).map_err(|e| format!("load {e:?}: {e}"))?;
-    if at.iter().chain(&neighbors).any(|&byte| byte > bytes.len()) {
+    if at.iter().chain(&neighbors).any(|&byte| byte > bytes.len())
+        || selection.is_some_and(|s| s.end > bytes.len())
+    {
         return Err(format!("original byte outside 0..={}", bytes.len()));
     }
 
@@ -63,7 +79,7 @@ fn main() -> Result<(), String> {
         )
     };
     println!("file={path:?} half-open bytes, zero-based line:byte:utf16");
-    if !neighbors.is_empty() {
+    if !neighbors.is_empty() || selection.is_some() {
         struct Fragment {
             token: usize,
             lexical: SourceRange,
@@ -125,13 +141,52 @@ fn main() -> Result<(), String> {
                 token.lexeme,
                 position(&pre.lexical_text, &lex_lines, token.span)
             );
-            for part in fragments.iter().filter(|f| f.token == id) {
+            let first = fragments.partition_point(|f| f.token < id);
+            for part in fragments[first..].iter().take_while(|f| f.token == id) {
                 println!(
                     "  token=#{id} fragment original={}",
                     location(part.original)
                 );
             }
         };
+        if let Some(selection) = selection {
+            println!("selection original={}", location(selection));
+            // Sweep clipped fragment edges, keeping fragment identities even
+            // when several candidates cover exactly the same bytes.
+            let mut edges = BTreeMap::<_, Vec<_>>::new();
+            edges.entry(selection.end).or_default();
+            for (i, fragment) in fragments.iter().enumerate() {
+                let start = selection.start.max(fragment.original.start);
+                let end = selection.end.min(fragment.original.end);
+                if start < end {
+                    edges.entry(start).or_default().push((i, true));
+                    edges.entry(end).or_default().push((i, false));
+                }
+            }
+            let mut active = BTreeSet::new();
+            let mut start = selection.start;
+            for (end, changes) in edges {
+                if start < end {
+                    let kind = if active.is_empty() { "hole" } else { "covered" };
+                    println!(
+                        "part {kind} original=[{start},{end}) raw=\"{}\"",
+                        bytes[start..end].escape_ascii()
+                    );
+                    for &i in &active {
+                        show_fragment("  candidate", &fragments[i]);
+                    }
+                }
+                for (i, entering) in changes {
+                    if entering {
+                        active.insert(i);
+                    } else {
+                        active.remove(&i);
+                    }
+                }
+                start = end;
+            }
+            return Ok(());
+        }
         for byte in neighbors {
             println!("neighbors original={byte}");
             let i = fragments.partition_point(|f| f.original.end <= byte);
