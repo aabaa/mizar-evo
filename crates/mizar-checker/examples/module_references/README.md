@@ -146,3 +146,31 @@ use here. The cut through `W.Stamp` and the builtin `y in y` select neither.
 The query follows checked module references only. It does not track
 local binders. Missing source witnesses, inexact locations or changed
 inputs prevent the report from being printed.
+
+## Open declaration files for a selection
+
+Use `files START END [FILE BYTE]` to list the original files and positions
+of declarations referenced wholly within the entry selection. Each file
+lists its declarations in byte order with their checked occurrence numbers.
+Each `SymbolId` keeps its own row even when two declarations share a path
+or a position.
+
+Supply a workspace-relative file and an original UTF-8 byte position before
+EOF to return to every site in the selection for each matching declaration.
+The index stays visible on a miss. Unlike `refs`, this lookup excludes
+uses outside the selection. The same nonempty half-open range, exact mapping
+and snapshot checks as `trace` apply. Partial overlaps and builtins appear
+separately and supply no opening positions.
+
+With the unchanged CRLF `folio` files above, select both the call and
+citation and open the predicate in `west.miz`.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages files 83 185 src/west.miz 40
+```
+
+Byte 40 in `west.miz` selects [34..73) and returns to `W.agrees(x,x)`
+[83..96) and `W.AgreeDef` [166..176) in `pages.miz`. The same byte in
+`east.miz` lies inside its `Stamp` [9..50). That lemma and the other
+`Stamp` in `west.miz` [81..122) have separate rows and occurrence numbers.
