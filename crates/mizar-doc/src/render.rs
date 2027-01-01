@@ -121,13 +121,19 @@ pub fn source_documentation(
                     )
                 }
                 _ => {
-                    // Display the local public spelling without exposing Cargo's disk identity.
+                    // A local FQN suffix can be an opaque symbol ID. Only a public
+                    // spelling belongs here, and it never enters the label lookup.
                     let prefix = format!("{}::{}::", owner.package_id, owner.module_path);
                     let name = item
                         .fully_qualified_name
                         .strip_prefix(&prefix)
+                        .filter(|name| mizar_lexer::is_constructor_name_spelling(name))
                         .unwrap_or(&item.rendered_signature);
-                    (item.declaration_kind.clone(), name.to_owned())
+                    let heading = format!(
+                        "{} · {name} (display only) · {}",
+                        item.declaration_kind, owner.module_path
+                    );
+                    (heading, name.to_owned())
                 }
             };
             rows.push((
