@@ -7,6 +7,34 @@ to that file, can you choose a module?
 From the repository root, use a local Rust toolchain with the locked
 dependencies already cached. Keep the checkout unchanged during the run.
 
+## Find the imports of a shared file
+
+Pass the original path after `--owners`. Choose the entry with its path
+and owning package name after `--from`. Both paths are relative to this
+example's workspace. The query only looks up paths already loaded from
+disk and requires a unique entry for that path and package.
+
+```sh
+CARGO_NET_OFFLINE=true cargo run --locked --offline -p mizar-resolve --example local_ownership -- \
+  --owners src/relay/src/pulse.miz --from src/guide.miz atlas
+```
+
+Read each owner with its own direct import sites in `guide`. Follow
+`Nearby` to `atlas` · `relay.src.pulse` and `Broadcast` to `signal` ·
+`pulse`. The half-open byte ranges index the loaded entry text. The
+capture and resolver source IDs belong to separate loads and are local
+to this run. Match owners by Cargo ID and module path.
+
+To start from either owner of the shared file, use
+`--from src/relay/src/pulse.miz atlas` or
+`--from src/relay/src/pulse.miz signal`. With the same `--owners` path,
+the selected module is the entry itself. The other owner remains listed
+with no direct import. A shared file alone creates no import edge.
+
+## Fixed walkthrough
+
+With no arguments the example also shows the missing-module case.
+
 ```sh
 CARGO_NET_OFFLINE=true cargo run --locked --offline -p mizar-resolve --example local_ownership
 ```

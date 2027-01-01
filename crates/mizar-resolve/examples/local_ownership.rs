@@ -1,4 +1,4 @@
-//! Follow the two imports in examples/local-ownership back to their one disk file.
+//! Trace imports to the owners of a disk file in examples/local-ownership.
 use std::{collections::BTreeMap, error::Error, fs, path::Path};
 
 use mizar_build::planner::{default_runtime_hash, read_cargo_workspace};
@@ -10,31 +10,23 @@ use mizar_session::{
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let query = match args.as_slice() {
+        [] => None,
+        [action, path, from, entry, package] if action == "--owners" && from == "--from" => {
+            Some((path, entry, package))
+        }
+        _ => return Err("usage: local_ownership [--owners PATH --from ENTRY_PATH PACKAGE]".into()),
+    };
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/local-ownership")
         .canonicalize()?;
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-UTF-8 workspace")?);
     let version = env!("CARGO_PKG_VERSION");
     let packages = read_cargo_workspace(&workspace, &version.parse()?)?;
-    let (key, atlas) = packages
-        .iter()
-        .find(|(_, p)| p.root == root)
-        .ok_or("missing root package")?;
-    let radio = &atlas.dependencies["radio"];
-    let signal = &packages[radio];
-    assert_eq!(signal.root, root.join("src/relay"));
-    println!("{} --radio--> {}", key.name, radio.name);
-
     let mut inputs = Vec::new();
     for (key, package) in &packages {
         assert_eq!(key.source, package.package_id.as_str());
-        println!(
-            "{} {} at {} = {}",
-            key.name,
-            key.version,
-            package.root.display(),
-            key.source
-        );
         for file in &package.files {
             let path = package.root.join(&file.normalized_path);
             let stem = file
@@ -78,6 +70,133 @@ fn main() -> Result<(), Box<dyn Error>> {
             .or_insert_with(Vec::new)
             .push(source);
     }
+    let identity = |s: &LoadedSource| ModuleId::new(s.package_id.clone(), s.module_path.clone());
+    let load = |s: &LoadedSource| {
+        ModuleResolver::load(
+            &workspace,
+            &identity(s),
+            s.source_hash,
+            snapshot.id,
+            &ids,
+            &Default::default(),
+        )
+    };
+    if let Some((original, entry_path, package)) = query {
+        let key_for = |s: &LoadedSource| {
+            packages
+                .keys()
+                .find(|key| key.source == s.package_id.as_str())
+        };
+        let candidates = owners
+            .get(Path::new(original))
+            .ok_or("original not loaded")?;
+        let mut entries = owners
+            .get(Path::new(entry_path))
+            .ok_or("entry path not loaded")?
+            .iter()
+            .filter_map(|&s| Some((s, key_for(s)?)))
+            .filter(|(_, key)| key.name == *package);
+        let (entry, key) = entries.next().ok_or("package does not own entry")?;
+        if entries.next().is_some() {
+            return Err("ambiguous entry".into());
+        }
+        let graph = load(entry)?;
+        let imports = graph.imports();
+        // The inventory and resolver issue source IDs independently.
+        let checked = |path: &str, source: &LoadedSource| {
+            let (arena, _) = graph.source(&identity(source))?;
+            let unit = arena.source_context()?;
+            (unit.package_id == source.package_id
+                && unit.module_path == source.module_path
+                && unit.normalized_path == source.normalized_path
+                && unit.file_path.strip_prefix(&root).ok()? == Path::new(path)
+                && unit.source_hash == source.source_hash
+                && unit.source_text == source.text
+                && unit.origin == source.origin
+                && unit.edition == source.edition)
+                .then_some(unit)
+        };
+        let caller = checked(entry_path, entry).ok_or("entry source mismatch")?;
+        if graph.entry() != &identity(entry)
+            || imports.source_id() != caller.source_id
+            || imports.source_hash() != caller.source_hash
+        {
+            return Err("entry import source mismatch".into());
+        }
+        println!(
+            "entry {entry_path} -> {} {} ({}) / {} (capture {}, resolver {})",
+            key.name,
+            key.version,
+            key.source,
+            entry.module_path.as_str(),
+            entry.source_id.to_nonportable_provenance_string(),
+            caller.source_id.to_nonportable_provenance_string()
+        );
+        println!("{original} -> {} owner(s)", candidates.len());
+        for source in candidates {
+            let id = identity(source);
+            let key = key_for(source).ok_or("missing owner package")?;
+            println!(
+                "  {} {} ({}) / {} at {} (capture {})",
+                key.name,
+                key.version,
+                key.source,
+                id.path().as_str(),
+                source.normalized_path.as_str(),
+                source.source_id.to_nonportable_provenance_string()
+            );
+            if &id == graph.entry() {
+                println!("    entry itself");
+                continue;
+            }
+            let mut edges = imports
+                .resolution()
+                .resolved()
+                .iter()
+                .filter(|edge| edge.target() == &id)
+                .peekable();
+            if edges.peek().is_none() {
+                println!("    no direct import");
+                continue;
+            }
+            let target = checked(original, source).ok_or("target source mismatch")?;
+            for edge in edges {
+                let span = edge.range();
+                if span.source_id != caller.source_id || span.start >= span.end {
+                    return Err("invalid import site".into());
+                }
+                let site = caller
+                    .source_text
+                    .get(span.start..span.end)
+                    .ok_or("invalid import range")?;
+                println!(
+                    "    {entry_path}[{}..{}] {site} -> resolver {}",
+                    span.start,
+                    span.end,
+                    target.source_id.to_nonportable_provenance_string()
+                );
+            }
+        }
+        return Ok(());
+    }
+
+    let (key, atlas) = packages
+        .iter()
+        .find(|(_, p)| p.root == root)
+        .ok_or("missing root package")?;
+    let radio = &atlas.dependencies["radio"];
+    let signal = &packages[radio];
+    assert_eq!(signal.root, root.join("src/relay"));
+    println!("{} --radio--> {}", key.name, radio.name);
+    for (key, package) in &packages {
+        println!(
+            "{} {} at {} = {}",
+            key.name,
+            key.version,
+            package.root.display(),
+            key.source
+        );
+    }
     let guide = Path::new("src/guide.miz");
     let pulse = Path::new("src/relay/src/pulse.miz");
     for path in [guide, pulse] {
@@ -97,17 +216,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    let identity = |s: &LoadedSource| ModuleId::new(s.package_id.clone(), s.module_path.clone());
-    let load = |s: &LoadedSource| {
-        ModuleResolver::load(
-            &workspace,
-            &identity(s),
-            s.source_hash,
-            snapshot.id,
-            &ids,
-            &Default::default(),
-        )
-    };
     let [entry] = owners[guide][..] else {
         return Err("expected one guide owner".into());
     };
