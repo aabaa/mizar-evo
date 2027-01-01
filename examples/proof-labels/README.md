@@ -28,3 +28,24 @@ Depth counts explicit citation edges from the selected declaration. Each
 step expands once, with repeated paths marked. A nested proof has its own
 statements. Unsupported forms may stop collection. The view cannot establish
 proof acceptance, complete dependencies, premise necessity or safe deletion.
+
+## Survey incoming citations
+
+Use `--survey` alone after the file to see every collected local proof step
+in one pass, including steps with zero resolved incoming citations.
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --survey
+```
+
+Ranges use one-based lines and Unicode character columns in the loaded text,
+with the end excluded. Each step retains its kind and `origin_path`. The
+`Left` at 4:3 receives one citation on line 6. The `Left` at 11:3 receives
+two, on lines 12 and 20. Both `Twin` steps have zero resolved citations.
+Each lists 20:38 separately as an ambiguous candidate site.
+
+A candidate must match the declaration's origin path, kind and range.
+Otherwise its range is shown separately with identity unknown. Unresolved
+citations, references outside collection and links to theorem labels stay
+outside the step counts. Zero says only what resolved in this collection.
+It cannot establish that a step is unused, unnecessary or safe to delete.
