@@ -12,7 +12,7 @@ use mizar_frontend::{
 use mizar_resolve::{
     declarations::DeclarationShellCollector,
     env::{ContributionKind, NamespacePath},
-    labels::{LabelResolver, ProofLabelSourceCollector},
+    labels::{LabelProjection, LabelResolver, ProofLabelSourceCollector},
     resolved_ast::{LabelKind, LabelRefEntry, LabelResolution, ModuleId, SurfaceResolvedArena},
     symbols::{SignatureProjectionExtractor, validated_source_symbol_ast},
 };
@@ -49,8 +49,12 @@ impl LexicalSummaryProvider for LocalOnly {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
     let file = args.next().ok_or("expected a path to src/<module>.miz")?;
+    let shared = args.next_if(|arg| arg == "--shared").is_some();
+    if shared && args.len() != 1 {
+        return Err("expected --shared LINE:COLUMN".into());
+    }
     let path = Path::new(&file).canonicalize()?;
     let stem = path
         .file_stem()
@@ -199,23 +203,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("Only collected explicit citations. Nested proofs and blocks have separate owners.");
     println!("Order does not imply necessity. Zero citations do not imply safe deletion.");
     println!("Proof acceptance and complete dependencies are outside this view.");
-    for diagnostic in result.diagnostics() {
-        let primary = show(diagnostic.primary_range());
-        print!("{:?} {primary}", diagnostic.kind());
-        for &related in diagnostic.related_ranges() {
-            print!(" related {}", show(related));
+    if !shared {
+        for diagnostic in result.diagnostics() {
+            let primary = show(diagnostic.primary_range());
+            print!("{:?} {primary}", diagnostic.kind());
+            for &related in diagnostic.related_ranges() {
+                print!(" related {}", show(related));
+            }
+            println!();
         }
-        println!();
-    }
-    for node in ast.node_views() {
-        if node.kind() != &SurfaceNodeKind::Reference {
-            continue;
-        }
-        let id = arena
-            .resolved_node_for(node.id())
-            .ok_or("missing reference node")?;
-        if !sites.contains(&id) {
-            println!("outside collection {}", show(node.range()));
+        for node in ast.node_views() {
+            if node.kind() != &SurfaceNodeKind::Reference {
+                continue;
+            }
+            let id = arena
+                .resolved_node_for(node.id())
+                .ok_or("missing reference node")?;
+            if !sites.contains(&id) {
+                println!("outside collection {}", show(node.range()));
+            }
         }
     }
     if args.len() == 0 {
@@ -256,6 +262,69 @@ fn main() -> Result<(), Box<dyn Error>> {
         let declaration = root.declaration_range();
         let line = context(declaration);
         println!("{:?} {}\n    {line}", root.kind(), show(declaration));
+        if shared {
+            // A statement's citations can only be attributed to a single local label.
+            let mut labels_per_owner = BTreeMap::new();
+            for step in labels
+                .projections()
+                .iter()
+                .filter(|l| l.kind() == LabelKind::ProofStep)
+            {
+                let key = owner(step.origin().structural_path())?;
+                *labels_per_owner.entry(key).or_insert(0_usize) += 1;
+            }
+            let unique_owner = |step: &LabelProjection| {
+                let key = owner(step.origin().structural_path()).ok()?;
+                (step.kind() == LabelKind::ProofStep && labels_per_owner.get(&key) == Some(&1))
+                    .then_some(key)
+            };
+            let start = unique_owner(root).ok_or("select a uniquely owned local proof step")?;
+            let local = |entry: &LabelRefEntry| {
+                let step = target(entry)?;
+                let key = unique_owner(step)?;
+                (key.0 == start.0).then_some((step.origin_path(), key))
+            };
+
+            // Group repeated sites before expanding each distinct first target once.
+            let mut branches = BTreeMap::new();
+            for &entry in outgoing.get(&start).into_iter().flatten() {
+                if let Some(branch) = local(entry) {
+                    branches.entry(branch).or_insert_with(Vec::new).push(entry);
+                } else {
+                    println!("  excluded direct citation {}", citation(entry));
+                }
+            }
+            let mut matches = BTreeMap::new();
+            for branch in branches.keys() {
+                for &entry in outgoing.get(&branch.1).into_iter().flatten() {
+                    if let Some((base, _)) = local(entry) {
+                        matches
+                            .entry(base)
+                            .or_insert_with(BTreeMap::new)
+                            .entry(branch)
+                            .or_insert_with(Vec::new)
+                            .push(entry);
+                    }
+                }
+            }
+            matches.retain(|_, paths| paths.len() >= 2);
+            if matches.is_empty() {
+                println!("  no shared second hop among eligible citations");
+            }
+            for (base, paths) in matches {
+                let label = declarations[&(base, LabelKind::ProofStep)];
+                println!("  shared second hop {}", show(label.declaration_range()));
+                for (branch, sites) in paths {
+                    for first in &branches[branch] {
+                        println!("    via {}", citation(first));
+                    }
+                    for site in sites {
+                        println!("      by {}", citation(site));
+                    }
+                }
+            }
+            return Ok(());
+        }
         let uses = table
             .iter()
             .filter(|(_, e)| target(e) == Some(root))

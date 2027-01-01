@@ -28,3 +28,19 @@ Depth counts explicit citation edges from the selected declaration. Each
 step expands once, with repeated paths marked. A nested proof has its own
 statements. Unsupported forms may stop collection. The view cannot establish
 proof acceptance, complete dependencies, premise necessity or safe deletion.
+
+## Compare two-hop citations
+
+Use `--shared` with one position to find local steps cited by at least two
+distinct direct targets of the selected step.
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --shared 6:3
+```
+
+From `Join`, follow `Left` at 6:18 and `Right` at 6:24. Their citations at
+4:18 and 5:19 both resolve to `Base` at 3:26. `Missing` at 6:31 stays
+unresolved. The comparison uses resolved local identities in one theorem
+and requires a single label per owner. Repeating a citation preserves its
+sites without creating another branch. Sharing a step says nothing about
+whether either citation is redundant.
