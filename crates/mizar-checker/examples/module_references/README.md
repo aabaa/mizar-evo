@@ -115,3 +115,34 @@ currentness checks produce no partial report. The comparison describes
 checked sites in this entry only. It cannot identify proof blocks, establish
 theorem dependencies or proof success, or show that a declaration is unused
 across the workspace or safe to delete.
+
+## Trace one range to its declarations and other uses
+
+Use `trace START END [BYTE]` to find every checked source reference wholly
+inside one nonempty original byte range `[START..END)`. Each `SymbolId`
+links those sites to its original declaration and every disjoint written
+use in the same checked entry. A site touching an endpoint from outside
+counts as disjoint. Partial overlaps and builtins appear separately.
+
+Supply an optional byte in an inside or outside use to select every
+matching symbol that occurs on both sides. The report marks each selected
+group with the matching occurrence numbers and keeps the other groups
+visible. A position with no qualifying use gets an explicit miss. Use
+UTF-8 boundaries in the original entry, with `BYTE` before EOF.
+
+With the unchanged CRLF `folio` files above, find where the predicate
+cited in Beta is called elsewhere in the entry.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages trace 103 185 85
+```
+
+Byte 85 selects the outside call `W.agrees(x,x)` [83..96). Follow its
+group to the declaration in `west.miz` [34..73) and back to the citation
+`W.AgreeDef` [166..176). `W.Margin` and `E.Stamp` have no outside checked
+use here. The cut through `W.Stamp` and the builtin `y in y` select neither.
+
+The query follows checked module references only. It does not track
+local binders. Missing source witnesses, inexact locations or changed
+inputs prevent the report from being printed.
