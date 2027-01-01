@@ -1466,6 +1466,80 @@ fn lemma_gate(f: &SourcePathFixture, code: i32) -> serde_json::Value {
 }
 
 #[test]
+fn cargo_analysis_distinguishes_reports_from_checks() {
+    let mut f = locked_lemma_versions();
+    let root = f.base.join("星 図");
+    fs::rename(f.root(), &root).unwrap();
+    f.root = root;
+    let lock = fs::read(f.root().join("Cargo.lock")).unwrap();
+    assert_eq!(
+        f.cargo(
+            &["mizar", "deps-check"],
+            0,
+            "--all (default), no active policy"
+        ),
+        f.cargo(
+            &["mizar", "deps-check", "--all"],
+            0,
+            "--all, no active policy"
+        )
+    );
+    let manifest = fs::read_to_string(f.root().join("Cargo.toml")).unwrap();
+    f.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}[package.metadata.mizar.dependency_policy]\nlimit=[{{from='client.api',max_direct_modules=3}}]\n"
+        ),
+    );
+    let source = f.root().join("src/api.miz");
+    let file = source.to_str().unwrap();
+    let direct = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_cargo-mizar"))
+            .current_dir(f.root())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let deps = ["mizar", "deps", "--file", file];
+    let message = format!("cargo mizar deps: --file {file:?}, report only (policy not checked)");
+    let graph = f.cargo(&deps, 0, &message);
+    let output = direct(&deps);
+    assert!(output.status.success());
+    assert_eq!(output.stderr, format!("{message}\n").as_bytes());
+    assert_eq!(output.stdout, graph);
+    let check = ["mizar", "deps-check", "--file", file];
+    let checked = format!("cargo mizar deps-check: --file {file:?}, no policy violations");
+    assert_eq!(f.cargo(&check, 0, &checked), graph);
+    let json = direct(&["mizar", "deps-check", "--json", "--file", file]);
+    assert!(json.status.success() && json.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["scope"], file);
+    assert_eq!(report["policy_active"], true);
+    let empty = ["mizar", "deps", "--file", ""];
+    assert!(
+        f.cargo(&empty, 2, "expected a non-empty value for --file")
+            .is_empty()
+    );
+    assert_eq!(direct(&empty).status.code(), Some(2));
+    let space = f.cargo(&["mizar", "deps", "--file", " ", "--json"], 1, "");
+    let error: serde_json::Value = serde_json::from_slice(&space).unwrap();
+    assert_eq!(error["scope"], " ");
+    assert_eq!(error["success"], false);
+
+    f.write("src/api.miz", "import older.laws as A; export A;");
+    let report = lemma_gate(&f, 1);
+    let commit = report["commit"].as_str().unwrap();
+    let baseline = format!("--baseline \"HEAD\" ({commit})");
+    let advisory = ["mizar", "semver-check", "--baseline", "HEAD"];
+    let gate = ["mizar", "semver-check", "--check", "--baseline", "HEAD"];
+    assert_eq!(
+        f.cargo(&advisory, 0, &format!("{baseline}, advisory only")),
+        f.cargo(&gate, 1, &format!("{baseline}, --check enabled"))
+    );
+    assert_eq!(fs::read(f.root().join("Cargo.lock")).unwrap(), lock);
+}
+
+#[test]
 fn cargo_semver_public_lemma_locked_owners() {
     use serde_json::json;
 

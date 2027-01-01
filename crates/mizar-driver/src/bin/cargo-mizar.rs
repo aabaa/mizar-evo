@@ -103,6 +103,8 @@ fn main() -> ExitCode {
         return ExitCode::from(CliExitCode::UnavailableOwner.process_code() as u8);
     }
     let tool = TOOLS.iter().find(|(name, _)| *name == command);
+    let deps = matches!(command, "deps" | "deps-check");
+    let analysis = deps || command == "semver-check";
     let list = command == "--help" && args.len() == 0;
     if list || tool.is_some() && args.clone().eq([Some("--help")]) {
         if list {
@@ -130,8 +132,6 @@ fn main() -> ExitCode {
             }
             println!();
         }
-        let deps = matches!(command, "deps" | "deps-check");
-        let analysis = deps || command == "semver-check";
         if list || analysis {
             println!("\nRead-only analysis");
             println!("  Run at the workspace root with a Mizar package and Cargo.lock.");
@@ -193,6 +193,11 @@ fn main() -> ExitCode {
                 _ => true,
             };
             if !valid {
+                if analysis {
+                    eprintln!(
+                        "cargo mizar {command}: expected a non-empty value for {flag} that does not start with '-'"
+                    );
+                }
                 return usage();
             }
             continue;
@@ -238,8 +243,7 @@ fn main() -> ExitCode {
         return usage();
     }
 
-    if matches!(command, "deps" | "deps-check" | "semver-check") && Path::new("Cargo.lock").exists()
-    {
+    if analysis && Path::new("Cargo.lock").exists() {
         let result = (|| -> AnalysisResult<Value> {
             let root = env::current_dir()?;
             let graph =
@@ -264,6 +268,16 @@ fn main() -> ExitCode {
         } else if let Some(error) = report["error"].as_str() {
             eprintln!("cargo mizar: {error}");
         } else if command == "semver-check" {
+            let mode = if seen.contains("--check") {
+                "--check enabled"
+            } else {
+                "advisory only"
+            };
+            eprintln!(
+                "cargo mizar {command}: --baseline {:?} ({}), {mode}",
+                selector.unwrap(),
+                report["commit"].as_str().unwrap()
+            );
             print!(
                 "{} -> {}: ",
                 report["baseline"].as_str().unwrap(),
@@ -293,6 +307,21 @@ fn main() -> ExitCode {
                 );
             }
         } else {
+            if report["success"] == true {
+                let scope = match selector {
+                    Some(file) => format!("--file {file:?}"),
+                    None if seen.contains("--all") => "--all".to_owned(),
+                    None => "--all (default)".to_owned(),
+                };
+                let mode = if command == "deps" {
+                    "report only (policy not checked)"
+                } else if report["policy_active"] == true {
+                    "no policy violations"
+                } else {
+                    "no active policy"
+                };
+                eprintln!("cargo mizar {command}: {scope}, {mode}");
+            }
             if report["policy_active"] == false {
                 println!("No active dependency policy.");
             }

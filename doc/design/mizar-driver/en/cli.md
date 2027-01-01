@@ -68,6 +68,11 @@ commands retain that refusal without a lock. Otherwise run at a locked package
 root. Reject incomplete required inputs with exit 1. Report on stdout, with
 one schema-versioned record for `--json`. No client compilation or proof search.
 
+In human mode, successful dependency reports identify the requested file or
+explicit/default `--all` on stderr and distinguish display only, inactive policy
+and a check with no violations. Completed version comparisons identify the
+requested baseline, resolved commit and advisory or `--check` mode on stderr.
+
 `deps` and `deps-check` use the selected sources and their resolved closure.
 List canonical import and re-export edges, shortest witnesses in path order,
 and distinct reaching modules within that closure. Bind the graph identifier
