@@ -2,6 +2,10 @@
 //! cargo run -p mizar-resolve --example declaration_conflicts -- studio crates/mizar-resolve/examples/conflicts src/optics/lenses.miz 81 229
 //! Supply the local package ID, package root, package-relative path and zero-based original
 //! byte offsets. Select inside a declaration, including at its first byte. Ranges are half-open.
+//! Replace all offsets with --queue to list each module conflict diagnostic once.
+//! The primary is also a candidate. Shared candidates appear in each diagnostic but count
+//! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
+//! and imply no validity judgment.
 //! Only diagnostic candidates are competitors. Groups and shell IDs belong to this run.
 //! Quoted source preserves the original UTF-8 slice with Rust escaping.
 //! The package ID is an input to this standalone collection. No dependency or proof checks.
@@ -19,14 +23,19 @@ use mizar_resolve::{
     declarations::DeclarationShellCollector,
     env::NamespacePath,
     resolved_ast::ModuleId,
-    symbols::{SignatureProjectionExtractor, SymbolDiagnosticClass},
+    symbols::{SignatureProjectionExtractor, SymbolDiagnostic, SymbolDiagnosticClass},
 };
 use mizar_session::{
     DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath, PackageId,
     SessionIdAllocator, SnapshotRegistry, SourceAnchor, SourceInput, SourceOriginInput, TextRange,
     ToolchainInfo, WorkspaceRoot, hash_text, normalize_path,
 };
-use std::{collections::BTreeMap, error::Error, fmt::Write, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt::Write,
+    path::Path,
+};
 
 struct LocalOnly;
 
@@ -51,15 +60,16 @@ impl LexicalSummaryProvider for LocalOnly {
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
-        return Err("expected PACKAGE ROOT src/PATH.miz BYTE ...".into());
+        return Err("expected PACKAGE ROOT src/PATH.miz (BYTE ... | --queue)".into());
     };
-    if offsets.is_empty() {
-        return Err("select at least one original byte offset".into());
-    }
-    let offsets = offsets
-        .iter()
-        .map(|s| s.parse())
-        .collect::<Result<Vec<_>, _>>()?;
+    let offsets = match offsets {
+        [] => return Err("select at least one original byte offset or --queue".into()),
+        [mode] if mode == "--queue" => vec![],
+        _ => offsets
+            .iter()
+            .map(|s| s.parse())
+            .collect::<Result<_, _>>()?,
+    };
     print!(
         "{}",
         inspect(package, Path::new(root), Path::new(file), &offsets)?
@@ -183,16 +193,106 @@ fn inspect(
             return Err("ambiguous symbol identity".into());
         }
     }
-    let groups = env
-        .overloads()
-        .iter()
-        .flat_map(|g| g.candidates().iter().map(move |id| (id, g.id().index())))
-        .collect::<BTreeMap<_, _>>();
     let mut report = format!(
         "package={:?} source={:?}\n",
         module.package().as_str(),
         out.source.normalized_path.as_str()
     );
+    let conflicts = collected.diagnostics().iter().filter(|d| {
+        matches!(
+            d.class(),
+            SymbolDiagnosticClass::DuplicateDeclaration
+                | SymbolDiagnosticClass::IllegalOverloadGroup
+                | SymbolDiagnosticClass::SameSignatureDefinitionConflict
+                | SymbolDiagnosticClass::SameSignatureReturnConflict
+        )
+    });
+    let primary_shell = |diagnostic: &SymbolDiagnostic| {
+        if diagnostic.candidates().len() < 2 {
+            return Err("missing competing declaration");
+        }
+        let primary = diagnostic.shell().ok_or("missing diagnostic anchor")?;
+        if !shells
+            .declaration(primary)
+            .is_some_and(|shell| shell.range() == diagnostic.range())
+        {
+            return Err("missing primary source");
+        }
+        Ok(primary)
+    };
+    // Only an explicit --queue reaches here without offsets.
+    if offsets.is_empty() {
+        if !projections.is_empty() {
+            return Err("unmatched source projection".into());
+        }
+        let mut diagnostics = BTreeSet::new();
+        let mut distinct = BTreeSet::new();
+        for diagnostic in conflicts {
+            if !diagnostics.insert(diagnostic.id()) {
+                return Err("ambiguous diagnostic identity".into());
+            }
+            let primary = primary_shell(diagnostic)?;
+            let mut candidates = BTreeSet::new();
+            let mut spellings = BTreeSet::new();
+            let mut anchor = None;
+            for id in diagnostic.candidates() {
+                let (p, _, _) = rows.get(id).ok_or("unavailable conflict candidate")?;
+                if !candidates.insert(id) {
+                    return Err("ambiguous conflict candidate".into());
+                }
+                if p.shell() == primary {
+                    if anchor.is_some() {
+                        return Err("ambiguous primary candidate".into());
+                    }
+                    anchor = Some(id);
+                }
+                spellings.insert(p.primary_spelling());
+            }
+            writeln!(
+                report,
+                "diagnostic={} {:?} spelling={:?} candidates={}",
+                diagnostic.id().index(),
+                diagnostic.class(),
+                diagnostic.spelling(),
+                candidates.len()
+            )?;
+            let mut write_shell = |role: &str, id| {
+                let (p, bytes, text) = &rows[id];
+                writeln!(
+                    report,
+                    "  {role} shell={} kind={:?} spelling={:?} bytes={}..{} source={:?}",
+                    p.shell().index(),
+                    p.symbol_kind(),
+                    p.primary_spelling(),
+                    bytes.start,
+                    bytes.end,
+                    text
+                )
+            };
+            write_shell("primary", anchor.ok_or("missing primary candidate")?)?;
+            for id in diagnostic.candidates() {
+                write_shell("candidate", id)?;
+            }
+            for (id, (p, _, _)) in &rows {
+                if !candidates.contains(id) && spellings.contains(p.primary_spelling()) {
+                    write_shell("same-spelling", id)?;
+                }
+            }
+            distinct.extend(candidates);
+        }
+        writeln!(
+            report,
+            "diagnostics={} distinct_candidates={}",
+            diagnostics.len(),
+            distinct.len()
+        )?;
+        return Ok(report);
+    }
+    let groups = env
+        .overloads()
+        .iter()
+        .flat_map(|g| g.candidates().iter().map(move |id| (id, g.id().index())))
+        .collect::<BTreeMap<_, _>>();
     for offset in offsets {
         let mut hits = rows
             .iter()
@@ -209,27 +309,12 @@ fn inspect(
             "byte={offset} selected shell={}",
             projection.shell().index()
         )?;
-        let mut related = std::collections::BTreeSet::new();
-        for diagnostic in collected.diagnostics().iter().filter(|d| {
-            d.candidates().contains(selected)
-                && matches!(
-                    d.class(),
-                    SymbolDiagnosticClass::DuplicateDeclaration
-                        | SymbolDiagnosticClass::IllegalOverloadGroup
-                        | SymbolDiagnosticClass::SameSignatureDefinitionConflict
-                        | SymbolDiagnosticClass::SameSignatureReturnConflict
-                )
-        }) {
-            if diagnostic.candidates().len() < 2 {
-                return Err("missing competing declaration".into());
-            }
-            let primary = diagnostic.shell().ok_or("missing diagnostic anchor")?;
-            if !shells
-                .declaration(primary)
-                .is_some_and(|shell| shell.range() == diagnostic.range())
-            {
-                return Err("missing primary source".into());
-            }
+        let mut related = BTreeSet::new();
+        for diagnostic in conflicts
+            .clone()
+            .filter(|d| d.candidates().contains(selected))
+        {
+            let primary = primary_shell(diagnostic)?;
             write!(
                 report,
                 "  diagnostic={} {:?} spelling={:?} primary={} candidates=",
