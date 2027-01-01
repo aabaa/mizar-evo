@@ -5,6 +5,9 @@
 //! Prefix the offsets with --others (e.g. --others 69 335 145) to jump from every
 //! candidate covering each byte to the other declarations in each of its diagnostics.
 //! Use a destination's first byte to follow it back. Spelling alone gives no destination.
+//! Use --split START END (e.g. --split 229 358) for a nonempty original byte range.
+//! A split requires both a wholly selected candidate and a disjoint candidate.
+//! Jump to each outside destination at its first byte. Partial overlaps are shown separately.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -60,27 +63,51 @@ impl LexicalSummaryProvider for LocalOnly {
     }
 }
 
+enum Query {
+    Points(Vec<usize>),
+    Others(Vec<usize>),
+    Queue,
+    Split(TextRange),
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
-        return Err("expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue)".into());
+        return Err(
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END)"
+                .into(),
+        );
     };
-    let (others, offsets) = match offsets {
-        [flag, rest @ ..] if flag == "--others" => (true, rest),
-        _ => (false, offsets),
+    let query = match offsets {
+        [mode] if mode == "--queue" => Query::Queue,
+        [mode, start, end] if mode == "--split" => {
+            let range = TextRange::try_new(start.parse()?, end.parse()?)
+                .filter(|r| !r.is_empty())
+                .ok_or("expected a nonempty selection with START < END")?;
+            Query::Split(range)
+        }
+        [mode, ..] if mode == "--split" => return Err("expected --split START END".into()),
+        _ => {
+            let (others, offsets) = match offsets {
+                [flag, rest @ ..] if flag == "--others" => (true, rest),
+                _ => (false, offsets),
+            };
+            if offsets.is_empty() {
+                return Err("select at least one original byte offset".into());
+            }
+            let bytes = offsets
+                .iter()
+                .map(|s| s.parse())
+                .collect::<Result<_, _>>()?;
+            if others {
+                Query::Others(bytes)
+            } else {
+                Query::Points(bytes)
+            }
+        }
     };
-    let offsets = match offsets {
-        [] => return Err("select at least one original byte offset".into()),
-        [mode] if !others && mode == "--queue" => vec![],
-        _ => offsets
-            .iter()
-            .map(|s| s.parse())
-            .collect::<Result<_, _>>()?,
-    };
-    print!(
-        "{}",
-        inspect(package, Path::new(root), Path::new(file), &offsets, others)?
-    );
+    let report = inspect(package, Path::new(root), Path::new(file), query)?;
+    print!("{report}");
     Ok(())
 }
 
@@ -88,8 +115,7 @@ fn inspect(
     package: &str,
     root: &Path,
     file: &Path,
-    offsets: &[usize],
-    others: bool,
+    query: Query,
 ) -> Result<String, Box<dyn Error>> {
     let root = root.canonicalize()?;
     let normalized_path = normalize_path(&root, file)?;
@@ -228,8 +254,14 @@ fn inspect(
         }
         Ok(primary)
     };
-    // Only an explicit --queue reaches here without offsets.
-    if offsets.is_empty() || others {
+    // Queue, interval and peer queries validate every diagnostic before returning.
+    let Query::Points(offsets) = &query else {
+        if let Query::Split(range) = query {
+            original
+                .get(range.start..range.end)
+                .ok_or("selection is outside the source or cuts a UTF-8 character")?;
+            writeln!(report, "selection={}..{}", range.start, range.end)?;
+        }
         if !projections.is_empty() {
             return Err("unmatched source projection".into());
         }
@@ -249,6 +281,7 @@ fn inspect(
         let mut diagnostics = BTreeSet::new();
         let mut distinct = BTreeSet::new();
         let mut memberships: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut splits = 0;
         for diagnostic in conflicts {
             if !diagnostics.insert(diagnostic.id()) {
                 return Err("ambiguous diagnostic identity".into());
@@ -271,7 +304,46 @@ fn inspect(
                 spellings.insert(p.primary_spelling());
             }
             let anchor = anchor.ok_or("missing primary candidate")?;
-            if others {
+            if let Query::Split(range) = query {
+                let mut inside = Vec::new();
+                let mut outside = Vec::new();
+                for id in diagnostic.candidates() {
+                    let bytes = rows[id].1;
+                    if range.start <= bytes.start && bytes.end <= range.end {
+                        inside.push(id);
+                    } else if bytes.end <= range.start || range.end <= bytes.start {
+                        outside.push(id);
+                    } else {
+                        writeln!(
+                            report,
+                            "excluded partial candidate diagnostic={} {:?}",
+                            diagnostic.id().index(),
+                            diagnostic.class()
+                        )?;
+                        write_shell(&mut report, "partial", id)?;
+                    }
+                }
+                if !inside.is_empty() && !outside.is_empty() {
+                    splits += 1;
+                    writeln!(
+                        report,
+                        "split diagnostic={} {:?} candidates={} inside={} outside={}",
+                        diagnostic.id().index(),
+                        diagnostic.class(),
+                        candidates.len(),
+                        inside.len(),
+                        outside.len()
+                    )?;
+                    for id in inside {
+                        write_shell(&mut report, "inside", id)?;
+                    }
+                    for id in outside {
+                        write_shell(&mut report, "destination", id)?;
+                    }
+                }
+                continue;
+            }
+            if matches!(query, Query::Others(_)) {
                 for id in candidates {
                     memberships.entry(id).or_default().push(diagnostic);
                 }
@@ -296,7 +368,11 @@ fn inspect(
             }
             distinct.extend(candidates);
         }
-        if others {
+        if matches!(query, Query::Split(_)) {
+            writeln!(report, "splits={splits}")?;
+            return Ok(report);
+        }
+        if let Query::Others(offsets) = &query {
             for offset in offsets {
                 writeln!(report, "byte={offset}")?;
                 let mut found = false;
@@ -334,7 +410,7 @@ fn inspect(
             distinct.len()
         )?;
         return Ok(report);
-    }
+    };
     let groups = env
         .overloads()
         .iter()
@@ -427,7 +503,7 @@ fn follows_only_diagnostic_candidates_from_either_end() {
         "::",
     ]
     .map(|marker| source.find(marker).unwrap());
-    let report = inspect("studio", &root, file, &offsets, false).unwrap();
+    let report = inspect("studio", &root, file, Query::Points(offsets.into())).unwrap();
     let parts = report.split("\nbyte=").skip(1).collect::<Vec<_>>();
     let [first, last, other, theorem, lemma, attr, ray, outside] = &parts[..] else {
         panic!("{report}");
