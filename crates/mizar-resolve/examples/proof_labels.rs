@@ -51,10 +51,13 @@ impl LexicalSummaryProvider for LocalOnly {
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1).peekable();
     let file = args.next().ok_or("expected a path to src/<module>.miz")?;
-    let shared = args.next_if(|arg| arg == "--shared").is_some();
-    if shared && args.len() != 1 {
-        return Err("expected --shared LINE:COLUMN".into());
+    let mode = args.next_if(|arg| matches!(arg.as_str(), "--shared" | "--reading-order"));
+    if let Some(flag) = &mode
+        && args.len() != 1
+    {
+        return Err(format!("expected {flag} LINE:COLUMN").into());
     }
+    let reading_order = mode.as_deref() == Some("--reading-order");
     let path = Path::new(&file).canonicalize()?;
     let stem = path
         .file_stem()
@@ -191,19 +194,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok((*theorem, parents.get(&id).copied().unwrap_or(id)))
     };
     let mut outgoing = BTreeMap::new();
+    let mut unowned = Vec::new();
     let mut sites = BTreeSet::new();
     for (_, entry) in table.iter() {
         sites.insert(entry.site().node());
-        outgoing
-            .entry(owner(entry.origin().structural_path())?)
-            .or_insert_with(Vec::new)
-            .push(entry);
+        let key = owner(entry.origin().structural_path());
+        if reading_order && key.is_err() {
+            unowned.push(entry);
+            continue;
+        }
+        outgoing.entry(key?).or_insert_with(Vec::new).push(entry);
     }
     println!("{file} (1-based line:column, Unicode characters)");
     println!("Only collected explicit citations. Nested proofs and blocks have separate owners.");
     println!("Order does not imply necessity. Zero citations do not imply safe deletion.");
     println!("Proof acceptance and complete dependencies are outside this view.");
-    if !shared {
+    if mode.is_none() {
         for diagnostic in result.diagnostics() {
             let primary = show(diagnostic.primary_range());
             print!("{:?} {primary}", diagnostic.kind());
@@ -247,7 +253,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             let line = context(entry.site().range());
             println!("citation {}\n    {line}", citation(entry));
-            let Some(label) = target(entry) else { continue };
+            let Some(label) = target(entry) else {
+                if reading_order {
+                    println!("  open reference, no local starting step");
+                }
+                continue;
+            };
             label
         } else if let Some(label) = labels
             .projections()
@@ -260,9 +271,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             continue;
         };
         let declaration = root.declaration_range();
-        let line = context(declaration);
-        println!("{:?} {}\n    {line}", root.kind(), show(declaration));
-        if shared {
+        if !reading_order {
+            let line = context(declaration);
+            println!("{:?} {}\n    {line}", root.kind(), show(declaration));
+        }
+        if mode.is_some() {
             // A statement's citations can only be attributed to a single local label.
             let mut labels_per_owner = BTreeMap::new();
             for step in labels
@@ -270,25 +283,113 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .iter()
                 .filter(|l| l.kind() == LabelKind::ProofStep)
             {
-                let key = owner(step.origin().structural_path())?;
-                *labels_per_owner.entry(key).or_insert(0_usize) += 1;
+                let key = owner(step.origin().structural_path());
+                if reading_order && key.is_err() {
+                    continue;
+                }
+                *labels_per_owner.entry(key?).or_insert(0_usize) += 1;
             }
             let unique_owner = |step: &LabelProjection| {
                 let key = owner(step.origin().structural_path()).ok()?;
                 (step.kind() == LabelKind::ProofStep && labels_per_owner.get(&key) == Some(&1))
                     .then_some(key)
             };
-            let start = unique_owner(root).ok_or("select a uniquely owned local proof step")?;
-            let local = |entry: &LabelRefEntry| {
-                let step = target(entry)?;
-                let key = unique_owner(step)?;
-                (key.0 == start.0).then_some((step.origin_path(), key))
+            let Some(start) = unique_owner(root) else {
+                if reading_order {
+                    println!("  open {} (external or unknown owner)", show(declaration));
+                    return Ok(());
+                }
+                return Err("select a uniquely owned local proof step".into());
             };
+            let local = |entry: &LabelRefEntry| {
+                let step = target(entry).ok_or("no local target")?;
+                if step.kind() != LabelKind::ProofStep {
+                    return Err("external");
+                }
+                let key = unique_owner(step).ok_or("unknown owner")?;
+                (key.0 == start.0)
+                    .then_some((step.origin_path(), key))
+                    .ok_or("external")
+            };
+
+            if reading_order {
+                for entry in unowned {
+                    if entry.origin().structural_path().first() == Some(&start.0) {
+                        println!("  open (unknown owner) {}", citation(entry));
+                    }
+                }
+                let range = |id| declarations[&(id, LabelKind::ProofStep)].declaration_range();
+                let mut pending = vec![(root.origin_path(), start)];
+                let mut remaining = BTreeMap::new();
+                let mut cited_by = BTreeMap::new();
+                let mut ready = BTreeSet::new();
+                while let Some((id, key)) = pending.pop() {
+                    if remaining.contains_key(&id) {
+                        continue;
+                    }
+                    let mut count = 0_usize;
+                    for &entry in outgoing.get(&key).into_iter().flatten() {
+                        match local(entry) {
+                            Ok((prerequisite, owner)) => {
+                                pending.push((prerequisite, owner));
+                                cited_by
+                                    .entry(prerequisite)
+                                    .or_insert_with(Vec::new)
+                                    .push((id, entry.site().range()));
+                                count += 1;
+                            }
+                            Err(reason) => println!(
+                                "  open ({reason}) from {} by {}",
+                                show(range(id)),
+                                citation(entry)
+                            ),
+                        }
+                    }
+                    remaining.insert(id, count);
+                    if count == 0 {
+                        ready.insert((range(id).start, id));
+                    }
+                }
+
+                // Count and release one edge per site, even for repeated citations.
+                let mut order = Vec::new();
+                while let Some((_, id)) = ready.pop_first() {
+                    order.push(id);
+                    for &(caller, _) in cited_by.get(&id).into_iter().flatten() {
+                        let count = remaining.get_mut(&caller).expect("reachable caller");
+                        *count -= 1;
+                        if *count == 0 {
+                            ready.insert((range(caller).start, caller));
+                        }
+                    }
+                }
+                if order.len() != remaining.len() {
+                    println!("  cycle in resolved citations, no reading order");
+                    return Ok(());
+                }
+                println!("Reading order for resolved local citations");
+                for id in order {
+                    println!("  {}", show(range(id)));
+                    if let Some(uses) = cited_by.get_mut(&id) {
+                        uses.sort_by_key(|(_, site)| site.start);
+                        for &(caller, site) in uses.iter() {
+                            let at = position(site).start;
+                            println!(
+                                "    cited at {}:{} by {}",
+                                at.line,
+                                at.column,
+                                show(range(caller))
+                            );
+                        }
+                    }
+                }
+                return Ok(());
+            }
 
             // Group repeated sites before expanding each distinct first target once.
             let mut branches = BTreeMap::new();
             for &entry in outgoing.get(&start).into_iter().flatten() {
-                if let Some(branch) = local(entry) {
+                if let Ok(branch) = local(entry) {
                     branches.entry(branch).or_insert_with(Vec::new).push(entry);
                 } else {
                     println!("  excluded direct citation {}", citation(entry));
@@ -297,7 +398,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let mut matches = BTreeMap::new();
             for branch in branches.keys() {
                 for &entry in outgoing.get(&branch.1).into_iter().flatten() {
-                    if let Some((base, _)) = local(entry) {
+                    if let Ok((base, _)) = local(entry) {
                         matches
                             .entry(base)
                             .or_insert_with(BTreeMap::new)
