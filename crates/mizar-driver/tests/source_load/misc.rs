@@ -1191,6 +1191,86 @@ fn scheduled_source_frontend_prefix_publishes_real_parent_and_blocks_later_servi
 }
 
 #[test]
+fn batch_progress_names_the_recorded_blockers_of_an_unrun_importer() {
+    use mizar_driver::cli::{CliBatchInput, CliSnapshotInputs, run_batch_with_driver};
+
+    let fixture = WorkspaceLeafFixture::new(
+        b"import alpha.leaf;\ndefinition\nend;\n",
+        b"import mml.absent;\ndefinition\nend;\n",
+        None,
+        usize::MAX,
+    );
+    let request = fixture.submission.session.request();
+    let mut input = CliBatchInput::new(
+        "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n",
+        r#"schema_version = 1
+        [[package]]
+        name = "alpha"
+        version = "0.1.0"
+        source = { kind = "workspace", path = "alpha" }
+        dependencies = []"#,
+        "alpha",
+        vec![
+            WorkspaceSourceFile::new("src/main.miz", "main.miz"),
+            WorkspaceSourceFile::new("src/leaf.miz", "leaf.miz"),
+        ],
+        CliSnapshotInputs::new(
+            request.source_inputs.clone(),
+            request.dependency_inputs.clone(),
+            request.verifier_config,
+        ),
+    );
+    input.dependency_overlay = complete_leaf_import_overlay();
+    let output = run_batch_with_driver(
+        ["build", "--workspace", request.workspace_root.as_str()],
+        input,
+        &mut fixture.scheduled_driver(),
+        &fixture.ids,
+        &SnapshotRegistry::new(),
+    );
+    assert_eq!(output.process_code(), 1, "{}", output.stderr);
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.ends_with("session_finished outcome=failed\n"));
+    assert_eq!(output.stderr.matches("state=failed").count(), 1);
+    assert_eq!(output.stderr.matches("state=blocked").count(), 9);
+
+    let failed = fixture.task(TaskKind::Frontend, "leaf").id.as_str();
+    let importer = fixture.task(TaskKind::Frontend, "main").id.as_str();
+    let resolve = fixture.task(TaskKind::ModuleResolve, "main").id.as_str();
+    let artifact = fixture.task(TaskKind::ArtifactCommit, "leaf").id.as_str();
+    let progress = |id: &str| {
+        let prefix = format!("mizar build: task_progress task={id} ");
+        output
+            .stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        progress(failed),
+        [
+            "scheduler_event=task_became_ready state=ready",
+            "scheduler_event=task_started state=running",
+            "scheduler_event=task_finished state=failed",
+        ]
+    );
+    let blocked = "scheduler_event=task_blocked state=blocked";
+    assert_eq!(
+        progress(importer),
+        [format!("{blocked} blocked_by={failed}")]
+    );
+    let mut parents = [importer, artifact];
+    parents.sort();
+    assert_eq!(
+        progress(resolve),
+        [format!(
+            "{blocked} blocked_by={} blocked_by={}",
+            parents[0], parents[1]
+        )]
+    );
+}
+
+#[test]
 fn scheduled_frontend_import_failure_retains_diagnostics_and_blocks_dependents() {
     let fixture = Fixture::new(b"import mml.no_such;\ndefinition\nend;\n");
     let ids = InMemorySessionIdAllocator::new();
