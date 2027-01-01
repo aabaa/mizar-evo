@@ -54,6 +54,10 @@ Diagnostics runs the same checks. Report the first failure with available
 package, source and owner reason on stderr or as a command status on stdout
 with `--message-format json`. This assigns no diagnostic code or span.
 Usage or recursive entry exits 2, failures exit 1 and current success exits 0.
+On a missing local lock, human errors identify the current member and enclosing
+root only when the locked Cargo graph confirms membership. If `--package`
+matches only non-members, list their names and versions in Build key order.
+Neither hint changes selection or appears in Watch or JSON.
 
 `cargo mizar --help` lists the commands. Each analysis or refinement tool
 accepts `--help` alone and the options in [§§23.9–12](../../../spec/en/23.package_management_and_build_system.md#239-citation-refinement)

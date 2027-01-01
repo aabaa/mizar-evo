@@ -421,7 +421,7 @@ fn main() -> ExitCode {
         let result = match &before {
             _ if tool.is_some() => Err(format!("{command} service unavailable").into()),
             Some(Err(error) | Ok((_, Err(error)))) => Err(error.clone().into()),
-            _ => dispatch(if watch { "check" } else { command }, package, json),
+            _ => dispatch(command, package, json),
         };
         if watch && before != Some(observe()) {
             continue;
@@ -1344,11 +1344,52 @@ fn dispatch(
     let workspace = WorkspaceRoot::new(root.to_str().ok_or("non-Unicode workspace")?);
     let toolchain = env!("CARGO_PKG_VERSION").parse()?;
     let inputs = default_runtime_hash(&root, None).ok_or("expected Cargo.toml and Cargo.lock")?;
-    let selection = LockedWorkspace::read(&workspace, package)?;
+    let explain = !json && command != "watch";
+    let selection = LockedWorkspace::read(&workspace, package).map_err(|error| {
+        // The enclosing manifest/lock pair is only a hint. Require Cargo to
+        // confirm this directory is a member before suggesting a different root.
+        if explain
+            && root
+                .join("Cargo.lock")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            && let Some(parent) = root
+                .ancestors()
+                .skip(1)
+                .find(|dir| dir.join("Cargo.toml").is_file() && dir.join("Cargo.lock").is_file())
+            && let Some(path) = parent.to_str()
+            && let Ok(graph) = read_cargo_workspace(&WorkspaceRoot::new(path), &toolchain)
+            && let Some((key, _)) = graph
+                .iter()
+                .find(|(_, p)| p.workspace_member && p.root == root)
+        {
+            return format!(
+                "started in member {}@{}. Run from workspace root {path:?}",
+                key.name, key.version
+            );
+        }
+        error
+    })?;
     let packages = selection.packages();
     let members = selection.members().collect::<Vec<_>>();
     if members.is_empty() || package.is_some() && members.len() != 1 {
-        return Err("expected a matching Mizar workspace member".into());
+        let message = "expected a matching Mizar workspace member";
+        if explain
+            && members.is_empty()
+            && let Some(name) = package
+        {
+            let excluded = packages
+                .iter()
+                .filter(|(key, p)| key.name == name && !p.workspace_member)
+                .map(|(key, _)| format!("{}@{}", key.name, key.version))
+                .collect::<Vec<_>>();
+            if !excluded.is_empty() {
+                return Err(
+                    format!("{message} (non-member packages: {})", excluded.join(", ")).into(),
+                );
+            }
+        }
+        return Err(message.into());
     }
 
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
