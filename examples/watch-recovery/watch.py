@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 COMMAND = ["cargo", "mizar", "watch", "--locked", "--offline", "--message-format", "json", "--count"]
-USAGE = "watch.py record DIR COUNT (--workspace | --package NAME)  or  watch.py read DIR"
+USAGE = "watch.py record DIR COUNT (--workspace | --package NAME)  or  watch.py (read | failure-runs) DIR"
 
 
 def selection(args):
@@ -84,7 +84,7 @@ def report_error(line, scope):
     return None
 
 
-def read(directory):
+def read(directory, *, failure_runs=False):
     receipt = (directory / "run.json").read_bytes()
     run = json.loads(receipt.decode(), object_pairs_hook=unique)
     if (not receipt.endswith(b"\n") or not isinstance(run, dict)
@@ -106,6 +106,32 @@ def read(directory):
         raise ValueError("watch exit disagrees with final report")
 
     print(*scope, f"(watch exit {code})")
+    if failure_runs:
+        if all(error is None for error in reports):
+            print("no failures")
+        start = 0
+        while start < len(reports):
+            if reports[start] is None:
+                start += 1
+                continue
+            changes = [start]
+            end = start + 1
+            while end < len(reports) and reports[end] is not None:
+                if reports[end] != reports[end - 1]:
+                    changes.append(end)
+                end += 1
+            if end == start + 1:
+                state = "single recorded error"
+            else:
+                state = "recorded error changed" if len(changes) > 1 else "same recorded error"
+            recovery = (f"recovered at pass watch.jsonl:{end + 1}" if end < len(reports)
+                        else "unrecovered at end")
+            print(f"watch.jsonl:{start + 1}-{end} | failures {end - start} | {state} | {recovery}")
+            for index in changes:
+                print(f"  watch.jsonl:{index + 1} {json.dumps(reports[index], ensure_ascii=False)}")
+            start = end + 1
+        return code
+
     previous = "none"
     for number, error in enumerate(reports, 1):
         if number == 1:
@@ -127,6 +153,8 @@ try:
             sys.exit(record(Path(directory), args))
         case ["read", directory]:
             sys.exit(read(Path(directory)))
+        case ["failure-runs", directory]:
+            sys.exit(read(Path(directory), failure_runs=True))
         case _:
             raise ValueError(USAGE)
 except (OSError, ValueError, TypeError, RecursionError) as exc:
