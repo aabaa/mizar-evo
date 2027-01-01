@@ -2183,11 +2183,19 @@ fn stage(
                 && owned
                     .keys()
                     .any(|&other| other != id && other.path() == id.path())
-                && let Some((owner, _)) =
+                && let Some((owner, package)) =
                     packages.iter().find(|(_, p)| &p.package_id == id.package())
             {
+                let origin = if owner.name == key.name
+                    && owner.version == key.version
+                    && let Ok(dir) = package.root.strip_prefix(workspace.as_str())
+                {
+                    format!("from {dir:?}, ")
+                } else {
+                    String::new()
+                };
                 return format!(
-                    "dependency {}@{} {path} (selected {}@{}): {error}",
+                    "dependency {}@{} {path} ({origin}selected {}@{}): {error}",
                     owner.name, owner.version, key.name, key.version
                 );
             }
