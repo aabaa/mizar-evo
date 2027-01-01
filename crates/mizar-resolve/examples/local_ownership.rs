@@ -14,9 +14,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let query = match args.as_slice() {
         [] => None,
         [action, path, from, entry, package] if action == "--owners" && from == "--from" => {
-            Some((path, entry, package))
+            Some((Some(path), &[][..], entry, package))
         }
-        _ => return Err("usage: local_ownership [--owners PATH --from ENTRY_PATH PACKAGE]".into()),
+        [action, bytes @ .., from, entry, package]
+            if action == "--same-file" && !bytes.is_empty() && from == "--from" =>
+        {
+            Some((None, bytes, entry, package))
+        }
+        _ => {
+            return Err("usage: local_ownership [(--owners PATH | --same-file BYTE...) --from ENTRY_PATH PACKAGE]".into());
+        }
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/local-ownership")
@@ -81,15 +88,20 @@ fn main() -> Result<(), Box<dyn Error>> {
             &Default::default(),
         )
     };
-    if let Some((original, entry_path, package)) = query {
+    if let Some((original, bytes, entry_path, package)) = query {
         let key_for = |s: &LoadedSource| {
             packages
                 .keys()
                 .find(|key| key.source == s.package_id.as_str())
         };
-        let candidates = owners
-            .get(Path::new(original))
-            .ok_or("original not loaded")?;
+        let owner_query = if let Some(path) = original {
+            Some((
+                path,
+                owners.get(Path::new(path)).ok_or("original not loaded")?,
+            ))
+        } else {
+            None
+        };
         let mut entries = owners
             .get(Path::new(entry_path))
             .ok_or("entry path not loaded")?
@@ -132,6 +144,82 @@ fn main() -> Result<(), Box<dyn Error>> {
             entry.source_id.to_nonportable_provenance_string(),
             caller.source_id.to_nonportable_provenance_string()
         );
+        let Some((original, candidates)) = owner_query else {
+            // Start from direct bindings, keeping each site's own module and origins.
+            let mut sites = Vec::new();
+            for edge in imports.resolution().resolved() {
+                let span = edge.range();
+                if edge.recovered() || span.source_id != caller.source_id || span.start >= span.end
+                {
+                    return Err("invalid import site".into());
+                }
+                let site = caller
+                    .source_text
+                    .get(span.start..span.end)
+                    .ok_or("invalid import range")?;
+                let id = edge.target();
+                let (source, input) = sources
+                    .iter()
+                    .find(|(s, _)| &identity(s) == id)
+                    .ok_or("missing direct import source")?;
+                let SourceOriginInput::Disk { path } = &input.origin else {
+                    return Err("expected disk input".into());
+                };
+                let original = path.strip_prefix(&root)?.to_str().ok_or("non-UTF-8 path")?;
+                let target = checked(original, source).ok_or("target source mismatch")?;
+                let key = key_for(source).ok_or("missing target package")?;
+                let summary = imports
+                    .summaries()
+                    .iter()
+                    .find(|summary| {
+                        summary.module.package_id == id.package().as_str()
+                            && summary.module.module_path == id.path().as_str()
+                            && summary.source_hash == target.source_hash
+                    })
+                    .ok_or("missing direct import summary")?;
+                let mut detail = format!(
+                    "{entry_path} loaded[{}..{}] {site} -> {} {} ({}) / {} at {} (resolver {})",
+                    span.start,
+                    span.end,
+                    key.name,
+                    key.version,
+                    key.source,
+                    id.path().as_str(),
+                    target.normalized_path.as_str(),
+                    target.source_id.to_nonportable_provenance_string()
+                );
+                for label in &summary.exported_labels {
+                    detail.push_str(&format!(
+                        "\n    {} origin_id={}",
+                        label.label, label.origin_id
+                    ));
+                }
+                sites.push((span, &target.file_path, detail));
+            }
+            for byte in bytes {
+                let position = byte.parse::<usize>()?;
+                let mut hits = sites
+                    .iter()
+                    .filter(|(span, _, _)| (span.start..span.end).contains(&position));
+                let (selected, path, detail) = hits.next().ok_or("no direct import at byte")?;
+                if hits.next().is_some() {
+                    return Err("ambiguous import position".into());
+                }
+                println!("loaded byte {position}: {detail}");
+                println!("  disk {}", path.strip_prefix(&root)?.display());
+                let mut found = false;
+                for (span, other, detail) in &sites {
+                    if span != selected && other.as_os_str() == path.as_os_str() {
+                        println!("  other import {detail}");
+                        found = true;
+                    }
+                }
+                if !found {
+                    println!("  no other direct import");
+                }
+            }
+            return Ok(());
+        };
         println!("{original} -> {} owner(s)", candidates.len());
         for source in candidates {
             let id = identity(source);
