@@ -31,6 +31,17 @@ shortest routes. Rank follows module path then full key order at each fork.
 Import plus re-export counts once. Counts and rank are decimal strings.
 An unreachable target or a rank outside 1 through shortest_count fails.
 
+To resume at a prefix, give the same root and target, then a global rank
+and the full keys already visited after the root, in order. Repeat --rank
+for other prefixes in the same graph.
+
+    python3 examples/analysis_consumers.py --resume-routes graph.json "$root" "$target" --rank 1 "$cedar" --rank 2 "$heath"
+
+Each prefix owns an inclusive interval of global ranks. A rank outside
+that interval fails. The suffix starts at the last visited key. A missing
+or non-shortest edge stops that prefix at the first deviation, with null
+kinds for a missing edge. Unknown keys and core are rejected.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -84,6 +95,7 @@ path. Limits have no path. Null footprint values mean UNKNOWN. Only a
 fresh check can assess an edit. The captures cannot establish policy identity.
 """
 
+import argparse
 from collections import Counter
 from graphlib import TopologicalSorter
 import json
@@ -266,15 +278,11 @@ def shortest_steps(report, order, target):
     return distance, steps
 
 
-def shortest_routes(filename, root, target, rank):
+def shortest_routes(filename, root, target, rank=None, *, prefixes=()):
     report, _, order, _ = read_layer_graph(filename, [root, target])
     distance, steps = shortest_steps(report, order, target)
     if root not in distance:
         raise ValueError("target unreachable from root")
-    if not re.fullmatch(r"[1-9][0-9]*", rank):
-        raise ValueError("expected a positive decimal route rank")
-    k = int(rank)
-
     # Restrict suffix counts to the root's shortest routes, including unchosen branches.
     active = {root}
     for source in reversed(steps):
@@ -284,10 +292,53 @@ def shortest_routes(filename, root, target, rank):
     for source, children in steps.items():
         if source in active and source != target:
             counts[source] = sum(counts[n] for n in children)
-    if k > counts[root]:
-        raise ValueError("rank exceeds shortest route count")
 
     nodes, edges = report["nodes"], report["edges"]
+    result = {
+        "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
+        "target": target, "distance": distance[root], "shortest_count": str(counts[root]),
+    }
+
+    def resume(rank, *visited):
+        if not re.fullmatch(r"[1-9][0-9]*", rank):
+            raise ValueError("expected a positive decimal route rank")
+        prefix = [root]
+        first = 1
+        for dest in visited:
+            source = prefix[-1]
+            if dest not in edges:
+                raise ValueError(f"expected an exact non-core key after {source!r}: {dest!r}")
+            # Earlier siblings own entire blocks, even when their paths rejoin.
+            for n in steps[source]:
+                if n == dest:
+                    break
+                first += counts[n]
+            else:
+                deviation = {"from": source, "to": dest, "kinds": edges[source].get(dest)}
+                return {"prefix": prefix, "deviation": deviation}
+            prefix.append(dest)
+
+        last = first + counts[prefix[-1]] - 1
+        k = int(rank)
+        if not first <= k <= last:
+            if not visited:
+                raise ValueError("rank exceeds shortest route count")
+            raise ValueError(f"rank {rank} outside prefix interval {first}..{last}")
+        k -= first - 1
+        path = [prefix[-1]]
+        while path[-1] != target:
+            for n in steps[path[-1]]:
+                if k <= counts[n]:
+                    path.append(n)
+                    break
+                k -= counts[n]
+        return {"prefix": prefix, "first_rank": str(first), "last_rank": str(last),
+                "rank": rank, "suffix": path}
+
+    if prefixes:
+        return {**result, "resumptions": [resume(*p) for p in prefixes]}
+
+    path = resume(rank)["suffix"]
     choices = {}
     for source in active - {target}:
         onward = set(steps[source])
@@ -296,19 +347,7 @@ def shortest_routes(filename, root, target, rank):
             for n in sorted(edges[source].keys() - {"core"}, key=lambda n: (nodes[n]["path"], n))
         ]
 
-    # Each next key starts a contiguous block of counts[key] suffixes.
-    path = [root]
-    while path[-1] != target:
-        for n in steps[path[-1]]:
-            if k <= counts[n]:
-                path.append(n)
-                break
-            k -= counts[n]
-    return {
-        "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
-        "target": target, "distance": distance[root], "shortest_count": str(counts[root]),
-        "choices": choices, "rank": rank, "path": path,
-    }
+    return {**result, "choices": choices, "rank": rank, "path": path}
 
 
 def compare_reachability(before, after, root, target):
@@ -543,6 +582,17 @@ def policy_index(filename, check):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args[:1] == ["--resume-routes"]:
+            parser = argparse.ArgumentParser(prog=f"{sys.argv[0]} --resume-routes", allow_abbrev=False)
+            parser.add_argument("report")
+            parser.add_argument("root")
+            parser.add_argument("target")
+            parser.add_argument("--rank", action="append", nargs="+", required=True,
+                                metavar=("RANK", "KEY"))
+            query = parser.parse_args(args[1:])
+            result = shortest_routes(query.report, query.root, query.target, prefixes=query.rank)
+            print(json.dumps(result, sort_keys=True, indent=2))
+            sys.exit(0)
         if args[:1] == ["--shortest-routes"]:
             if len(args) != 5:
                 sys.exit("usage: analysis_consumers.py --shortest-routes REPORT ROOT TARGET RANK")
@@ -563,6 +613,7 @@ if __name__ == "__main__":
         if len(args) != 2 or args[0] in ("--layers", "--entries", "--compare-reachability"):
             sys.exit("usage: analysis_consumers.py [--layers] REPORT ID | "
                      "--shortest-routes REPORT ROOT TARGET RANK | "
+                     "--resume-routes REPORT ROOT TARGET --rank RANK [KEY ...] | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
