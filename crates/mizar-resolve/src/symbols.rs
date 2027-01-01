@@ -24,7 +24,7 @@ use crate::resolved_ast::{
     FullyQualifiedName, LocalSymbolId, ModuleId, ResolvedNodeId, SemanticOrigin,
     SurfaceResolvedArena, SymbolId, SymbolRef,
 };
-use mizar_session::{SourceAnchor, SourceId, SourceRange};
+use mizar_session::{LoadedToOriginalRange, SourceAnchor, SourceId, SourceRange};
 use mizar_syntax::{SurfaceAst, SurfaceNodeId, SurfaceNodeKind, SurfaceNodeView, SurfaceTokenKind};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1670,6 +1670,71 @@ pub fn source_algorithm_call_inventory<'a>(
         return Err(invalid());
     }
     Ok(inventory)
+}
+
+/// Applications in inventory order, with the caller, direct region kind,
+/// application, callee and written arguments in original snapshot bytes.
+/// The caller's origin identifies the source. A bracket callee is its opening token.
+/// Unresolved means no target was selected, even for a known spelling.
+// Rationale: keep the projection local to this query without a second public inventory.
+#[allow(clippy::type_complexity)]
+pub fn source_algorithm_call_navigation<'a>(
+    source: &'a SurfaceResolvedArena,
+    symbols: &'a SymbolEnv,
+) -> Result<
+    Vec<(
+        &'a SymbolEntry,
+        &'a SurfaceNodeKind,
+        LoadedToOriginalRange,
+        LoadedToOriginalRange,
+        Vec<LoadedToOriginalRange>,
+        crate::resolved_ast::NodeResolutionState,
+    )>,
+    String,
+> {
+    let context = source.source_context().ok_or("missing source context")?;
+    let node = |id| {
+        source
+            .resolved_node_for(id)
+            .and_then(|id| source.arena().node(id))
+            .ok_or("missing algorithm call node")
+    };
+    let original = |id| {
+        let SourceAnchor::Range(range) = node(id)?.origin().anchor() else {
+            return Err("missing algorithm call range".to_owned());
+        };
+        let loaded = mizar_session::TextRange {
+            start: range.start,
+            end: range.end,
+        };
+        match &context.loading_map {
+            Some(map) => map
+                .original_range_for_loaded(range.source_id, loaded)
+                .map_err(|error| format!("{error:?}")),
+            None => Ok(LoadedToOriginalRange {
+                original: loaded,
+                kind: mizar_session::LoadedToOriginalRangeKind::Exact,
+            }),
+        }
+    };
+    let mut rows = Vec::new();
+    for algorithm in source_algorithm_call_inventory(source, symbols)? {
+        for call in algorithm.calls() {
+            rows.push((
+                algorithm.owner(),
+                node(call.region())?.kind(),
+                original(call.application())?,
+                original(call.callee())?,
+                call.arguments()
+                    .iter()
+                    .copied()
+                    .map(original)
+                    .collect::<Result<_, _>>()?,
+                crate::resolved_ast::NodeResolutionState::Unresolved,
+            ));
+        }
+    }
+    Ok(rows)
 }
 
 /// Returns complete same-block recursive groups from explicitly selected body calls.
@@ -3779,8 +3844,7 @@ impl SymbolCollectionResult {
         identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
     ) -> Result<Option<mizar_artifact::module_summary::ModuleSummary>, String> {
         use mizar_artifact::module_summary::{
-            ExportedSymbolSummary, ModuleLexicalSummary, ModuleSummary, SourceRangeSummary,
-            current_schema_version, module_summary_json,
+            ExportedSymbolSummary, SourceRangeSummary, current_schema_version,
         };
         let Some(contributions) = self.export_frontend_lexical_contributions(frontend, identity)
         else {
@@ -3885,26 +3949,14 @@ impl SymbolCollectionResult {
                 .map_err(|error| error.to_string())?;
             exported_symbols.push(row);
         }
-        let mut summary = ModuleSummary {
-            schema_version: current_schema_version(),
-            module: identity.clone(),
-            source_hash: frontend.source.source_hash,
-            interface_hash: frontend.source.source_hash,
+        finish_source_summary(
+            identity,
+            frontend.source.source_hash,
             exported_symbols,
-            exported_labels: Vec::new(),
-            lexical_summary: ModuleLexicalSummary {
-                schema_version: "mizar-resolve/exported-lexical/v1".to_owned(),
-                fingerprint: None,
-                contributions,
-            },
-            reexports: Vec::new(),
-            dependency_interfaces: Vec::new(),
-        };
-        summary
-            .refresh_interface_hash()
-            .map_err(|error| error.to_string())?;
-        module_summary_json(&summary).map_err(|error| error.to_string())?;
-        Ok(Some(summary))
+            Vec::new(),
+            contributions,
+        )
+        .map(Some)
     }
 
     /// Produces direct source lexical payloads, not a complete module summary.
@@ -3989,9 +4041,6 @@ impl SymbolCollectionResult {
         frontend: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
         identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
     ) -> Result<Option<mizar_artifact::module_summary::ModuleSummary>, String> {
-        use mizar_artifact::module_summary::{
-            ModuleLexicalSummary, ModuleSummary, current_schema_version, module_summary_json,
-        };
         if !self.diagnostics.is_empty() {
             return Ok(None);
         }
@@ -4014,26 +4063,14 @@ impl SymbolCollectionResult {
         else {
             return Ok(None);
         };
-        let mut summary = ModuleSummary {
-            schema_version: current_schema_version(),
-            module: identity.clone(),
-            source_hash: frontend.source.source_hash,
-            interface_hash: frontend.source.source_hash,
+        finish_source_summary(
+            identity,
+            frontend.source.source_hash,
             exported_symbols,
-            exported_labels: Vec::new(),
-            lexical_summary: ModuleLexicalSummary {
-                schema_version: "mizar-resolve/exported-lexical/v1".to_owned(),
-                fingerprint: None,
-                contributions,
-            },
-            reexports: Vec::new(),
-            dependency_interfaces: Vec::new(),
-        };
-        summary
-            .refresh_interface_hash()
-            .map_err(|error| error.to_string())?;
-        module_summary_json(&summary).map_err(|error| error.to_string())?;
-        Ok(Some(summary))
+            Vec::new(),
+            contributions,
+        )
+        .map(Some)
     }
 
     /// Composes an unpublished summary from a genuine unchanged source frontend.
@@ -4043,9 +4080,6 @@ impl SymbolCollectionResult {
         frontend: &mizar_frontend::orchestration::FrontendOutput<SurfaceAst>,
         identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
     ) -> Result<Option<mizar_artifact::module_summary::ModuleSummary>, String> {
-        use mizar_artifact::module_summary::{
-            ModuleLexicalSummary, ModuleSummary, current_schema_version, module_summary_json,
-        };
         if !self.diagnostics.is_empty() {
             return Ok(None);
         }
@@ -4094,26 +4128,14 @@ impl SymbolCollectionResult {
         else {
             return Ok(None);
         };
-        let mut summary = ModuleSummary {
-            schema_version: current_schema_version(),
-            module: identity.clone(),
-            source_hash: frontend.source.source_hash,
-            interface_hash: frontend.source.source_hash,
+        finish_source_summary(
+            identity,
+            frontend.source.source_hash,
             exported_symbols,
             exported_labels,
-            lexical_summary: ModuleLexicalSummary {
-                schema_version: "mizar-resolve/exported-lexical/v1".to_owned(),
-                fingerprint: None,
-                contributions,
-            },
-            reexports: Vec::new(),
-            dependency_interfaces: Vec::new(),
-        };
-        summary
-            .refresh_interface_hash()
-            .map_err(|error| error.to_string())?;
-        module_summary_json(&summary).map_err(|error| error.to_string())?;
-        Ok(Some(summary))
+            contributions,
+        )
+        .map(Some)
     }
 
     /// Consumes this result and returns its symbol environment.
@@ -4121,6 +4143,38 @@ impl SymbolCollectionResult {
     pub fn into_env(self) -> SymbolEnv {
         self.env
     }
+}
+
+fn finish_source_summary(
+    identity: &mizar_artifact::module_summary::ModuleSummaryIdentity,
+    source_hash: mizar_session::Hash,
+    exported_symbols: Vec<mizar_artifact::module_summary::ExportedSymbolSummary>,
+    exported_labels: Vec<mizar_artifact::module_summary::ExportedLabelSummary>,
+    contributions: Vec<mizar_artifact::module_summary::LexicalContributionSummary>,
+) -> Result<mizar_artifact::module_summary::ModuleSummary, String> {
+    use mizar_artifact::module_summary::{
+        ModuleLexicalSummary, ModuleSummary, current_schema_version, module_summary_json,
+    };
+    let mut summary = ModuleSummary {
+        schema_version: current_schema_version(),
+        module: identity.clone(),
+        source_hash,
+        interface_hash: source_hash,
+        exported_symbols,
+        exported_labels,
+        lexical_summary: ModuleLexicalSummary {
+            schema_version: "mizar-resolve/exported-lexical/v1".to_owned(),
+            fingerprint: None,
+            contributions,
+        },
+        reexports: Vec::new(),
+        dependency_interfaces: Vec::new(),
+    };
+    summary
+        .refresh_interface_hash()
+        .map_err(|error| error.to_string())?;
+    module_summary_json(&summary).map_err(|error| error.to_string())?;
+    Ok(summary)
 }
 
 const SOURCE_NESTED_FRAENKEL_FUNCTOR_OWNER_VERSION: &str =
@@ -4970,20 +5024,7 @@ impl<'a> SignatureProjectionExtractor<'a> {
                 {
                     return None;
                 }
-                let tokens = pattern
-                    .child_views()
-                    .map(|child| {
-                        if child.is_recovered() || !child.children().is_empty() {
-                            return None;
-                        }
-                        child
-                            .as_token()
-                            .map(|token| (token.kind, token.text.as_ref()))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                if tokens.len() != pattern.children().len() {
-                    return None;
-                }
+                let tokens = direct_pattern_tokens(pattern)?;
                 let mut count = None;
                 for (head, (kind, text)) in tokens.iter().enumerate() {
                     if !matches!(
@@ -5079,20 +5120,7 @@ impl<'a> SignatureProjectionExtractor<'a> {
                 {
                     return None;
                 }
-                let tokens = pattern
-                    .child_views()
-                    .map(|child| {
-                        if child.is_recovered() || !child.children().is_empty() {
-                            return None;
-                        }
-                        child
-                            .as_token()
-                            .map(|token| (token.kind, token.text.as_ref()))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                if tokens.len() != pattern.children().len() {
-                    return None;
-                }
+                let tokens = direct_pattern_tokens(pattern)?;
                 let [(kind, name), tail @ ..] = tokens.as_slice() else {
                     return None;
                 };
@@ -5155,20 +5183,7 @@ impl<'a> SignatureProjectionExtractor<'a> {
             if prefix.is_recovered() {
                 return None;
             }
-            let tokens = prefix
-                .child_views()
-                .map(|child| {
-                    if child.is_recovered() || !child.children().is_empty() {
-                        return None;
-                    }
-                    child
-                        .as_token()
-                        .map(|token| (token.kind, token.text.as_ref()))
-                })
-                .collect::<Option<Vec<_>>>()?;
-            if tokens.len() != prefix.children().len() {
-                return None;
-            }
+            let tokens = direct_pattern_tokens(prefix)?;
             let atoms = match tokens.as_slice() {
                 [atom, (SurfaceTokenKind::ReservedSymbol, "-")] => std::slice::from_ref(atom),
                 [
@@ -6735,6 +6750,24 @@ fn lexer_visible_pattern(view: SurfaceNodeView<'_>) -> bool {
             SurfaceTokenKind::UserSymbol | SurfaceTokenKind::LexemeRun
         )
     })
+}
+
+fn direct_pattern_tokens(view: SurfaceNodeView<'_>) -> Option<Vec<(SurfaceTokenKind, &str)>> {
+    let tokens = view
+        .child_views()
+        .map(|child| {
+            if child.is_recovered() || !child.children().is_empty() {
+                return None;
+            }
+            child
+                .as_token()
+                .map(|token| (token.kind, token.text.as_ref()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if tokens.len() != view.children().len() {
+        return None;
+    }
+    Some(tokens)
 }
 
 fn flattened_tokens(view: SurfaceNodeView<'_>) -> Vec<(SurfaceTokenKind, &str)> {

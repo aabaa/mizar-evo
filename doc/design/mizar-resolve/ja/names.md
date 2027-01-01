@@ -412,6 +412,14 @@ non-inferential structural admission check で、same-owner duplicate spelling �
 independently validなbindingは保持する。exact module/test metricとverification recordは
 central contractがownする。
 
+### テンプレート型パラメータのナビゲーション
+
+`TemplateTypeParameterSourceCollector::navigation_at` はソースに結び付いた arena を必要とする。
+宣言またはリンク済みの生成子の型名の識別子内にカーソルがあると、対応する binding ID と、
+宣言の識別子および出現順に並べた使用箇所の元テキスト上のバイト範囲を返す。
+正確な範囲を復元できない場合や所有者が一意でない場合は結果を返さない。
+テンプレートの引数位置など、他の役割の識別子は対象外とする。
+
 ## Resolver Task 277R2 Fraenkel generator-variable identity
 
 canonical [Task 277R2 contract](../../task_contracts/ja/RESOLVE-FRAENKEL-GENERATOR-VAR-277R2.md)

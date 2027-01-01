@@ -731,6 +731,60 @@ impl<'a> TemplateTypeParameterSourceCollector<'a> {
         })
     }
 
+    /// Selects a parameter by its binder or a linked generator identifier.
+    /// Returns the collection's binding ID, declaration token and source-ordered
+    /// uses. The cursor and half-open ranges use original bytes of the bound snapshot.
+    #[must_use]
+    pub fn navigation_at(
+        &self,
+        source_id: SourceId,
+        byte: usize,
+    ) -> Option<(
+        TemplateTypeParameterBindingId,
+        SourceRange,
+        Vec<SourceRange>,
+    )> {
+        use mizar_session::{LoadedToOriginalRangeKind, SourceAnchor, TextRange};
+
+        let source = self.resolved.source_context()?;
+        if source_id != source.source_id {
+            return None;
+        }
+        let original = |id| {
+            let node = self.resolved.arena().node(id)?;
+            let SourceAnchor::Range(range) = node.origin().anchor() else {
+                return None;
+            };
+            let Some(map) = &source.loading_map else {
+                return Some(*range);
+            };
+            let span = map
+                .original_range_for_loaded(source_id, TextRange::try_new(range.start, range.end)?)
+                .ok()?;
+            (span.kind == LoadedToOriginalRangeKind::Exact).then_some(SourceRange {
+                source_id,
+                start: span.original.start,
+                end: span.original.end,
+            })
+        };
+
+        let rows = self.collect().ok()?;
+        let mut groups = Vec::with_capacity(rows.bindings().len());
+        for (id, binding) in rows.bindings().iter() {
+            groups.push((id, original(binding.binder())?, Vec::new()));
+        }
+        for link in rows.generator_links().iter() {
+            let (_, _, uses) = groups.get_mut(link.binding().index())?;
+            uses.push(original(link.identifier())?);
+        }
+        let contains = |span: &SourceRange| (span.start..span.end).contains(&byte);
+        let mut hits = groups
+            .into_iter()
+            .filter(|(_, binder, uses)| contains(binder) || uses.iter().any(contains));
+        let hit = hits.next()?;
+        hits.next().is_none().then_some(hit)
+    }
+
     fn collect_owner(
         &self,
         owner: SurfaceNodeView<'a>,
@@ -1478,9 +1532,11 @@ struct ExactIdentifierTermReference<'a> {
     identifier: SurfaceNodeView<'a>,
 }
 
-fn exact_fraenkel_generator_variable_candidate(
+fn exact_fraenkel_functor_and_comprehension(
     definition_block: SurfaceNodeView<'_>,
-) -> Option<ExactFraenkelGeneratorVariableCandidate<'_>> {
+    expected_comprehensions: usize,
+    expected_segments: usize,
+) -> Option<(SurfaceNodeView<'_>, SurfaceNodeView<'_>)> {
     if !matches!(
         definition_block.kind(),
         SurfaceNodeKind::DefinitionBlockItem
@@ -1488,25 +1544,21 @@ fn exact_fraenkel_generator_variable_candidate(
     {
         return None;
     }
-    let functors = definition_block
-        .child_views()
-        .filter(|child| matches!(child.kind(), SurfaceNodeKind::FunctorDefinition))
-        .collect::<Vec<_>>();
-    let [functor_definition] = functors.as_slice() else {
-        return None;
-    };
-    if surface_subtree_contains_recovery(*functor_definition)
-        || count_surface_kind(*functor_definition, |kind| {
+    let functor_definition = exact_single_direct_child_with_kind(definition_block, |kind| {
+        matches!(kind, SurfaceNodeKind::FunctorDefinition)
+    })?;
+    if surface_subtree_contains_recovery(functor_definition)
+        || count_surface_kind(functor_definition, |kind| {
             matches!(kind, SurfaceNodeKind::SetComprehension)
-        }) != 1
-        || count_surface_kind(*functor_definition, |kind| {
+        }) != expected_comprehensions
+        || count_surface_kind(functor_definition, |kind| {
             matches!(kind, SurfaceNodeKind::ComprehensionVariableSegment)
-        }) != 1
+        }) != expected_segments
     {
         return None;
     }
 
-    let definiens = exact_single_direct_child_with_kind(*functor_definition, |kind| {
+    let definiens = exact_single_direct_child_with_kind(functor_definition, |kind| {
         matches!(kind, SurfaceNodeKind::TermDefiniens)
     })?;
     let wrapped_comprehension = exact_single_child_with_kind(definiens, |kind| {
@@ -1515,6 +1567,14 @@ fn exact_fraenkel_generator_variable_candidate(
     let comprehension = exact_single_child_with_kind(wrapped_comprehension, |kind| {
         matches!(kind, SurfaceNodeKind::SetComprehension)
     })?;
+    Some((functor_definition, comprehension))
+}
+
+fn exact_fraenkel_generator_variable_candidate(
+    definition_block: SurfaceNodeView<'_>,
+) -> Option<ExactFraenkelGeneratorVariableCandidate<'_>> {
+    let (functor_definition, comprehension) =
+        exact_fraenkel_functor_and_comprehension(definition_block, 1, 1)?;
     let children = comprehension.child_views().collect::<Vec<_>>();
     let [
         open,
@@ -1600,7 +1660,7 @@ fn exact_fraenkel_generator_variable_candidate(
 
     Some(ExactFraenkelGeneratorVariableCandidate {
         definition_block,
-        functor_definition: *functor_definition,
+        functor_definition,
         comprehension,
         segment: *segment,
         binder: *binder,
@@ -1615,40 +1675,8 @@ fn exact_fraenkel_generator_variable_candidate(
 fn exact_nested_fraenkel_generator_variable_candidate(
     definition_block: SurfaceNodeView<'_>,
 ) -> Option<ExactNestedFraenkelGeneratorVariableCandidate<'_>> {
-    if !matches!(
-        definition_block.kind(),
-        SurfaceNodeKind::DefinitionBlockItem
-    ) || surface_subtree_contains_recovery(definition_block)
-    {
-        return None;
-    }
-    let functors = definition_block
-        .child_views()
-        .filter(|child| matches!(child.kind(), SurfaceNodeKind::FunctorDefinition))
-        .collect::<Vec<_>>();
-    let [functor_definition] = functors.as_slice() else {
-        return None;
-    };
-    if surface_subtree_contains_recovery(*functor_definition)
-        || count_surface_kind(*functor_definition, |kind| {
-            matches!(kind, SurfaceNodeKind::SetComprehension)
-        }) != 2
-        || count_surface_kind(*functor_definition, |kind| {
-            matches!(kind, SurfaceNodeKind::ComprehensionVariableSegment)
-        }) != 2
-    {
-        return None;
-    }
-
-    let definiens = exact_single_direct_child_with_kind(*functor_definition, |kind| {
-        matches!(kind, SurfaceNodeKind::TermDefiniens)
-    })?;
-    let wrapped_outer = exact_single_child_with_kind(definiens, |kind| {
-        matches!(kind, SurfaceNodeKind::TermExpression)
-    })?;
-    let outer = exact_single_child_with_kind(wrapped_outer, |kind| {
-        matches!(kind, SurfaceNodeKind::SetComprehension)
-    })?;
+    let (functor_definition, outer) =
+        exact_fraenkel_functor_and_comprehension(definition_block, 2, 2)?;
     let outer_children = outer.child_views().collect::<Vec<_>>();
     let [
         outer_open,
@@ -1716,21 +1744,21 @@ fn exact_nested_fraenkel_generator_variable_candidate(
     Some(ExactNestedFraenkelGeneratorVariableCandidate {
         inner_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             segment: *inner_segment,
             binder: inner_binder,
         },
         outer_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: outer,
             segment: *outer_segment,
             binder: outer_binder,
         },
         mapper_use: ExactFraenkelGeneratorVariableUseCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             role_owner: *inner_mapper_owner,
             reference: mapper_reference,
@@ -1743,40 +1771,8 @@ fn exact_nested_fraenkel_generator_variable_candidate(
 fn exact_nested_multi_fraenkel_generator_variable_candidate(
     definition_block: SurfaceNodeView<'_>,
 ) -> Option<ExactNestedMultiFraenkelGeneratorVariableCandidate<'_>> {
-    if !matches!(
-        definition_block.kind(),
-        SurfaceNodeKind::DefinitionBlockItem
-    ) || surface_subtree_contains_recovery(definition_block)
-    {
-        return None;
-    }
-    let functors = definition_block
-        .child_views()
-        .filter(|child| matches!(child.kind(), SurfaceNodeKind::FunctorDefinition))
-        .collect::<Vec<_>>();
-    let [functor_definition] = functors.as_slice() else {
-        return None;
-    };
-    if surface_subtree_contains_recovery(*functor_definition)
-        || count_surface_kind(*functor_definition, |kind| {
-            matches!(kind, SurfaceNodeKind::SetComprehension)
-        }) != 2
-        || count_surface_kind(*functor_definition, |kind| {
-            matches!(kind, SurfaceNodeKind::ComprehensionVariableSegment)
-        }) != 3
-    {
-        return None;
-    }
-
-    let definiens = exact_single_direct_child_with_kind(*functor_definition, |kind| {
-        matches!(kind, SurfaceNodeKind::TermDefiniens)
-    })?;
-    let wrapped_outer = exact_single_child_with_kind(definiens, |kind| {
-        matches!(kind, SurfaceNodeKind::TermExpression)
-    })?;
-    let outer = exact_single_child_with_kind(wrapped_outer, |kind| {
-        matches!(kind, SurfaceNodeKind::SetComprehension)
-    })?;
+    let (functor_definition, outer) =
+        exact_fraenkel_functor_and_comprehension(definition_block, 2, 3)?;
     if outer.range().start != 93 || outer.range().end != 186 {
         return None;
     }
@@ -1913,28 +1909,28 @@ fn exact_nested_multi_fraenkel_generator_variable_candidate(
     Some(ExactNestedMultiFraenkelGeneratorVariableCandidate {
         inner_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             segment: *inner_segment,
             binder: inner_binder,
         },
         outer_x_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: outer,
             segment: *outer_x_segment,
             binder: outer_x_binder,
         },
         outer_y_binding: ExactFraenkelGeneratorVariableBindingCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: outer,
             segment: *outer_y_segment,
             binder: outer_y_binder,
         },
         mapper_x_use: ExactFraenkelGeneratorVariableUseCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             role_owner: *inner_mapper_owner,
             reference: mapper_x_reference,
@@ -1943,7 +1939,7 @@ fn exact_nested_multi_fraenkel_generator_variable_candidate(
         },
         mapper_y_use: ExactFraenkelGeneratorVariableUseCandidate {
             definition_block,
-            functor_definition: *functor_definition,
+            functor_definition,
             comprehension: inner,
             role_owner: *inner_mapper_owner,
             reference: mapper_y_reference,
@@ -6284,21 +6280,8 @@ impl SourceVariableScopeResolver {
             return Err(SourceVariableScopeError::ModuleMismatch);
         }
 
-        let mut state = VariableResolveState::new(input.ast, input.module_id, scopes, true, false);
-        state.collect_declarations()?;
-        state.validate_declarations()?;
-        state.validate_application_shapes()?;
-        state.collect_references()?;
-        state.resolve_references()?;
-        Ok(ResolvedVariableScope {
-            source_id: input.ast.source_id,
-            module_id: input.module_id.clone(),
-            bindings: state.bindings,
-            function_binders: state.function_binders,
-            references: state.resolved_references,
-            thesis: None,
-            statements: Vec::new(),
-        })
+        let state = VariableResolveState::new(input.ast, input.module_id, scopes, true, false);
+        state.finish_occurrences()
     }
 
     /// Resolves proof-local occurrences, including Given/Consider witnesses.
@@ -6313,21 +6296,8 @@ impl SourceVariableScopeResolver {
             return Err(SourceVariableScopeError::ModuleMismatch);
         }
 
-        let mut state = VariableResolveState::new(input.ast, input.module_id, scopes, true, true);
-        state.collect_declarations()?;
-        state.validate_declarations()?;
-        state.validate_application_shapes()?;
-        state.collect_references()?;
-        state.resolve_references()?;
-        Ok(ResolvedVariableScope {
-            source_id: input.ast.source_id,
-            module_id: input.module_id.clone(),
-            bindings: state.bindings,
-            function_binders: state.function_binders,
-            references: state.resolved_references,
-            thesis: None,
-            statements: Vec::new(),
-        })
+        let state = VariableResolveState::new(input.ast, input.module_id, scopes, true, true);
+        state.finish_occurrences()
     }
 
     /// Resolves proof binding declarations, including named Take witnesses, without proof payloads.
@@ -6340,20 +6310,7 @@ impl SourceVariableScopeResolver {
         }
         let mut state = VariableResolveState::new(input.ast, input.module_id, scopes, true, true);
         state.proof_bindings = true;
-        state.collect_declarations()?;
-        state.validate_declarations()?;
-        state.validate_application_shapes()?;
-        state.collect_references()?;
-        state.resolve_references()?;
-        Ok(ResolvedVariableScope {
-            source_id: input.ast.source_id,
-            module_id: input.module_id.clone(),
-            bindings: state.bindings,
-            function_binders: state.function_binders,
-            references: state.resolved_references,
-            thesis: None,
-            statements: Vec::new(),
-        })
+        state.finish_occurrences()
     }
 }
 
@@ -7688,6 +7645,23 @@ impl<'a> VariableResolveState<'a> {
                     && binding.range.start <= position
             })
             .min_by_key(|binding| binding.id.index())
+    }
+
+    fn finish_occurrences(mut self) -> Result<ResolvedVariableScope, SourceVariableScopeError> {
+        self.collect_declarations()?;
+        self.validate_declarations()?;
+        self.validate_application_shapes()?;
+        self.collect_references()?;
+        self.resolve_references()?;
+        Ok(ResolvedVariableScope {
+            source_id: self.ast.source_id,
+            module_id: self.module.clone(),
+            bindings: self.bindings,
+            function_binders: self.function_binders,
+            references: self.resolved_references,
+            thesis: None,
+            statements: Vec::new(),
+        })
     }
 
     fn build_output(self) -> Result<ResolvedVariableScope, SourceVariableScopeError> {

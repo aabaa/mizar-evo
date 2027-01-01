@@ -3416,6 +3416,86 @@ exec "$REAL_CARGO" "$@"
 }
 
 #[test]
+fn cargo_watch_reports_selected_package_transitions() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+    };
+
+    let f = SourcePathFixture::new();
+    let manifest = |active: &str, second: &str| {
+        format!(
+            "[workspace]\nmembers=['peer']
+             [package]\nname='coast'\nversion='1.0.0'\nedition='2024'
+             [package.metadata.mizar]\nedition='2026'
+             [dependencies]
+             first={{package='tide',path='../first',optional=true}}
+             second={{package='tide',path='../{second}',optional=true}}
+             [features]\ndefault=['dep:{active}']\n"
+        )
+    };
+    f.write("Cargo.toml", &manifest("first", "second"));
+    f.write("src/lib.rs", "");
+    f.write(
+        "src/coast.miz",
+        "definition let X, Y be set; pred CoastDef: X c= Y means
+         for x being object st x in X holds x in Y; end;\n",
+    );
+    // The first version stays in the workspace graph even when coast drops it.
+    f.write(
+        "peer/Cargo.toml",
+        "[package]\nname='peer'\nversion='1.0.0'\nedition='2024'
+         [package.metadata.mizar]\nedition='2026'
+         [dependencies]\ntide={path='../../first'}\n",
+    );
+    f.write("peer/src/lib.rs", "");
+    for (dir, major) in [("first", 1), ("second", 2), ("replacement", 2)] {
+        f.write(
+            &format!("../{dir}/Cargo.toml"),
+            &format!(
+                "[package]\nname='tide'\nversion='{major}.0.0'\nedition='2024'
+                 [package.metadata.mizar]\nedition='2026'\n"
+            ),
+        );
+        f.write(&format!("../{dir}/src/lib.rs"), "");
+        f.write(
+            &format!("../{dir}/src/{dir}.miz"),
+            "private type Wave = set;",
+        );
+    }
+    f.cargo(&["generate-lockfile", "--offline"], 0, "");
+    let mut child = Command::new("timeout")
+        .args(["90", env!("CARGO_BIN_EXE_cargo-mizar"), "mizar", "watch"])
+        .args(["--locked", "--offline", "--package", "coast"])
+        .args(["--count", "3"])
+        .current_dir(f.root())
+        .env("CARGO_TARGET_DIR", f.root().join("target"))
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut next = || lines.next().unwrap().unwrap();
+    assert_eq!(next(), "cargo mizar: check passed");
+    f.replace_manifest("Cargo.toml", &manifest("second", "second"));
+    assert_eq!(
+        next(),
+        "cargo mizar: rechecking (tide@1.0.0 left monitoring, tide@2.0.0 entered monitoring, manifest/lock inputs changed)"
+    );
+    assert_eq!(next(), "cargo mizar: check passed");
+    f.replace_manifest("Cargo.toml", &manifest("second", "replacement"));
+    assert_eq!(
+        next(),
+        "cargo mizar: rechecking (tide@2.0.0 monitoring: 1 entered, 1 left (identity unknown), manifest/lock inputs changed)"
+    );
+    assert_eq!(next(), "cargo mizar: check passed");
+    assert!(lines.next().is_none());
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn cargo_watch_explains_stable_rechecks() {
     use std::{
         io::{BufRead, BufReader, Read},

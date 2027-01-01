@@ -1,0 +1,138 @@
+"""Exercise a built explain_lexing binary on fresh disk sources."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BINARY = Path(sys.argv.pop(1)).resolve()
+DEMO = (Path(__file__).parent / "src/demo.miz").read_bytes().replace(b"\r\n", b"\n")
+
+
+class Lexing(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "project/src/demo.miz"
+        self.path.parent.mkdir(parents=True)
+        self.path.write_bytes(DEMO)
+
+    def inspect(self, *args, ok=True):
+        result = subprocess.run([BINARY, "sample", self.path, *args], text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0 if ok else 1, result)
+        return result.stdout if ok else result.stderr
+
+    def test_same_characters_change_split_and_grouping(self):
+        output = self.inspect("?a++~b!++c")
+        header, first, second = output.split("\nbytes ")
+        self.assertNotRegex(header, r"(?m)^(parse|lex|preprocess) ")
+        self.assertIn('symbol "++~" Functor sample.demo#local:3:++~ at 362..365 active-from=384', header)
+        self.assertIn('operator "++" at 222..226 Infix(Left) precedence=80 boundary=238 listed=true', header)
+        self.assertIn('parser input "++" Infix(Left) precedence=80 active-from=238', header)
+        self.assertEqual(re.findall(r'^#\d+ .*? "(.*)"$', first, re.M), ["a", "++", "~", "b", "!", "++", "c"])
+        self.assertEqual(re.findall(r'^#\d+ .*? "(.*)"$', second, re.M), ["a", "++~", "b", "!", "++", "c"])
+        self.assertIn('PrefixExpression 308..311 "~b!"', first)
+        self.assertIn('PostfixExpression 309..311 "b!"', first)
+        self.assertIn('InfixExpression 305..311 "a++~b!"', first)
+        self.assertIn('InfixExpression 406..411 "b!++c"', second)
+        self.assertNotIn("PrefixExpression", second)
+        early = self.inspect("?a++b")
+        self.assertIn("available Infix(NonAssociative) precedence=64 at 94..96", early)
+        self.assertNotIn("available Infix(Left)", early)
+        self.assertIn("available Infix(Left) precedence=80 at 222..226", first)
+        quoted = self.inspect("222..226")
+        self.assertIn("StringRequired", quoted)
+        self.assertIn("OperatorDeclaration", quoted)
+        self.assertNotIn("InfixExpression", quoted)
+        uses = self.inspect("=++")
+        self.assertIn("visible=[] binding=false\n  FunctorPattern", uses)
+        self.assertEqual(uses.count("    NonAssociative precedence=64"), 1)
+        self.assertEqual(uses.count("    Left precedence=80"), 3)
+
+    def test_original_bytes_and_inverse_after_file_changes(self):
+        raw = b"\xef\xbb\xbf" + DEMO.replace(b"\n", b"\r\n")
+        self.path.write_bytes(raw)
+        output = self.inspect()
+        self.assertEqual(output, self.inspect())
+        rows = re.findall(r'^#(\d+) (\d+)\.\.(\d+) (\w+) (.+)$', output, re.M)
+        self.assertEqual([int(i) for i, *_ in rows], list(range(122)))
+        for _, a, b, _, spelling in rows:
+            self.assertEqual(raw[int(a):int(b)].decode(), spelling[1:-1].replace(r'\"', '"'))
+        at = raw.index(b'a++~') + 1
+        end = raw.index(b'80);') + 4
+        self.assertIn(f'Infix(Left) precedence=80 active-from={end}', output)
+        with subprocess.Popen([BINARY, "sample", self.path, "-"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as proc:
+            for line in proc.stdout:
+                if line.startswith("Enter "):
+                    break
+            self.path.write_bytes(b"import changed;")
+            answer, _ = proc.communicate(f"{at+1}..{at+2}\n#84\n?inspect\n?absent\n", timeout=10)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(answer.count(f'#84 {at}..{at+2} UserSymbol "++"'), 2)
+        self.assertEqual(answer.count("\n#"), 2)
+        self.assertIn('line 13 "set second = a++~b!++c;"', answer)
+        self.assertIn("no final token", answer)
+        self.assertIn("no source match", answer)
+        self.assertIn("without imports", self.inspect(ok=False))
+
+    def test_collected_without_matching_functor_or_metadata(self):
+        self.path.write_bytes(b'infix_operator("++", left, 20);\n' + DEMO.split(b'set first')[0] +
+                              b'prefix_operator("++", 99); infix_operator("++", right, 999); set t = a++b;')
+        report = self.inspect("=++")
+        self.assertEqual(report.count("listed=false"), 2)
+        self.assertEqual(report.count("missing metadata"), 1)
+        self.assertEqual(report.count('parser input "++"'), 1)
+        self.assertIn("    NonAssociative precedence=64", report)
+        self.assertNotIn("available Infix(Left)", report)
+        self.assertNotIn("available Prefix", report)
+
+    def test_context_shadow_and_recovery(self):
+        self.path.write_bytes(b'@[label("a::++")]\nset z = a++b;')
+        report = self.inspect()
+        self.assertIn("StringRequired visible=[] binding=false\n  AnnotationArgument", report)
+        self.assertEqual(report.count('ErrorRecovery "+"'), 2)
+        self.assertIn("lex Lexer(NoValidTokenCandidate)", report)
+        self.assertIn("parse UnexpectedErrorToken", report)
+        self.assertNotIn("InfixExpression", report)
+        self.path.write_bytes(b'definition let x be set; func Next: succ(x) -> set equals x; end;\n'
+                              b'definition let succ be set; func Copy: copy(succ) -> set equals succ; end;\n'
+                              b'set z = succ(a);')
+        report = self.inspect("=succ")
+        self.assertRegex(report, r'Identifier "succ"\n  .*visible=\["sample.demo#local:0:succ"\] binding=true')
+        self.assertRegex(report, r'UserSymbol "succ"\n  .*binding=false\n  PathSegment')
+        self.assertIn("parse MalformedTypeExpression", report)
+
+    def test_dangling_operator_does_not_hide_later_uses(self):
+        self.path.write_bytes(DEMO + b'set bad = a++~; set other = a++ ~; set good = a++b;')
+        report = self.inspect("?a++~;")
+        self.assertIn("parse DanglingOperator", report)
+        self.assertIn('UserSymbol "++~"', report)
+        self.assertIn("no direct grammar parent", report)
+        self.assertNotIn("InfixExpression", report)
+        self.assertRegex(self.inspect("?a++ ~;"), r'ErrorRecovery (\d+)\.\.\1 ""')
+        self.assertIn("    Left precedence=80", self.inspect("?good = a++b"))
+
+    def test_same_spelling_retains_both_candidates(self):
+        self.path.write_bytes(b'definition let x,y be set; func Join: x ++ y -> set equals x; '
+                              b'func Next: ++ x -> set equals x; end; '
+                              b'prefix_operator("++", 91); set g = ++a;')
+        report = self.inspect("?++a")
+        self.assertIn('visible=["sample.demo#local:0:++", "sample.demo#local:1:++"]', report)
+        self.assertIn("PrefixExpression", report)
+        self.assertIn("    precedence=91", report)
+        self.assertNotIn("InfixExpression", report)
+
+    def test_refusals(self):
+        self.assertIn("invalid original byte range", self.inspect("4..1", ok=False))
+        self.assertIn("invalid original byte range", self.inspect("0..999", ok=False))
+        self.assertIn("unknown token index", self.inspect("#122", ok=False))
+        self.path.write_bytes(b"import reader;")
+        self.assertIn("without imports", self.inspect(ok=False))
+        self.path.write_bytes(b"set x = a; import reader;")
+        self.assertIn("import outside", self.inspect(ok=False))
+
+
+if __name__ == "__main__":
+    unittest.main()

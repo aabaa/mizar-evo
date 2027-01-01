@@ -1061,6 +1061,16 @@ fn validate_storage_ast(ast: &SurfaceAst) -> bool {
     true
 }
 
+fn mark_storage_reachable(nodes: &[SurfaceNode], mut pending: Vec<usize>, reachable: &mut [bool]) {
+    while let Some(index) = pending.pop() {
+        if reachable[index] {
+            continue;
+        }
+        reachable[index] = true;
+        pending.extend(nodes[index].children.iter().map(|child| child.index()));
+    }
+}
+
 fn validate_storage_topology(
     nodes: &[SurfaceNode],
     root: Option<usize>,
@@ -1086,13 +1096,7 @@ fn validate_storage_topology(
         if let Some(expression_root) = expression_root {
             pending.push(expression_root);
         }
-        while let Some(index) = pending.pop() {
-            if reachable[index] {
-                continue;
-            }
-            reachable[index] = true;
-            pending.extend(nodes[index].children.iter().map(|child| child.index()));
-        }
+        mark_storage_reachable(nodes, pending, &mut reachable);
     }
 
     let mut parent_counts = vec![0_u8; nodes.len()];
@@ -1151,17 +1155,11 @@ fn validate_storage_resources(
     }
 
     let mut reachable = vec![false; nodes.len()];
-    let mut pending = root_children
+    let pending = root_children
         .iter()
         .map(|child| child.index())
         .collect::<Vec<_>>();
-    while let Some(index) = pending.pop() {
-        if reachable[index] {
-            continue;
-        }
-        reachable[index] = true;
-        pending.extend(nodes[index].children.iter().map(|child| child.index()));
-    }
+    mark_storage_reachable(nodes, pending, &mut reachable);
 
     let mut sizes = vec![0_usize; nodes.len()];
     let mut texts = vec![0_usize; nodes.len()];

@@ -579,15 +579,7 @@ mod tests {
     fn lexical_span_maps_lexer_preprocess_map_to_loaded_source_coordinates() {
         let source_id = source_id(1);
         let source = "alpha beta";
-        let preprocessed = preprocess_source_for_lexing(source);
-        let mut bridge = registered_source(source_id, source);
-        bridge
-            .register_preprocess_map(
-                source_id,
-                &preprocessed.lexical_text,
-                preprocessed.preprocess_map,
-            )
-            .unwrap();
+        let bridge = registered_preprocessed_source(source_id, source);
 
         assert_eq!(
             bridge.lexical_span(source_id, LexerByteSpan { start: 6, end: 10 }),
@@ -787,15 +779,7 @@ mod tests {
     fn lexical_spans_reject_non_utf8_boundaries_and_out_of_range_offsets() {
         let source_id = source_id(1);
         let source = "aβ";
-        let preprocessed = preprocess_source_for_lexing(source);
-        let mut bridge = registered_source(source_id, source);
-        bridge
-            .register_preprocess_map(
-                source_id,
-                &preprocessed.lexical_text,
-                preprocessed.preprocess_map,
-            )
-            .unwrap();
+        let bridge = registered_preprocessed_source(source_id, source);
 
         assert_eq!(
             bridge.lexical_span(source_id, LexerByteSpan { start: 2, end: 2 }),
@@ -962,6 +946,19 @@ mod tests {
         bridge
     }
 
+    fn registered_preprocessed_source(source_id: SourceId, source: &str) -> SpanBridge {
+        let preprocessed = preprocess_source_for_lexing(source);
+        let mut bridge = registered_source(source_id, source);
+        bridge
+            .register_preprocess_map(
+                source_id,
+                &preprocessed.lexical_text,
+                preprocessed.preprocess_map,
+            )
+            .unwrap();
+        bridge
+    }
+
     fn bom_loading_map(source_id: SourceId) -> LoadingMap {
         LoadingMap::new(
             source_id,
@@ -1005,15 +1002,7 @@ mod tests {
     fn converted_lexer_comment_kinds_match_session_comment_kinds() {
         let source_id = source_id(1);
         let source = "alpha :: comment\n::: doc\n::=multi=:: beta";
-        let preprocessed = preprocess_source_for_lexing(source);
-        let mut bridge = registered_source(source_id, source);
-        bridge
-            .register_preprocess_map(
-                source_id,
-                &preprocessed.lexical_text,
-                preprocessed.preprocess_map,
-            )
-            .unwrap();
+        let bridge = registered_preprocessed_source(source_id, source);
 
         let session_map = bridge.preprocess_maps.get(&source_id).unwrap();
         let kinds = session_map

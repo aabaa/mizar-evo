@@ -431,6 +431,32 @@ fn main() -> ExitCode {
             let mut cargo_changed = last.as_ref().is_ok_and(|(old, _)| old != inputs);
             match (last, workspace) {
                 (Ok((_, Ok((_, prior)))), Ok((_, current))) => {
+                    if !prior.is_empty() && !current.is_empty() {
+                        // Compare full keys before projecting away the Cargo source.
+                        let mut transitions = BTreeMap::new();
+                        for key in prior.keys().chain(current.keys()) {
+                            let (entered, left, shared) = transitions
+                                .entry((&key.name, &key.version))
+                                .or_insert((0, 0, false));
+                            if !prior.contains_key(key) {
+                                *entered += 1;
+                            } else if !current.contains_key(key) {
+                                *left += 1;
+                            } else {
+                                *shared = true;
+                            }
+                        }
+                        for ((name, version), counts) in transitions {
+                            reasons.push(match counts {
+                                (0, 0, _) => continue,
+                                (1, 0, false) => format!("{name}@{version} entered monitoring"),
+                                (0, 1, false) => format!("{name}@{version} left monitoring"),
+                                (entered, left, _) => format!(
+                                    "{name}@{version} monitoring: {entered} entered, {left} left (identity unknown)"
+                                ),
+                            });
+                        }
+                    }
                     for (key, (cargo, files)) in current {
                         // Entering or leaving the selection does not prove a file edit.
                         let Some((old_cargo, old)) = prior.get(key) else {
@@ -443,17 +469,11 @@ fn main() -> ExitCode {
                             _ => false,
                         };
                         for path in old.keys().chain(files.keys()).collect::<BTreeSet<_>>() {
-                            let change = match (old.get(path), files.get(path)) {
-                                (None, Some(_)) => "added",
-                                (Some(_), None) => "deleted",
-                                (Some(Ok(a)), Some(Ok(b))) if a != b => "changed",
-                                (Some(Err(_)), Some(Ok(_))) => "read recovered",
-                                _ => continue,
-                            };
-                            reasons.push(format!(
-                                "source {change} {}@{} {path}",
-                                key.name, key.version
-                            ));
+                            if let Some(reason) =
+                                watch_source_reason(key, path, old.get(path), files.get(path))
+                            {
+                                reasons.push(reason);
+                            }
                         }
                     }
                 }
@@ -533,6 +553,54 @@ fn main() -> ExitCode {
         CliExitCode::BuildFailed
     };
     ExitCode::from(code.process_code() as u8)
+}
+
+fn watch_source_reason(
+    key: &CargoPackageKey,
+    path: &str,
+    old: Option<&Result<blake3::Hash, std::io::ErrorKind>>,
+    current: Option<&Result<blake3::Hash, std::io::ErrorKind>>,
+) -> Option<String> {
+    let change = match (old, current) {
+        (None, Some(_)) => "added",
+        (Some(_), None) => "deleted",
+        (Some(Ok(a)), Some(Ok(b))) if a != b => "changed",
+        (Some(Ok(_)), Some(Err(_))) => "read failed",
+        (Some(Err(_)), Some(Ok(_))) => "read recovered",
+        _ => return None,
+    };
+    Some(format!(
+        "source {change} {}@{} {path}",
+        key.name, key.version
+    ))
+}
+
+#[test]
+fn watch_source_read_transitions() {
+    use std::io::ErrorKind;
+
+    let key = CargoPackageKey {
+        name: "beacon".into(),
+        version: "1.0.0".parse().unwrap(),
+        source: "private-origin".into(),
+    };
+    let read = Some(Ok(blake3::hash(b"before")));
+    let failed = Some(Err(ErrorKind::NotFound));
+    for (old, current, change) in [
+        (read, failed, Some("read failed")),
+        (failed, read, Some("read recovered")),
+        (None, failed, Some("added")),
+        (failed, None, Some("deleted")),
+        (read, Some(Ok(blake3::hash(b"after"))), Some("changed")),
+        (read, read, None),
+        (failed, failed, None),
+        (failed, Some(Err(ErrorKind::Interrupted)), None),
+    ] {
+        assert_eq!(
+            watch_source_reason(&key, "src/bay.miz", old.as_ref(), current.as_ref()),
+            change.map(|label| format!("source {label} beacon@1.0.0 src/bay.miz"))
+        );
+    }
 }
 
 type AnalysisResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -1200,6 +1268,117 @@ impl Analysis {
         fs::remove_dir_all(scratch)?;
         result
     }
+}
+
+#[test]
+fn semver_traces_definition_origins_through_hidden_dependencies() -> AnalysisResult<()> {
+    use mizar_checker::source_sequent::{
+        DefinitionExpr::*, DefinitionRole, check_definition_interfaces,
+    };
+    use mizar_resolve::env::Visibility::{Private, Public};
+
+    let root = env::temp_dir()
+        .canonicalize()?
+        .join(format!("mizar-semver-coffee-{}", process::id()));
+    fs::create_dir(&root)?;
+    fs::create_dir(root.join("src"))?;
+    fs::write(root.join("src/lib.rs"), "")?;
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='coffee'\nversion='1.0.0'\nedition='2024'
+         [package.metadata.mizar]\nedition='2026'",
+    )?;
+    fs::write(
+        root.join("Cargo.lock"),
+        "version=4\n[[package]]\nname='coffee'\nversion='1.0.0'",
+    )?;
+    fs::write(
+        root.join("src/farm.miz"),
+        "definition let x be set; func BeanDef: bean(x) -> set equals x; end;",
+    )?;
+    fs::write(
+        root.join("src/mill.miz"),
+        "import .farm as F;
+         definition let x be set;
+           private func GrindDef: grind(x) -> set equals F.bean(x);
+           public func BrewDef: brew(x) -> set equals grind(x);
+         end;",
+    )?;
+    fs::write(
+        root.join("src/main.miz"),
+        "import .mill as M; export M;
+         definition let x be set; func PourDef: pour(x) -> set equals M.brew(x); end;",
+    )?;
+
+    let analysis = Analysis::load(&root, &root, Some("src/main.miz"))?;
+    let graph = &analysis.graphs[analysis.selected.first().unwrap()];
+    let entries = check_definition_interfaces(graph)?;
+    let visible = graph.imports().visible_symbols().unwrap();
+    let [(binding, owner, row, path)] = visible.as_slice() else {
+        panic!("only the public mill definition is imported")
+    };
+    let expected = [
+        ("farm", Public, "bean", "BeanDef", Var(0)),
+        ("mill", Private, "grind", "GrindDef", App(0, vec![Var(0)])),
+        ("mill", Public, "brew", "BrewDef", App(1, vec![Var(0)])),
+        ("main", Public, "pour", "PourDef", App(2, vec![Var(0)])),
+    ];
+    assert_eq!(entries.len(), expected.len());
+    for (slot, ((item, header), (module, visibility, head, label, body))) in
+        entries.iter().zip(expected).enumerate()
+    {
+        let symbol = &item.symbol;
+        let (source, env) = graph.source(symbol.module()).unwrap();
+        let entry = env.symbols().get(symbol).unwrap();
+        let node = source.arena().node(graph.declaration(symbol)?).unwrap();
+        assert_eq!(entry.origin().anchor(), node.origin().anchor());
+        let mizar_session::SourceAnchor::Range(range) = node.origin().anchor() else {
+            panic!("missing original declaration range")
+        };
+        assert_eq!(range.source_id, source.source_id());
+        let text = &source.source_context().unwrap().source_text[range.start..range.end];
+        assert!(text.starts_with(&format!("func {label}: {head}(x)")));
+        assert_eq!(symbol.module().path().as_str(), module);
+        assert_eq!(entry.visibility(), visibility);
+        assert_eq!(item.kind, DefinitionRole::Functor);
+        assert!(item.equals);
+        assert_eq!(header.as_slice(), ["let:set", "functor", head, label]);
+        assert_eq!(item.cases, [(True, body)]);
+
+        // A public declaration in an ordinary dependency has no route from main.
+        let access = (owner.package_id == symbol.module().package().as_str()
+            && owner.module_path == symbol.module().path().as_str()
+            && row.origin_id == symbol.local().as_str())
+        .then_some(path);
+        assert_eq!(access.is_some(), slot == 2);
+        if let Some(path) = access {
+            assert_eq!(binding.target(), symbol.module());
+            assert_eq!(row.source_range.start_byte, range.start as u64);
+            assert_eq!(row.source_range.end_byte, range.end as u64);
+            assert_eq!(path.as_slice(), ["M", "brew"]);
+        }
+        eprintln!(
+            "slot={slot} {symbol:?} {range:?} {:?} access={access:?} {header:?} {:?}",
+            entry.visibility(),
+            item.cases
+        );
+    }
+    let surface = analysis.surface(&root)?;
+    eprintln!("comparison={surface:?}");
+    assert_eq!(
+        surface
+            .keys()
+            .map(|(name, module)| (name.as_str(), *module))
+            .collect::<Vec<_>>(),
+        [
+            ("coffee.main export coffee.mill", "mill"),
+            ("coffee.main export coffee.mill functor brew", "mill"),
+            ("coffee.main functor pour", "main"),
+        ]
+    );
+    analysis.current(&root)?;
+    fs::remove_dir_all(root)?;
+    Ok(())
 }
 
 #[test]

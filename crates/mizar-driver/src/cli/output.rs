@@ -302,7 +302,7 @@ fn human_event(event: &BuildEvent) -> String {
             format!("planning_ready status={}", planning_status_name(*status))
         }
         BuildEventKind::TaskProgress { task } => {
-            let state = task.state.map(task_state_name).unwrap_or("none");
+            let state = task_state_name(task.state);
             format!(
                 "task_progress task={} scheduler_event={} state={state}",
                 task.task_id,
@@ -318,7 +318,7 @@ fn human_event(event: &BuildEvent) -> String {
             availability_name(*availability)
         ),
         BuildEventKind::DispatchGap { phases } => {
-            format!("dispatch_gap phases={}", phase_list(phases))
+            format!("dispatch_gap phases={}", phase_list(phases, ""))
         }
         BuildEventKind::OwnerReadinessGap {
             owner,
@@ -368,7 +368,7 @@ fn json_event(event: &BuildEvent) -> String {
             format!(",\"status\":\"{}\"", planning_status_name(*status)),
         ),
         BuildEventKind::TaskProgress { task } => {
-            let state = task.state.map(task_state_name).unwrap_or("none");
+            let state = task_state_name(task.state);
             json_base_event(
                 "task_progress",
                 publication,
@@ -395,7 +395,7 @@ fn json_event(event: &BuildEvent) -> String {
         BuildEventKind::DispatchGap { phases } => json_base_event(
             "dispatch_gap",
             publication,
-            format!(",\"phases\":[{}]", json_phase_array(phases)),
+            format!(",\"phases\":[{}]", phase_list(phases, "\"")),
         ),
         BuildEventKind::OwnerReadinessGap {
             owner,
@@ -458,22 +458,17 @@ fn json_base_event(kind: &'static str, publication: &'static str, fields: String
     )
 }
 
-fn phase_list(phases: &[PipelinePhase]) -> String {
-    phases
-        .iter()
-        .copied()
-        .map(phase_name)
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn json_phase_array(phases: &[PipelinePhase]) -> String {
-    phases
-        .iter()
-        .copied()
-        .map(|phase| format!("\"{}\"", phase_name(phase)))
-        .collect::<Vec<_>>()
-        .join(",")
+fn phase_list(phases: &[PipelinePhase], quote: &str) -> String {
+    let mut list = String::new();
+    for (index, &phase) in phases.iter().enumerate() {
+        if index != 0 {
+            list.push(',');
+        }
+        list.push_str(quote);
+        list.push_str(phase_name(phase));
+        list.push_str(quote);
+    }
+    list
 }
 
 pub(super) fn json_escape(value: &str) -> String {
@@ -507,7 +502,10 @@ fn planning_status_name(status: crate::events::PlanningEventStatus) -> &'static 
     }
 }
 
-fn task_state_name(state: TaskState) -> &'static str {
+fn task_state_name(state: Option<TaskState>) -> &'static str {
+    let Some(state) = state else {
+        return "none";
+    };
     match state {
         TaskState::Pending => "pending",
         TaskState::Ready => "ready",
@@ -587,5 +585,66 @@ fn publication_name(publication: PublicationDecision) -> &'static str {
     match publication {
         PublicationDecision::Current => "current",
         PublicationDecision::Suppressed(_) => "suppressed",
+    }
+}
+
+#[test]
+fn task_state_and_dispatch_phases_in_both_formats() {
+    use crate::{
+        events::{BuildEventIdentity, BuildEventOrderKey, TaskEventRef},
+        request::{BuildLaneId, BuildRequestGeneration},
+    };
+    use mizar_session::{Hash, InMemorySessionIdAllocator, SessionIdAllocator};
+
+    let snapshot = format!(
+        "mizar-session-build-snapshot-v1:{}",
+        "01".repeat(Hash::BYTE_LEN)
+    );
+    let identity = BuildEventIdentity {
+        session: InMemorySessionIdAllocator::new().next_session_id().unwrap(),
+        lane: BuildLaneId::new(1),
+        generation: BuildRequestGeneration::new(0),
+        snapshot: Some(snapshot.parse().unwrap()),
+        publication: PublicationDecision::Current,
+    };
+    for (state, expected) in [(None, "none"), (Some(TaskState::CacheHit), "cache_hit")] {
+        let task = TaskEventRef::new("a\"b\\c", SchedulerEventKind::TaskFinished, state);
+        let event = BuildEvent::new(
+            identity.clone(),
+            BuildEventOrderKey::new(40, 1),
+            BuildEventKind::TaskProgress { task },
+        );
+        assert_eq!(
+            human_event(&event),
+            format!(r#"task_progress task=a"b\c scheduler_event=task_finished state={expected}"#)
+        );
+        assert_eq!(
+            json_event(&event),
+            format!(
+                r#"{{"schema_version":1,"kind":"task_progress","publication":"current","task":"a\"b\\c","scheduler_event":"task_finished","state":"{expected}"}}"#
+            )
+        );
+    }
+    use PipelinePhase::{Frontend, SourceLoad};
+    for (phases, human, json) in [
+        (vec![], "", "[]"),
+        (
+            vec![Frontend, SourceLoad, Frontend],
+            "frontend,source_load,frontend",
+            r#"["frontend","source_load","frontend"]"#,
+        ),
+    ] {
+        let event = BuildEvent::new(
+            identity.clone(),
+            BuildEventOrderKey::new(31, 1),
+            BuildEventKind::DispatchGap { phases },
+        );
+        assert_eq!(human_event(&event), format!("dispatch_gap phases={human}"));
+        assert_eq!(
+            json_event(&event),
+            format!(
+                r#"{{"schema_version":1,"kind":"dispatch_gap","publication":"current","phases":{json}}}"#
+            )
+        );
     }
 }

@@ -1698,14 +1698,7 @@ impl<'a> ImportPathResolver<'a> {
     ) -> PathCandidateResolution {
         let mut path = module_dir_components(current_module);
         path.extend(candidate.components().iter().cloned());
-        let partial = package_local_partial(current_module.package(), &path);
-        self.resolve_package_module(
-            candidate,
-            current_module.package().clone(),
-            path,
-            alias,
-            Some(partial),
-        )
+        self.resolve_package_local(candidate, current_module.package(), path, alias)
     }
 
     fn resolve_parent_relative(
@@ -1724,14 +1717,7 @@ impl<'a> ImportPathResolver<'a> {
             );
         }
         path.extend(candidate.components().iter().cloned());
-        let partial = package_local_partial(current_module.package(), &path);
-        self.resolve_package_module(
-            candidate,
-            current_module.package().clone(),
-            path,
-            alias,
-            Some(partial),
-        )
+        self.resolve_package_local(candidate, current_module.package(), path, alias)
     }
 
     fn resolve_unprefixed(
@@ -1777,18 +1763,24 @@ impl<'a> ImportPathResolver<'a> {
             return self.resolve_binding(candidate, binding, components, alias);
         }
 
-        self.resolve_package_module(
+        self.resolve_package_local(
             candidate,
-            current_module.package().clone(),
+            current_module.package(),
             components.to_vec(),
             alias,
-            Some(ImportPathPartialCandidate::new(
-                None,
-                Vec::new(),
-                Some(current_module.package().clone()),
-                components.to_vec(),
-            )),
         )
+    }
+
+    fn resolve_package_local(
+        self,
+        candidate: &ImportPathCandidate,
+        package: &PackageId,
+        path: Vec<String>,
+        alias: String,
+    ) -> PathCandidateResolution {
+        let partial =
+            ImportPathPartialCandidate::new(None, Vec::new(), Some(package.clone()), path.clone());
+        self.resolve_package_module(candidate, package.clone(), path, alias, Some(partial))
     }
 
     fn resolve_reserved_root(
@@ -1992,18 +1984,6 @@ fn module_path_from_components(components: &[String]) -> Option<ModulePath> {
     } else {
         Some(ModulePath::new(components.join(".")))
     }
-}
-
-fn package_local_partial(
-    package: &PackageId,
-    path_components: &[String],
-) -> ImportPathPartialCandidate {
-    ImportPathPartialCandidate::new(
-        None,
-        Vec::new(),
-        Some(package.clone()),
-        path_components.to_vec(),
-    )
 }
 
 fn conflicting_aliases(candidates: &[ResolvedImportCandidate]) -> BTreeSet<String> {
