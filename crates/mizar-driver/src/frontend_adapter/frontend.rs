@@ -1845,7 +1845,7 @@ fn convert_frontend_diagnostics(
                 || (Vec::new(), None),
                 |(fixes, handle, _)| (fixes, Some(handle)),
             );
-            DiagnosticDraft::new(DiagnosticDraftInput {
+            let input = DiagnosticDraftInput {
                 source_snapshot: snapshot,
                 code,
                 phase: DiagnosticPhase::Frontend,
@@ -1858,8 +1858,8 @@ fn convert_frontend_diagnostics(
                 details,
                 fixes,
                 explanation,
-            })
-            .ok()
+            };
+            DiagnosticDraft::new_with_registry(input, registry).ok()
         })
         .collect()
 }
@@ -2088,6 +2088,28 @@ mod tests {
             vec![sink.into_batch()],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn native_mixed_diagnostics_keep_distinct_codes_at_shared_ranges() {
+        let (snapshot, loaded, drafts) = native_drafts("theorem Angle000: α0 = β0;\n");
+        let index = native_index(snapshot, drafts);
+        let records = index.records();
+        assert_eq!(records.len(), 9);
+        for (group, token, codes) in [
+            (&records[..5], "α", &[14, 21, 29, 38, 48][..]),
+            (&records[5..], "β", &[14, 21, 29, 38][..]),
+        ] {
+            for (record, &code) in group.iter().zip(codes) {
+                assert_eq!(record.code().number(), code);
+                assert_eq!(record.stable_detail_key(), record.semantic_name());
+                let DiagnosticPrimaryLocation::Span(span) = record.primary_location() else {
+                    panic!("expected a frontend source span");
+                };
+                let range = span.range();
+                assert_eq!(&loaded.text[range.start..range.end], token);
+            }
+        }
     }
 
     #[test]
