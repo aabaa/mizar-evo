@@ -62,14 +62,21 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-repair"
                 | "--reading-layers"
                 | "--reading-critical-path"
+                | "--reading-avoidance"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let check = mode.as_deref() == Some("--reading-check");
     let layers = mode.as_deref() == Some("--reading-layers");
-    let critical = mode.as_deref() == Some("--reading-critical-path");
+    let avoidance = mode.as_deref() == Some("--reading-avoidance");
+    let critical = avoidance || mode.as_deref() == Some("--reading-critical-path");
     let repair = layers || critical || mode.as_deref() == Some("--reading-repair");
+    let avoidance_usage =
+        "expected --reading-avoidance TARGET STEP ... --avoid STEP ... [--avoid STEP ...]";
+    if avoidance && args.len() < 4 {
+        return Err(avoidance_usage.into());
+    }
     if let Some(flag) = &mode
         && (check || repair)
         && args.len() < 2
@@ -530,7 +537,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if check || repair {
                     let mut plan = Vec::new();
                     let mut requested = BTreeMap::new();
+                    let mut exclusions = Vec::new();
                     for mark in args {
+                        if avoidance && mark == "--avoid" {
+                            exclusions.push(BTreeSet::new());
+                            continue;
+                        }
                         let selected = selected_at(&mark)?;
                         let id = order
                             .iter()
@@ -539,12 +551,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .ok_or_else(|| {
                                 format!("{mark} outside reachable local declarations")
                             })?;
+                        if let Some(set) = exclusions.last_mut() {
+                            set.insert(id);
+                            continue;
+                        }
                         let positions = requested.entry(id).or_insert_with(Vec::new);
                         if check && !positions.is_empty() {
                             return Err(format!("duplicate step {}", show(range(id))).into());
                         }
                         positions.push(plan.len() + 1);
                         plan.push(id);
+                    }
+                    if avoidance
+                        && (plan.is_empty()
+                            || exclusions.is_empty()
+                            || exclusions.iter().any(BTreeSet::is_empty))
+                    {
+                        return Err(avoidance_usage.into());
                     }
                     let mut prerequisites = BTreeMap::new();
                     for (&id, uses) in &cited_by {
@@ -599,6 +622,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         }
                         if critical {
+                            for id in exclusions.iter().flatten() {
+                                if !done.contains(id) {
+                                    return Err(format!(
+                                        "{} outside repaired plan",
+                                        show(range(id))
+                                    )
+                                    .into());
+                                }
+                            }
                             // Keep only the longest alternatives, adding their counts on ties.
                             let overflow = "local chain count exceeds u128";
                             let longest = |best: (usize, u128), next: (usize, u128)| {
@@ -644,7 +676,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 forward.values().copied().try_fold((0, 0), longest)?;
                             let (mut all, mut some, mut none) =
                                 (Vec::new(), Vec::new(), Vec::new());
-                            for id in repaired {
+                            for &id in &repaired {
                                 let (prefix, starts) = forward[id];
                                 let (suffix, ends) = backward[id];
                                 // The two halves share exactly this step.
@@ -665,6 +697,56 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     steps.join(", ")
                                 };
                                 println!("  on {name}: {list}");
+                            }
+                            for excluded in exclusions {
+                                let mut names = Vec::new();
+                                let mut paths = BTreeMap::new();
+                                let mut surviving = 0_u128;
+                                let mut last = None;
+                                for &id in &repaired {
+                                    if excluded.contains(id) {
+                                        names.push(show(range(id)));
+                                        continue;
+                                    }
+                                    let depth = forward[id].0;
+                                    if depth + backward[id].0 - 1 != length {
+                                        continue;
+                                    }
+                                    // Only consecutive original depths can extend a longest chain.
+                                    let mut count = u128::from(depth == 1);
+                                    let mut previous = None;
+                                    let mut seen = BTreeSet::new();
+                                    for &(_, dep) in prerequisites.get(&id).into_iter().flatten() {
+                                        if forward[dep].0 + 1 == depth
+                                            && seen.insert(dep)
+                                            && let Some(&(ways, _)) = paths.get(dep)
+                                        {
+                                            count = count.checked_add(ways).ok_or(overflow)?;
+                                            previous.get_or_insert(dep);
+                                        }
+                                    }
+                                    if count == 0 {
+                                        continue;
+                                    }
+                                    paths.insert(id, (count, previous));
+                                    if depth == length {
+                                        surviving = surviving.checked_add(count).ok_or(overflow)?;
+                                        last.get_or_insert(id);
+                                    }
+                                }
+                                println!(
+                                    "Original longest chains avoiding {}: {surviving}",
+                                    names.join(", ")
+                                );
+                                let mut chain = Vec::new();
+                                while let Some(id) = last {
+                                    chain.push(show(range(id)));
+                                    last = paths[id].1;
+                                }
+                                chain.reverse();
+                                if !chain.is_empty() {
+                                    println!("  representative: {}", chain.join(" -> "));
+                                }
                             }
                         } else if layers {
                             let mut paths = BTreeMap::<_, (usize, Option<_>)>::new();
