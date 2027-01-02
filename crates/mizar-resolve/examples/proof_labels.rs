@@ -59,13 +59,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-delta"
                 | "--reading-ready"
                 | "--reading-check"
+                | "--reading-repair"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let check = mode.as_deref() == Some("--reading-check");
-    if check && args.len() < 2 {
-        return Err("expected --reading-check TARGET STEP [STEP ...]".into());
+    let repair = mode.as_deref() == Some("--reading-repair");
+    if let Some(flag) = &mode
+        && (check || repair)
+        && args.len() < 2
+    {
+        return Err(format!("expected {flag} TARGET STEP [STEP ...]").into());
     }
     if stages && args.len() == 0 {
         let usage = "--reading-ready TARGET [READ ...] [--then READ ...] [--undo READ]";
@@ -74,7 +79,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if delta && args.len() != 2 {
         return Err("expected --reading-delta READ_LINE:COLUMN NEXT_LINE:COLUMN".into());
     }
-    let multi_step = delta || stages || check;
+    let multi_step = delta || stages || check || repair;
     if let Some(flag) = &mode
         && !multi_step
         && args.len() != 1
@@ -518,9 +523,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     println!("  cycle in resolved citations, no reading order");
                     return Ok(());
                 }
-                if check {
+                if check || repair {
                     let mut plan = Vec::new();
-                    let mut seen = BTreeSet::new();
+                    let mut requested = BTreeMap::new();
                     for mark in args {
                         let selected = selected_at(&mark)?;
                         let id = order
@@ -530,9 +535,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .ok_or_else(|| {
                                 format!("{mark} outside reachable local declarations")
                             })?;
-                        if !seen.insert(id) {
+                        let positions = requested.entry(id).or_insert_with(Vec::new);
+                        if check && !positions.is_empty() {
                             return Err(format!("duplicate step {}", show(range(id))).into());
                         }
+                        positions.push(plan.len() + 1);
                         plan.push(id);
                     }
                     let mut prerequisites = BTreeMap::new();
@@ -545,6 +552,46 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                     let mut done = BTreeSet::new();
+                    if repair {
+                        for sites in prerequisites.values_mut() {
+                            sites.sort_by_key(|(site, _)| site.start);
+                        }
+                        println!("Repaired reading plan for {}", show(declaration));
+                        for (index, step) in plan.into_iter().enumerate() {
+                            let request = index + 1;
+                            let mut stack = vec![(step, None, false)];
+                            while let Some((id, reason, expanded)) = stack.pop() {
+                                if done.contains(&id) {
+                                    continue;
+                                }
+                                // Emit after the prerequisites, visiting the first citation first.
+                                if !expanded && let Some(sites) = prerequisites.get(&id) {
+                                    stack.push((id, reason, true));
+                                    for &(site, dep) in sites.iter().rev() {
+                                        stack.push((dep, Some((id, site)), false));
+                                    }
+                                    continue;
+                                }
+                                done.insert(id);
+                                let label = show(range(id));
+                                if let Some(positions) = requested.get(&id) {
+                                    let action = if reason.is_some() { "move" } else { "keep" };
+                                    print!("  {action} {label} (requested {positions:?})");
+                                } else {
+                                    print!("  insert {label}");
+                                }
+                                if let Some((caller, site)) = reason {
+                                    print!(
+                                        " before request {request}, {} cites {}",
+                                        show(range(caller)),
+                                        show(site)
+                                    );
+                                }
+                                println!();
+                            }
+                        }
+                        return Ok(());
+                    }
                     for (index, step) in plan.into_iter().enumerate() {
                         let mut unread = prerequisites
                             .get(&step)
