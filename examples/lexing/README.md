@@ -13,6 +13,7 @@ cargo run --locked -p mizar-frontend --example explain_lexing -- lexing examples
 =++
 @222..226
 parents@222..226
+outermost@222..226#119,84,88,84
 ?inspect
 EOF_QUERIES
 ```
@@ -26,6 +27,7 @@ EOF_QUERIES
 | `=++` | Compare the declaration pattern, the earlier non-associative use at precedence 64 and later left-associative uses at 80. |
 | `@222..226` | Select the quoted `"++"` declaration. Tokens `#84`, `#88` and `#119` see both its left-associative metadata and the default. Tokens `#21` and `#54` precede its activation. |
 | `parents@222..226` | Select `305..311` for `#84`, `305..314` for `#88` and `406..411` for `#119`. The second range contains `#84`, but only `#88` is a direct child of that expression. |
+| `outermost@222..226#119,84,88,84` | Keep `305..314` and `406..411`. Follow `#84` from its direct parent `305..311` to `305..314`. The repeated `#84` contributes once. |
 | `?inspect` | The text exists in a comment and has no final token. A missing literal reports `no source match`. |
 
 Pass the package name and an import-free UTF-8 file under its `src/` directory.
@@ -62,6 +64,13 @@ preprocessed text, where removing comments can shift offsets.
   Each parent appears once with its original byte range and loaded text.
   Under it, use any listed `#INDEX` to return to a matching final token.
   Tokens without a matching parser leaf or direct parent contribute no range.
+- For `outermost@START..END#INDEX,...`, choose visible tokens of that declaration.
+  Any other index rejects the query. Only their direct parents compete by
+  strict range containment. Each `p` number identifies one such node in this
+  result. Follow the arrows to every retained unit covering a dropped parent.
+  Distinct nodes with equal spans (`same-span`) or partial overlap (`crossing`)
+  never suppress each other. `recovered` and `missing` rows contribute no unit.
+  This selection makes no claim about semantic independence.
 - Grammar parents and ordered children come from the parser's surface tree.
   A dangling operator can survive as a token without a direct grammar parent.
   Read diagnostics alongside the tree, including recovery children. These

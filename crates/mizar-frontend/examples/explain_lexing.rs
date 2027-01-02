@@ -340,8 +340,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Ok(())
     };
-    const QUERIES: &str =
-        "*, #INDEX, START..END, ?SOURCE, =SPELLING, @START..END or parents@START..END";
+    const QUERIES: &str = "*, #INDEX, START..END, ?SOURCE, =SPELLING, @START..END, \
+                           parents@START..END or outermost@START..END#INDEX,...";
     let show = |q: &str| -> Result<(), Box<dyn Error>> {
         if q == "*" {
             for i in 0..tokens.len() {
@@ -374,7 +374,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             for i in hits {
                 explain(i)?;
             }
-        } else if let Some(at) = q.strip_prefix('@').or_else(|| q.strip_prefix("parents@")) {
+        } else if let Some((mode @ ("" | "parents" | "outermost"), at)) = q.split_once('@') {
+            let (at, requested) = if mode == "outermost" {
+                let (at, indices) = at.split_once('#').ok_or("expected #INDEX,...")?;
+                (at, Some(indices))
+            } else {
+                (at, None)
+            };
             let mut hits = operators.iter().filter(|(range, _)| range == at);
             let &(_, d) = hits
                 .next()
@@ -406,20 +412,99 @@ fn main() -> Result<(), Box<dyn Error>> {
                 };
                 group.push((i, metadata));
             }
-            if q.starts_with("parents@") {
+            if let Some(indices) = requested {
+                let mut selected = BTreeSet::new();
+                for index in indices.split(',') {
+                    let i = index.parse::<usize>()?;
+                    if visible.binary_search_by_key(&i, |&(i, _)| i).is_err() {
+                        return Err(format!("#{i} is not a visible token of this operator").into());
+                    }
+                    if !selected.insert(i) {
+                        emit!("duplicate #{i}");
+                    }
+                }
+                visible.retain(|(i, _)| selected.contains(i));
+            }
+            if !mode.is_empty() {
                 // Order by source, but keep distinct nodes even when their spans coincide.
                 let mut selections = BTreeMap::new();
                 for (i, _) in visible {
-                    let Some(owners) = direct_parents(i) else {
+                    let owners = direct_parents(i);
+                    if requested.is_some() && owners.is_none_or(|nodes| nodes.is_empty()) {
+                        let reason = match owners {
+                            Some(_) => "no direct grammar parent",
+                            None if parsed.ast.is_none() => "AST unavailable",
+                            None => "parser token unavailable",
+                        };
+                        emit!("missing #{i} {} {reason}", location(tokens[i].span)?);
                         continue;
-                    };
-                    for &parent in owners {
+                    }
+                    for &parent in owners.into_iter().flatten() {
                         let r = parent.range();
                         let (_, indices) = selections
                             .entry((r.start, r.end, parent.id()))
                             .or_insert_with(|| (parent, BTreeSet::new()));
                         indices.insert(i);
                     }
+                }
+                if requested.is_some() {
+                    let mut candidates = Vec::new();
+                    for (parent, indices) in selections.into_values() {
+                        let r = parent.range();
+                        if parent.is_recovered() {
+                            for i in indices {
+                                let at = location(tokens[i].span)?;
+                                let node = parent.id().index();
+                                emit!("recovered #{i} {at} parent={} node={node}", location(r)?);
+                            }
+                            continue;
+                        }
+                        candidates.push((original(r.start, r.end)?, parent, indices));
+                    }
+                    // Compare overlapping pairs in source order. Equal spans can be distinct nodes.
+                    let mut retained = vec![true; candidates.len()];
+                    for (p, (a, _, _)) in candidates.iter().enumerate() {
+                        for (k, (b, _, _)) in candidates.iter().enumerate().skip(p + 1) {
+                            if a == b {
+                                emit!("same-span p{p} p{k}");
+                            } else if b.start >= a.end {
+                                break;
+                            } else if b.end <= a.end {
+                                retained[k] = false;
+                            } else if a.start == b.start {
+                                retained[p] = false;
+                            } else {
+                                emit!("crossing p{p} p{k}");
+                            }
+                        }
+                    }
+                    emit!("units={}", retained.iter().filter(|&&keep| keep).count());
+                    for (k, (outer, parent, _)) in candidates.iter().enumerate() {
+                        if !retained[k] {
+                            continue;
+                        }
+                        let r = parent.range();
+                        let at = location(r)?;
+                        let kind = parent.syntax_kind();
+                        emit!("unit p{k} {at} {kind:?} loaded={:?}", &text[r.start..r.end]);
+                        let first = candidates.partition_point(|(r, _, _)| r.start < outer.start);
+                        for (p, (inner, child, indices)) in
+                            candidates.iter().enumerate().skip(first)
+                        {
+                            if inner.start >= outer.end {
+                                break;
+                            }
+                            if inner.end > outer.end || (inner == outer && p != k) {
+                                continue;
+                            }
+                            let from = location(child.range())?;
+                            for &i in indices {
+                                let TextRange { start, end } = ranges[i];
+                                emit!("  #{i} {start}..{end} parent=p{p} {from} -> p{k} {at}");
+                            }
+                        }
+                    }
+                    return Ok(());
                 }
                 emit!("parents={}", selections.len());
                 for (parent, indices) in selections.into_values() {
