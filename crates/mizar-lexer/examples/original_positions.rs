@@ -34,6 +34,10 @@
 //! Use `--nearest-tokens 54 63` to find all intact ranges with positive
 //! overlap that minimize total endpoint movement in original bytes.
 //! Both 52..61 and 52..65 move the endpoints by four bytes in total.
+//! Use `--fixed-tokens 55 63 55 57` to require a nonempty subrange of
+//! the selection. Keeping the second CRLF of #13 gives 52..61 and 52..65
+//! at five bytes each. Without it, both nearest ranges start at 57.
+//! Repeat groups of four to check several selections in one scan.
 //! Separator anchors and incomplete projections prevent a decision.
 //! These endpoint checks make no claim about edit safety.
 //!
@@ -58,7 +62,7 @@ use std::{
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --expand-tokens START END | --shrink-tokens START END [START END ...] | --nearest-tokens START END [START END ...] | --close-disjoint START END START END | --interference START END START END]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --expand-tokens START END | --shrink-tokens START END [START END ...] | --nearest-tokens START END [START END ...] | --fixed-tokens START END KEEP_START KEEP_END [...] | --close-disjoint START END START END | --interference START END START END]";
     let interference = args.get(1).is_some_and(|flag| flag == "--interference");
     let split = args.get(1).is_some_and(|flag| flag == "--split-tokens");
     let expand = args.get(1).is_some_and(|flag| flag == "--expand-tokens");
@@ -78,6 +82,23 @@ fn main() -> Result<(), String> {
             bytes.iter().map(offset).collect::<Result<Vec<_>, _>>()?,
             None,
         ),
+        [path, flag, bytes @ ..] if flag == "--fixed-tokens" && !bytes.is_empty() => {
+            let (groups, []) = bytes.as_chunks::<4>() else {
+                return Err(usage.into());
+            };
+            for [start, end, a, b] in groups {
+                let (start, end, a, b) = (offset(start)?, offset(end)?, offset(a)?, offset(b)?);
+                if !(start <= a && a < b && b <= end) {
+                    return Err("need START <= KEEP_START < KEEP_END <= END".into());
+                }
+                ranges.push((
+                    SourceRange::new(start, end),
+                    true,
+                    Some(SourceRange::new(a, b)),
+                ));
+            }
+            (path, None, vec![], None)
+        }
         [path, flag, bytes @ ..] if (flag == "--shrink-tokens" || nearest) && !bytes.is_empty() => {
             let (pairs, []) = bytes.as_chunks::<2>() else {
                 return Err(usage.into());
@@ -237,11 +258,18 @@ fn main() -> Result<(), String> {
                 );
             }
         };
-        for (requested, close, second) in selection.into_iter().chain(ranges) {
+        for (requested, close, other) in selection.into_iter().chain(ranges) {
+            let (second, keep) = if batch { (None, other) } else { (other, None) };
             if endpoints && original.get(requested.start..requested.end).is_none() {
                 return Err("selection endpoints must be UTF-8 boundaries".into());
             }
             println!("selection original={}", location(requested));
+            if let Some(span) = keep {
+                if original.get(span.start..span.end).is_none() {
+                    return Err("fixed endpoints must be UTF-8 boundaries".into());
+                }
+                println!("fixed original={}", location(span));
+            }
             if separators.iter().any(|&span| overlaps(span, requested)) {
                 println!("unknown: selection overlaps a synthetic separator anchor");
                 continue;
@@ -309,9 +337,10 @@ fn main() -> Result<(), String> {
                         Some((id, _)) => format!("#{id}"),
                         None => "none".to_owned(),
                     });
-                    if nearest {
+                    if nearest || keep.is_some() {
                         // Only the closest legal cut in each direction can win.
-                        // Moving a farther cut back preserves positive overlap.
+                        // Moving a farther cut back preserves overlap and any
+                        // required bytes inside the requested interval.
                         let starts = left_hit
                             .map(|(_, span)| span.start)
                             .into_iter()
@@ -322,6 +351,7 @@ fn main() -> Result<(), String> {
                             for b in ends.clone() {
                                 if let Some(range) = SourceRange::try_new(a, b)
                                     && overlaps(range, requested)
+                                    && keep.is_none_or(|span| a <= span.start && span.end <= b)
                                 {
                                     let cost =
                                         a.abs_diff(requested.start) + b.abs_diff(requested.end);
