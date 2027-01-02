@@ -61,13 +61,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-check"
                 | "--reading-repair"
                 | "--reading-layers"
+                | "--reading-critical-path"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let check = mode.as_deref() == Some("--reading-check");
     let layers = mode.as_deref() == Some("--reading-layers");
-    let repair = layers || mode.as_deref() == Some("--reading-repair");
+    let critical = mode.as_deref() == Some("--reading-critical-path");
+    let repair = layers || critical || mode.as_deref() == Some("--reading-repair");
     if let Some(flag) = &mode
         && (check || repair)
         && args.len() < 2
@@ -576,7 +578,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     continue;
                                 }
                                 done.insert(id);
-                                if layers {
+                                if layers || critical {
                                     repaired.push(id);
                                 }
                                 let label = show(range(id));
@@ -596,7 +598,75 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 println!();
                             }
                         }
-                        if layers {
+                        if critical {
+                            // Keep only the longest alternatives, adding their counts on ties.
+                            let overflow = "local chain count exceeds u128";
+                            let longest = |best: (usize, u128), next: (usize, u128)| {
+                                if best.0 != next.0 {
+                                    return Ok(best.max(next));
+                                }
+                                best.1
+                                    .checked_add(next.1)
+                                    .map(|n| (best.0, n))
+                                    .ok_or(overflow)
+                            };
+                            let mut forward = BTreeMap::new();
+                            let mut backward = BTreeMap::new();
+                            // Count step sequences, so repeated citation sites give one edge.
+                            for &id in &repaired {
+                                let deps = prerequisites
+                                    .get(&id)
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|&(_, dep)| dep)
+                                    .collect::<BTreeSet<_>>();
+                                let (len, count) = deps
+                                    .into_iter()
+                                    .map(|dep| forward[dep])
+                                    .try_fold((0, 1), longest)?;
+                                forward.insert(id, (len + 1, count));
+                            }
+                            for &id in repaired.iter().rev() {
+                                let users = cited_by
+                                    .get(&id)
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|&(caller, _)| caller)
+                                    .filter(|caller| done.contains(caller))
+                                    .collect::<BTreeSet<_>>();
+                                let (len, count) = users
+                                    .into_iter()
+                                    .map(|caller| backward[caller])
+                                    .try_fold((0, 1), longest)?;
+                                backward.insert(id, (len + 1, count));
+                            }
+                            let (length, total) =
+                                forward.values().copied().try_fold((0, 0), longest)?;
+                            let (mut all, mut some, mut none) =
+                                (Vec::new(), Vec::new(), Vec::new());
+                            for id in repaired {
+                                let (prefix, starts) = forward[id];
+                                let (suffix, ends) = backward[id];
+                                // The two halves share exactly this step.
+                                let group = if prefix + suffix - 1 != length {
+                                    &mut none
+                                } else if starts.checked_mul(ends).ok_or(overflow)? == total {
+                                    &mut all
+                                } else {
+                                    &mut some
+                                };
+                                group.push(show(range(id)));
+                            }
+                            println!("Longest local chains: {total} (length {length} in steps)");
+                            for (name, steps) in [("all", all), ("some", some), ("none", none)] {
+                                let list = if steps.is_empty() {
+                                    "(empty)".to_owned()
+                                } else {
+                                    steps.join(", ")
+                                };
+                                println!("  on {name}: {list}");
+                            }
+                        } else if layers {
                             let mut paths = BTreeMap::<_, (usize, Option<_>)>::new();
                             let mut groups = BTreeMap::new();
                             for id in repaired {
