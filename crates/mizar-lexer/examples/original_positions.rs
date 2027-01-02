@@ -13,6 +13,9 @@
 //! Use `--close-tokens 55 56` to expand until every directly overlapping
 //! token's fragments fit. This includes both CRLFs of #13 and the hole
 //! between them. Selecting just the hole (`54 55`) leaves it unchanged.
+//! Use `--close-disjoint 53 54 62 63` for two separated byte ranges.
+//! Only the two CRLFs of #13 and the spelling of #14 are selected.
+//! Gaps between or within the requests stay outside the fragment set.
 //!
 //! With `--at`, the cursor selects a single point.
 //! Both sides of a seam qualify. A hit shows the entire projection, including
@@ -35,7 +38,7 @@ use std::{
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --close-disjoint START END START END]";
     let offset = |byte: &std::ffi::OsString| {
         byte.to_str()
             .and_then(|s| s.parse::<usize>().ok())
@@ -56,14 +59,28 @@ fn main() -> Result<(), String> {
                 return Err("selection requires START < END".into());
             }
             let range = SourceRange::new(start, end);
-            (path, None, vec![], Some((range, flag == "--close-tokens")))
+            (
+                path,
+                None,
+                vec![],
+                Some((range, flag == "--close-tokens", None)),
+            )
+        }
+        [path, flag, a, b, c, d] if flag == "--close-disjoint" => {
+            let (a, b, c, d) = (offset(a)?, offset(b)?, offset(c)?, offset(d)?);
+            if !(a < b && b < c && c < d) {
+                return Err("need two nonempty, separated ranges in source order".into());
+            }
+            let first = SourceRange::new(a, b);
+            let second = SourceRange::new(c, d);
+            (path, None, vec![], Some((first, true, Some(second))))
         }
         _ => return Err(usage.into()),
     };
     let bytes = fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
     let loaded = load_source_text_from_bytes(&bytes).map_err(|e| format!("load {e:?}: {e}"))?;
     if at.iter().chain(&neighbors).any(|&byte| byte > bytes.len())
-        || selection.is_some_and(|(s, _)| s.end > bytes.len())
+        || selection.is_some_and(|(first, _, second)| second.unwrap_or(first).end > bytes.len())
     {
         return Err(format!("original byte outside 0..={}", bytes.len()));
     }
@@ -153,7 +170,7 @@ fn main() -> Result<(), String> {
                 );
             }
         };
-        if let Some((requested, close)) = selection {
+        if let Some((requested, close, second)) = selection {
             println!("selection original={}", location(requested));
             let mut selection = requested;
             let mut triggers = BTreeMap::new();
@@ -162,7 +179,10 @@ fn main() -> Result<(), String> {
                     let before = selection;
                     for parts in fragments.chunk_by(|a, b| a.token == b.token) {
                         let Some(hit) = parts.iter().find(|p| {
-                            p.original.start.max(before.start) < p.original.end.min(before.end)
+                            let overlaps = |r: SourceRange| {
+                                p.original.start.max(r.start) < p.original.end.min(r.end)
+                            };
+                            overlaps(before) || second.is_some_and(overlaps)
                         }) else {
                             continue;
                         };
@@ -176,6 +196,12 @@ fn main() -> Result<(), String> {
                             return Err(format!("incomplete direct projection for token #{id}"));
                         }
                         triggers.entry(id).or_insert(hit.original);
+                        // Direct pieces partition the surviving original bytes.
+                        // Adding siblings cannot touch another token unless we
+                        // also fill the gaps, as the continuous mode does.
+                        if second.is_some() {
+                            continue;
+                        }
                         for part in parts {
                             selection.start = selection.start.min(part.original.start);
                             selection.end = selection.end.max(part.original.end);
@@ -184,6 +210,42 @@ fn main() -> Result<(), String> {
                     if selection == before {
                         break;
                     }
+                }
+                if let Some(other) = second {
+                    println!("selection original={}", location(other));
+                    println!("distinct tokens={}", triggers.len());
+                    for (&id, &trigger) in &triggers {
+                        let token = &raw.tokens[id];
+                        println!(
+                            "token=#{id} {:?} {:?} triggered-by={}",
+                            token.kind,
+                            token.lexeme,
+                            location(trigger)
+                        );
+                    }
+                    let gap = |start, end| {
+                        if start < end {
+                            println!(
+                                "excluded gap original={}",
+                                location(SourceRange::new(start, end))
+                            );
+                        }
+                    };
+                    let mut cursor = requested.start;
+                    for part in fragments.iter().filter(|p| triggers.contains_key(&p.token)) {
+                        let span = part.original;
+                        gap(cursor, span.start);
+                        println!(
+                            "fragment token=#{} original={} preprocessed={} raw=\"{}\"",
+                            part.token,
+                            location(span),
+                            position(&pre.lexical_text, &lex_lines, part.lexical),
+                            bytes[span.start..span.end].escape_ascii()
+                        );
+                        cursor = span.end;
+                    }
+                    gap(cursor, other.end);
+                    return Ok(());
                 }
                 println!("direct closure original={}", location(selection));
             }
