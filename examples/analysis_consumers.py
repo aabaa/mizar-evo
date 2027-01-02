@@ -50,6 +50,16 @@ to shortest_count. Each has a decimal count and the first canonical path
 as a sequence of saved edges, or null when empty. longer_reachable tells
 whether any strictly longer route has that same waypoint combination.
 
+To express preferences among the original shortest routes, use
+
+    python3 examples/analysis_consumers.py --shortest-preferred graph.json "$root" "$target" --through "$a" "$b" --avoid "$c"
+
+Either list can be omitted. All keys, including the endpoints, must be
+distinct full non-core keys. Minimize visits to avoided modules first,
+then maximize visits to desired modules. optimal_count counts all ties.
+The first canonical optimum supplies the saved edges, missed_through and
+violated_avoid. A missed module may be present on another optimum.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -105,6 +115,7 @@ fresh check can assess an edit. The captures cannot establish policy identity.
 
 from collections import Counter
 from graphlib import TopologicalSorter
+import argparse
 import json
 import posixpath
 import re
@@ -381,6 +392,52 @@ def shortest_via(filename, root, target, via):
         "longer_via_reachable": longest_via > distance[root],
         "via_count": str(via_count), "via_path": via_path,
         "avoiding_count": str(avoiding[root]), "avoiding_path": avoiding_path,
+    }
+
+
+def shortest_preferred(filename, root, target, through, avoid):
+    keys = [root, target, *through, *avoid]
+    report, _, order, _ = read_layer_graph(filename, keys)
+    distance, steps = shortest_steps(report, order, target)
+    if root not in distance:
+        raise ValueError("target unreachable from root")
+
+    active = {root}
+    for source in reversed(steps):
+        if source in active:
+            active.update(steps[source])
+
+    # Minimize (violations, -hits) including the suffix's starting module.
+    desired, avoided = set(through), set(avoid)
+    scores = {target: (0, 0)}
+    counts = {target: 1}
+    totals = {target: 1}
+    onward = {}
+    for source, children in steps.items():
+        if source not in active or source == target:
+            continue
+        child = min(children, key=scores.__getitem__)
+        onward[source] = child  # First canonical step among tied suffixes.
+        violations, negative_hits = scores[child]
+        scores[source] = violations + (source in avoided), negative_hits - (source in desired)
+        counts[source] = sum(counts[n] for n in children if scores[n] == scores[child])
+        totals[source] = sum(totals[n] for n in children)
+
+    path = []
+    visited = set()
+    source = root
+    while source != target:
+        child = onward[source]
+        path.append({"from": source, "to": child, "kinds": report["edges"][source][child]})
+        visited.add(child)
+        source = child
+    return {
+        "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
+        "target": target, "distance": distance[root], "shortest_count": str(totals[root]),
+        "through": sorted(desired), "avoid": sorted(avoided),
+        "avoid_violations": scores[root][0], "desired_hits": -scores[root][1],
+        "optimal_count": str(counts[root]), "path": path,
+        "missed_through": sorted(desired - visited), "violated_avoid": sorted(avoided & visited),
     }
 
 
@@ -671,6 +728,17 @@ def policy_index(filename, check):
 if __name__ == "__main__":
     try:
         args = sys.argv[1:]
+        if args[:1] == ["--shortest-preferred"]:
+            parser = argparse.ArgumentParser(prog=f"{sys.argv[0]} {args[0]}", allow_abbrev=False)
+            parser.add_argument("report")
+            parser.add_argument("root")
+            parser.add_argument("target")
+            parser.add_argument("--through", nargs="+", action="extend", default=[])
+            parser.add_argument("--avoid", nargs="+", action="extend", default=[])
+            opts = parser.parse_args(args[1:])
+            result = shortest_preferred(opts.report, opts.root, opts.target, opts.through, opts.avoid)
+            print(json.dumps(result, sort_keys=True, indent=2))
+            sys.exit(0)
         if args[:1] == ["--shortest-waypoints"]:
             if len(args) != 6:
                 sys.exit("usage: analysis_consumers.py --shortest-waypoints REPORT ROOT TARGET FIRST SECOND")
@@ -703,6 +771,7 @@ if __name__ == "__main__":
                      "--shortest-routes REPORT ROOT TARGET RANK | "
                      "--shortest-via REPORT ROOT TARGET VIA | "
                      "--shortest-waypoints REPORT ROOT TARGET FIRST SECOND | "
+                     "--shortest-preferred REPORT ROOT TARGET [--through KEY ...] [--avoid KEY ...] | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
