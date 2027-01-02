@@ -10,6 +10,9 @@
 //! escaped raw bytes once per part, in order. Each candidate shows its full
 //! fragment and the token's other pieces, even outside the selection.
 //! A hole means only that no fragment directly covers those bytes.
+//! Use `--close-tokens 55 56` to expand until every directly overlapping
+//! token's fragments fit. This includes both CRLFs of #13 and the hole
+//! between them. Selecting just the hole (`54 55`) leaves it unchanged.
 //!
 //! With `--at`, the cursor selects a single point.
 //! Both sides of a seam qualify. A hit shows the entire projection, including
@@ -32,7 +35,7 @@ use std::{
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END]";
     let offset = |byte: &std::ffi::OsString| {
         byte.to_str()
             .and_then(|s| s.parse::<usize>().ok())
@@ -47,19 +50,20 @@ fn main() -> Result<(), String> {
             bytes.iter().map(offset).collect::<Result<Vec<_>, _>>()?,
             None,
         ),
-        [path, flag, start, end] if flag == "--select" => {
+        [path, flag, start, end] if flag == "--select" || flag == "--close-tokens" => {
             let (start, end) = (offset(start)?, offset(end)?);
             if start >= end {
                 return Err("selection requires START < END".into());
             }
-            (path, None, vec![], Some(SourceRange::new(start, end)))
+            let range = SourceRange::new(start, end);
+            (path, None, vec![], Some((range, flag == "--close-tokens")))
         }
         _ => return Err(usage.into()),
     };
     let bytes = fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
     let loaded = load_source_text_from_bytes(&bytes).map_err(|e| format!("load {e:?}: {e}"))?;
     if at.iter().chain(&neighbors).any(|&byte| byte > bytes.len())
-        || selection.is_some_and(|s| s.end > bytes.len())
+        || selection.is_some_and(|(s, _)| s.end > bytes.len())
     {
         return Err(format!("original byte outside 0..={}", bytes.len()));
     }
@@ -149,12 +153,46 @@ fn main() -> Result<(), String> {
                 );
             }
         };
-        if let Some(selection) = selection {
-            println!("selection original={}", location(selection));
+        if let Some((requested, close)) = selection {
+            println!("selection original={}", location(requested));
+            let mut selection = requested;
+            let mut triggers = BTreeMap::new();
+            if close {
+                loop {
+                    let before = selection;
+                    for parts in fragments.chunk_by(|a, b| a.token == b.token) {
+                        let Some(hit) = parts.iter().find(|p| {
+                            p.original.start.max(before.start) < p.original.end.min(before.end)
+                        }) else {
+                            continue;
+                        };
+                        let id = hit.token;
+                        // The producer partitions lexical bytes. An omitted separator
+                        // has no direct spelling and cannot complete a touched token.
+                        let direct_len: usize = parts.iter().map(|p| p.lexical.len()).sum();
+                        if direct_len != raw.tokens[id].span.len()
+                            || parts.iter().any(|p| p.original.is_empty())
+                        {
+                            return Err(format!("incomplete direct projection for token #{id}"));
+                        }
+                        triggers.entry(id).or_insert(hit.original);
+                        for part in parts {
+                            selection.start = selection.start.min(part.original.start);
+                            selection.end = selection.end.max(part.original.end);
+                        }
+                    }
+                    if selection == before {
+                        break;
+                    }
+                }
+                println!("direct closure original={}", location(selection));
+            }
             // Sweep clipped fragment edges, keeping fragment identities even
             // when several candidates cover exactly the same bytes.
             let mut edges = BTreeMap::<_, Vec<_>>::new();
             edges.entry(selection.end).or_default();
+            edges.entry(requested.start).or_default();
+            edges.entry(requested.end).or_default();
             for (i, fragment) in fragments.iter().enumerate() {
                 let start = selection.start.max(fragment.original.start);
                 let end = selection.end.min(fragment.original.end);
@@ -163,17 +201,42 @@ fn main() -> Result<(), String> {
                     edges.entry(end).or_default().push((i, false));
                 }
             }
-            let mut active = BTreeSet::new();
+            let mut active = BTreeSet::<usize>::new();
             let mut start = selection.start;
             for (end, changes) in edges {
                 if start < end {
                     let kind = if active.is_empty() { "hole" } else { "covered" };
+                    let side = if end <= requested.start {
+                        " added-left"
+                    } else if start >= requested.end {
+                        " added-right"
+                    } else {
+                        ""
+                    };
                     println!(
-                        "part {kind} original=[{start},{end}) raw=\"{}\"",
+                        "part {kind}{side} original=[{start},{end}) raw=\"{}\"",
                         bytes[start..end].escape_ascii()
                     );
                     for &i in &active {
-                        show_fragment("  candidate", &fragments[i]);
+                        let part = &fragments[i];
+                        if close {
+                            let id = part.token;
+                            let trigger = triggers[&id];
+                            let reason = if side.is_empty() {
+                                "requested"
+                            } else if part.original == trigger {
+                                "complete-fragment"
+                            } else {
+                                "same-token"
+                            };
+                            println!(
+                                "  token=#{id} fragment original={} reason={reason} triggered-by={}",
+                                location(part.original),
+                                location(trigger)
+                            );
+                        } else {
+                            show_fragment("  candidate", part);
+                        }
                     }
                 }
                 for (i, entering) in changes {
