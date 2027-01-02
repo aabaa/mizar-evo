@@ -64,6 +64,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-critical-path"
                 | "--reading-avoidance"
                 | "--reading-partition"
+                | "--reading-edge"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
@@ -71,17 +72,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     let check = mode.as_deref() == Some("--reading-check");
     let layers = mode.as_deref() == Some("--reading-layers");
     let avoidance = mode.as_deref() == Some("--reading-avoidance");
-    let partition = mode.as_deref() == Some("--reading-partition");
-    let critical = avoidance || partition || mode.as_deref() == Some("--reading-critical-path");
+    let edge = mode.as_deref() == Some("--reading-edge");
+    let paired = edge || mode.as_deref() == Some("--reading-partition");
+    let critical = avoidance || paired || mode.as_deref() == Some("--reading-critical-path");
     let repair = layers || critical || mode.as_deref() == Some("--reading-repair");
     let avoidance_usage =
         "expected --reading-avoidance TARGET STEP ... --avoid STEP ... [--avoid STEP ...]";
     if avoidance && args.len() < 4 {
         return Err(avoidance_usage.into());
     }
-    let partition_usage = "expected --reading-partition TARGET STEP ... --pair FIRST SECOND [--pair FIRST SECOND ...]";
-    if partition && args.len() < 5 {
-        return Err(partition_usage.into());
+    let pair_usage = if edge {
+        "expected --reading-edge TARGET STEP ... --pair PREREQUISITE DEPENDENT [--pair PREREQUISITE DEPENDENT ...]"
+    } else {
+        "expected --reading-partition TARGET STEP ... --pair FIRST SECOND [--pair FIRST SECOND ...]"
+    };
+    if paired && args.len() < 5 {
+        return Err(pair_usage.into());
     }
     if let Some(flag) = &mode
         && (check || repair)
@@ -546,7 +552,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let mut exclusions = Vec::new();
                     let mut pairs = Vec::new();
                     for mark in args {
-                        if partition && mark == "--pair" {
+                        if paired && mark == "--pair" {
                             pairs.push(Vec::new());
                             continue;
                         }
@@ -584,12 +590,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     {
                         return Err(avoidance_usage.into());
                     }
-                    if partition && (plan.is_empty() || pairs.is_empty()) {
-                        return Err(partition_usage.into());
+                    if paired && (plan.is_empty() || pairs.is_empty()) {
+                        return Err(pair_usage.into());
                     }
                     for pair in &pairs {
                         let [first, second] = pair.as_slice() else {
-                            return Err(partition_usage.into());
+                            return Err(pair_usage.into());
                         };
                         if first == second {
                             return Err("select two distinct steps for --pair".into());
@@ -724,7 +730,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 };
                                 println!("  on {name}: {list}");
                             }
-                            let report = |name: &str, required: &[_], excluded: &BTreeSet<_>| {
+                            let report = |name: &str,
+                                          required: &[_],
+                                          excluded: &BTreeSet<_>,
+                                          cut| {
                                 let mut paths = BTreeMap::new();
                                 let mut surviving = 0_u128;
                                 let mut last = None;
@@ -745,6 +754,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     let mut seen = BTreeSet::new();
                                     for &(_, dep) in prerequisites.get(&id).into_iter().flatten() {
                                         if forward[dep].0 + 1 == depth
+                                            && cut != Some((dep, id))
                                             && seen.insert(dep)
                                             && let Some(&(ways, _)) = paths.get(dep)
                                         {
@@ -760,6 +770,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         surviving = surviving.checked_add(count).ok_or(overflow)?;
                                         last.get_or_insert(id);
                                     }
+                                }
+                                if edge {
+                                    println!("  using edge: {}", total - surviving);
                                 }
                                 println!("{name}: {surviving}");
                                 let mut chain = Vec::new();
@@ -781,19 +794,49 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .collect::<Vec<_>>()
                                     .join(", ");
                                 let title = format!("Original longest chains avoiding {names}");
-                                report(&title, &[], &excluded)?;
+                                report(&title, &[], &excluded, None)?;
                             }
                             for pair in pairs {
                                 let (first, second) = (pair[0], pair[1]);
+                                if edge {
+                                    println!(
+                                        "Step pair {} -> {}",
+                                        show(range(first)),
+                                        show(range(second))
+                                    );
+                                    let sites = prerequisites
+                                        .get(&second)
+                                        .into_iter()
+                                        .flatten()
+                                        .filter(|&&(_, dep)| dep == first)
+                                        .map(|&(site, _)| show(site))
+                                        .collect::<Vec<_>>();
+                                    if sites.is_empty() {
+                                        println!("  no direct edge (0 citation sites)");
+                                    } else {
+                                        println!(
+                                            "  citation sites ({}): {}",
+                                            sites.len(),
+                                            sites.join(", ")
+                                        );
+                                    }
+                                    report(
+                                        "  avoiding edge",
+                                        &[],
+                                        &BTreeSet::new(),
+                                        Some((first, second)),
+                                    )?;
+                                    continue;
+                                }
                                 println!(
                                     "Original longest chains for {} and {}",
                                     show(range(first)),
                                     show(range(second))
                                 );
-                                report("  both", &pair, &BTreeSet::new())?;
-                                report("  first only", &[first], &BTreeSet::from([second]))?;
-                                report("  second only", &[second], &BTreeSet::from([first]))?;
-                                report("  neither", &[], &BTreeSet::from([first, second]))?;
+                                report("  both", &pair, &BTreeSet::new(), None)?;
+                                report("  first only", &[first], &BTreeSet::from([second]), None)?;
+                                report("  second only", &[second], &BTreeSet::from([first]), None)?;
+                                report("  neither", &[], &BTreeSet::from([first, second]), None)?;
                             }
                         } else if layers {
                             let mut paths = BTreeMap::<_, (usize, Option<_>)>::new();

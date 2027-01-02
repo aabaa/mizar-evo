@@ -232,3 +232,26 @@ Each nonempty group shows one representative using the avoidance tie rules.
 The query never promotes a shorter chain or enumerates all chains. An
 intermediate count can exceed `u128` even if the final counts would fit.
 In that case the query stops with an error and gives no estimates.
+
+## How many longest chains use a direct dependency?
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-edge 6:3 3:26 6:3 4:3 5:3 --pair 3:26 4:3 --pair 4:3 6:3 --pair 3:26 6:3
+```
+
+Each `--pair` selects two distinct declarations in the repaired plan,
+prerequisite first. A direct edge exists when the second step cites the
+first. Repeated citation sites are listed separately and give one edge.
+
+| Step pair | Citation sites | Using edge | Avoiding edge | One avoiding chain |
+| --- | --- | ---: | ---: | --- |
+| Base → Left | 4:18 | 1 | 1 | Base → Right → Join |
+| Left → Join | 6:18 | 1 | 1 | Base → Right → Join |
+| Base → Join | none | 0 | 2 | Base → Left → Join |
+
+Both longest chains contain `Base` and `Join`, but `Join` never cites `Base`
+directly. For each pair the query skips just that edge and counts chains
+of the original length (three steps). Subtracting this count from the
+original total gives the number using the edge. If none avoid it, there
+is no representative. The same intermediate `u128` overflow limit applies
+even when the final counts would fit.
