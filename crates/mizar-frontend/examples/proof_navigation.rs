@@ -18,6 +18,9 @@
 //! bytes include any selected differences. No semantic equivalence is inferred.
 //! Use FILE --blocks START..END START..END to copy maximal shared excerpts
 //! continuous in both selections. Gaps stay separate and neither range grows.
+//! Use FILE --context START..END START..END BYTES to copy each full body
+//! difference with up to BYTES of adjacent shared text before and after.
+//! Both selections bound the context. Keep only whole UTF-8 characters.
 //! Use FILE --extend START..END START..END to grow the second selection
 //! just enough to cover all exact matches of the first. Swap the ranges
 //! to change direction. Additions can include unmatched bytes.
@@ -164,6 +167,28 @@ fn coalesce_blocks(pairs: &mut Vec<[Range<usize>; 2]>) {
     });
 }
 
+fn difference_excerpts(
+    original: &str,
+    deltas: &[Range<usize>; 2],
+    blocks: &[[Range<usize>; 2]],
+    limit: usize,
+) -> [Range<usize>; 2] {
+    let [a, b] = deltas;
+    let (mut before, mut after) = (0, 0);
+    for [left, right] in blocks {
+        // Exact pairs have identical UTF-8 boundaries relative to either end.
+        if left.end == a.start && right.end == b.start {
+            let start = left.end - limit.min(left.len());
+            before = left.end - original.ceil_char_boundary(start);
+        }
+        if left.start == a.end && right.start == b.end {
+            let end = left.start + limit.min(left.len());
+            after = original.floor_char_boundary(end) - left.start;
+        }
+    }
+    deltas.each_ref().map(|d| d.start - before..d.end + after)
+}
+
 fn extended_selection(existing: &Range<usize>, pairs: &[[Range<usize>; 2]]) -> Range<usize> {
     pairs.iter().fold(existing.clone(), |span, [_, target]| {
         span.start.min(target.start)..span.end.max(target.end)
@@ -195,6 +220,34 @@ fn unmatched(
         gaps.push_str(" none");
     }
     gaps
+}
+
+#[test]
+fn sibling_difference_context() {
+    let text = "zαxβq|zαYYβq";
+    let (a, b) = (0..7, 8..16);
+    let changes = differences(&text[a.clone()], &text[b.clone()]);
+    let deltas = [3..4, 11..13];
+    let excerpts = |left, right, limit| {
+        let mut pairs = common_source(text, &[left, right], [&a, &b], &changes, false).unwrap();
+        coalesce_blocks(&mut pairs);
+        difference_excerpts(text, &deltas, &pairs, limit)
+    };
+    assert_eq!(excerpts(0..7, 8..16, 0), deltas);
+    assert_eq!(excerpts(0..7, 8..16, 1), deltas);
+    assert_eq!(excerpts(0..7, 8..16, 2), [1..6, 9..15]);
+    assert_eq!(excerpts(0..6, 9..16, usize::MAX), [1..6, 9..15]);
+    assert_eq!(excerpts(0..7, 8..9, 3), deltas);
+    assert_eq!(excerpts(6..7, 8..16, 3), deltas);
+    assert_eq!(excerpts(3..4, 11..13, 3), deltas);
+
+    let text = "xα;|xα&;";
+    let blocks = [[0..3, 5..8], [3..4, 9..10]];
+    let spans = difference_excerpts(text, &[3..3, 8..9], &blocks, 2);
+    assert_eq!(spans.map(|r| &text[r]), ["α;", "α&;"]);
+    let reverse = blocks.map(|[l, r]| [r, l]);
+    let spans = difference_excerpts(text, &[8..9, 3..3], &reverse, 2);
+    assert_eq!(spans.map(|r| &text[r]), ["α&;", "α;"]);
 }
 
 #[test]
@@ -770,6 +823,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut common = None;
     let mut extend = false;
     let mut blocks = false;
+    let mut context = None;
     let parse_range = |range: &str| -> Result<Range<usize>, Box<dyn Error>> {
         let (start, end) = range.split_once("..").ok_or("expected START..END")?;
         Ok(start.parse()?..end.parse()?)
@@ -781,9 +835,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             sibling_position = Some(p.parse::<usize>()?);
             (file, None, None)
         }
-        [file, flag, a, b] if matches!(flag.as_str(), "--common" | "--blocks" | "--extend") => {
+        [file, flag, a, b, rest @ ..] if matches!((flag.as_str(), rest),
+            ("--common" | "--blocks" | "--extend", []) | ("--context", [_])) => {
             extend = flag == "--extend";
             blocks = flag == "--blocks";
+            context = rest.first().map(|s| s.parse::<usize>()).transpose()?;
             let selections = [parse_range(a)?, parse_range(b)?];
             let starts = [selections[0].start, selections[1].start];
             common = Some(selections);
@@ -801,7 +857,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --blocks START..END START..END | --extend START..END START..END]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --blocks START..END START..END | --context START..END START..END BYTES | --extend START..END START..END]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -905,6 +961,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let [left_intro, left_body] = view.branch_ranges(left)?;
         let [right_intro, right_body] = view.branch_ranges(right)?;
         let changes = differences(&original[left_body.clone()], &original[right_body.clone()]);
+        let deltas = [0, 1].map(|i| {
+            let start = [left_body.start, right_body.start][i];
+            start + changes[i].start..start + changes[i].end
+        });
         if let Some(selections) = &common {
             let mut pairs = common_source(
                 &original,
@@ -934,8 +994,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
-            if blocks {
+            if blocks || context.is_some() {
                 coalesce_blocks(&mut pairs);
+            }
+            if let Some(limit) = context {
+                let excerpts = difference_excerpts(&original, &deltas, &pairs, limit);
+                view.tree.push_str(&format!(
+                    "<p>Full differences highlighted. Shared context from {:?} ↔ {:?}, up to {limit} bytes before and after.</p>",
+                    selections[0], selections[1]
+                ));
+                for (i, side) in [(0, "Left"), (1, "Right")] {
+                    let delta = &deltas[i];
+                    let before = excerpts[i].start..delta.start;
+                    let after = delta.end..excerpts[i].end;
+                    let link = view.source_link(side, &excerpts[i]);
+                    let prefix = view.source_link("before", &before);
+                    let suffix = view.source_link("after", &after);
+                    view.tree.push_str(&format!(
+                        "<h3>{link} ·{prefix} ·{suffix}</h3><code style='user-select:all'>{}<mark>{}</mark>{}</code>",
+                        escape(&original[before]), escape(&original[delta.clone()]), escape(&original[after])
+                    ));
+                }
+            } else if blocks {
                 view.tree.push_str(&format!(
                     "<p>Fixed selections {:?} ↔ {:?}. Select a block to copy it separately. Use --extend to grow the right selection just enough to cover all exact matches of the left.</p>",
                     selections[0], selections[1]
@@ -1017,11 +1097,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let target = view.source_link(label, &span);
             view.tree.push_str(&format!("<p>{source} →{target}</p>"));
         }
-        for ((p, intro, body), change) in [(a, left_intro, left_body), (b, right_intro, right_body)]
+        for ((p, intro, body), delta) in [(a, left_intro, left_body), (b, right_intro, right_body)]
             .into_iter()
-            .zip(changes)
+            .zip(deltas)
         {
-            let delta = body.start + change.start..body.start + change.end;
             let intro_link = view.source_link("introduction", &intro);
             let body_link = view.source_link("body", &body);
             let label = if delta.is_empty() {
@@ -1039,6 +1118,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             "<h2>Minimal sibling selection extension</h2>".to_owned()
         } else if blocks {
             "<h2>Maximal common excerpt blocks</h2>".to_owned()
+        } else if context.is_some() {
+            "<h2>Sibling differences in context</h2>".to_owned()
         } else if common.is_some() {
             "<h2>Common source in sibling selections</h2>".to_owned()
         } else {
