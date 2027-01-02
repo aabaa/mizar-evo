@@ -21,6 +21,7 @@ use mizar_session::{
 };
 use mizar_syntax::SurfaceNodeKind;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     io::{self, Write},
     path::Path,
@@ -223,6 +224,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     }
+    let direct_parents = |i: usize| {
+        let ast = parsed.ast.as_ref()?;
+        let leaf = ast.node_view(*ast.token_nodes().get(i)?)?;
+        let token = &tokens[i];
+        (leaf.range() == token.span && leaf.as_token()?.text == token.text)
+            .then(|| &parents[leaf.id().index()])
+    };
     let ranges = tokens
         .iter()
         .map(|t| original(t.span.start, t.span.end))
@@ -274,14 +282,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             emit!("  AST unavailable");
             return Ok(());
         };
-        let leaf = ast.token_nodes().get(i).and_then(|&key| ast.node_view(key));
-        let Some(leaf) = leaf
-            .filter(|n| n.range() == span && n.as_token().is_some_and(|t| t.text == token.text))
-        else {
+        let Some(owners) = direct_parents(i) else {
             emit!("  parser token unavailable");
             return Ok(());
         };
-        let owners = &parents[leaf.id().index()];
         if owners.is_empty() {
             emit!("  no direct grammar parent");
         }
@@ -336,7 +340,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Ok(())
     };
-    const QUERIES: &str = "*, #INDEX, START..END, ?SOURCE, =SPELLING or @START..END";
+    const QUERIES: &str =
+        "*, #INDEX, START..END, ?SOURCE, =SPELLING, @START..END or parents@START..END";
     let show = |q: &str| -> Result<(), Box<dyn Error>> {
         if q == "*" {
             for i in 0..tokens.len() {
@@ -369,7 +374,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             for i in hits {
                 explain(i)?;
             }
-        } else if let Some(at) = q.strip_prefix('@') {
+        } else if let Some(at) = q.strip_prefix('@').or_else(|| q.strip_prefix("parents@")) {
             let mut hits = operators.iter().filter(|(range, _)| range == at);
             let &(_, d) = hits
                 .next()
@@ -400,6 +405,38 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Some(_) => &mut hidden,
                 };
                 group.push((i, metadata));
+            }
+            if q.starts_with("parents@") {
+                // Order by source, but keep distinct nodes even when their spans coincide.
+                let mut selections = BTreeMap::new();
+                for (i, _) in visible {
+                    let Some(owners) = direct_parents(i) else {
+                        continue;
+                    };
+                    for &parent in owners {
+                        let r = parent.range();
+                        let (_, indices) = selections
+                            .entry((r.start, r.end, parent.id()))
+                            .or_insert_with(|| (parent, BTreeSet::new()));
+                        indices.insert(i);
+                    }
+                }
+                emit!("parents={}", selections.len());
+                for (parent, indices) in selections.into_values() {
+                    let r = parent.range();
+                    emit!(
+                        "parent {} {:?} recovered={} loaded={:?}",
+                        location(r)?,
+                        parent.syntax_kind(),
+                        parent.is_recovered(),
+                        &text[r.start..r.end]
+                    );
+                    for i in indices {
+                        let TextRange { start, end } = ranges[i];
+                        emit!("  #{i} {start}..{end}");
+                    }
+                }
+                return Ok(());
             }
             for (label, group) in [
                 ("visible", visible),
