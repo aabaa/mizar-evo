@@ -169,3 +169,23 @@ One longest chain is `Base` → `Left` → `Join`. The first citation breaks
 the tie with `Right`. A partial plan that omits the target has no chain
 to it. External `Seed` and unresolved `Missing` stay open and separate
 from the layers. The layers predict neither elapsed time nor proof success.
+
+## Which steps occur on every longest chain?
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-critical-path 6:3 3:26 6:3 4:3 5:3
+```
+
+The repaired plan has two longest local chains of three steps each,
+`Base` → `Left` → `Join` and `Base` → `Right` → `Join`.
+`Base` and `Join` occur on **all** longest chains. `Left` and `Right` each
+occur on **some**. The **none** group is empty. Both branches still have
+to be read for `Join`. External `Seed` and unresolved `Missing` stay open.
+
+The query counts distinct step sequences across the repaired plan, even
+for a partial request. Repeated citations of the same step give one edge.
+Each pass records the longest length and its count ending or starting at
+each step. If the two lengths minus the shared step reach the overall
+maximum, multiplying the counts gives the number of longest chains through
+that step. Otherwise the step lies on none. Counts use checked `u128`
+arithmetic. The query neither lists the chains nor estimates elapsed time.
