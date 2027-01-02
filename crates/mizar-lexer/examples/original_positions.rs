@@ -19,6 +19,11 @@
 //! Use `--interference 52 54 55 57` to close each range separately. Each
 //! CRLF brings in #13, so both closures contain both fragments. Neither
 //! contains the intervening byte or #14. This does not establish edit safety.
+//! Use `--split-tokens 52 73` to check internal UTF-8 boundaries. A cut is
+//! allowed if no directly projected token occurs on both sides within the
+//! selection. Even 54 and 55 split #13. Cuts 57 through 61 separate it
+//! from #14. Separator anchors or missing projections prevent a decision.
+//! This check makes no claim about edit safety.
 //!
 //! With `--at`, the cursor selects a single point.
 //! Both sides of a seam qualify. A hit shows the entire projection, including
@@ -41,8 +46,9 @@ use std::{
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --close-disjoint START END START END | --interference START END START END]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --close-disjoint START END START END | --interference START END START END]";
     let interference = args.get(1).is_some_and(|flag| flag == "--interference");
+    let split = args.get(1).is_some_and(|flag| flag == "--split-tokens");
     let offset = |byte: &std::ffi::OsString| {
         byte.to_str()
             .and_then(|s| s.parse::<usize>().ok())
@@ -57,7 +63,7 @@ fn main() -> Result<(), String> {
             bytes.iter().map(offset).collect::<Result<Vec<_>, _>>()?,
             None,
         ),
-        [path, flag, start, end] if flag == "--select" || flag == "--close-tokens" => {
+        [path, flag, start, end] if flag == "--select" || flag == "--close-tokens" || split => {
             let (start, end) = (offset(start)?, offset(end)?);
             if start >= end {
                 return Err("selection requires START < END".into());
@@ -67,7 +73,7 @@ fn main() -> Result<(), String> {
                 path,
                 None,
                 vec![],
-                Some((range, flag == "--close-tokens", None)),
+                Some((range, flag == "--close-tokens" || split, None)),
             )
         }
         [path, flag, a, b, c, d] if flag == "--close-disjoint" || interference => {
@@ -124,9 +130,11 @@ fn main() -> Result<(), String> {
                     if loaded.text[anchor.start..anchor.end]
                         != pre.lexical_text[lexical.start..lexical.end]
                     {
-                        if interference && let Some((left, _, Some(right))) = selection {
+                        if (interference || split)
+                            && let Some((left, _, right)) = selection
+                        {
                             let span = project(anchor).ok_or("unprojectable anchor")?;
-                            if overlaps(span, left) || overlaps(span, right) {
+                            if overlaps(span, left) || right.is_some_and(|r| overlaps(span, r)) {
                                 return Err(
                                     "selection overlaps a synthetic separator anchor".into()
                                 );
@@ -210,7 +218,7 @@ fn main() -> Result<(), String> {
                         // Direct pieces partition the surviving original bytes.
                         // Adding siblings cannot touch another token unless we
                         // also fill the gaps, as the continuous mode does.
-                        if second.is_some() {
+                        if second.is_some() || split {
                             continue;
                         }
                         for part in parts {
@@ -221,6 +229,36 @@ fn main() -> Result<(), String> {
                     if selection == before {
                         break;
                     }
+                }
+                if split {
+                    let text = original
+                        .get(requested.start..requested.end)
+                        .ok_or("selection endpoints must be UTF-8 boundaries")?;
+                    let mut cuts = text
+                        .char_indices()
+                        .skip(1)
+                        .map(|(i, _)| requested.start + i)
+                        .peekable();
+                    // Direct pieces stay in stream order. A token spans every
+                    // cut after its first selected piece starts and before
+                    // its last selected piece ends, including cuts in holes.
+                    for (id, (first, parts)) in triggers {
+                        let last = parts
+                            .iter()
+                            .rfind(|p| overlaps(p.original, requested))
+                            .expect("selected token has a trigger");
+                        while let Some(cut) = cuts.next_if(|&cut| cut < last.original.end) {
+                            if first.start < cut {
+                                println!("cut original={cut} splits token=#{id}");
+                            } else {
+                                println!("cut original={cut} allowed");
+                            }
+                        }
+                    }
+                    for cut in cuts {
+                        println!("cut original={cut} allowed");
+                    }
+                    return Ok(());
                 }
                 if let Some(other) = second {
                     println!("selection original={}", location(other));
