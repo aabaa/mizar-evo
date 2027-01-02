@@ -130,3 +130,20 @@ No closed local subset can include any of those steps. All remaining
 steps have every collected prerequisite inside the subset, so it is the
 largest possible within the goals' closure. A cycle with no path to an
 open site stays together. This determines neither order nor provability.
+
+## Compare the effect of one available citation
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --site-recovery 6:3
+```
+
+Select the same local goals as for `--closed-subset`. After the actual
+subset, each case assumes one external or unresolved citation is available.
+All other open sites still count, even repeated citations of the same name.
+The query recomputes the largest subset and marks newly readable steps
+with `recover`. It leaves resolution unchanged.
+
+For `Join`, start with `Base` and `Right`. Allowing only `Seed` at 4:24
+adds `Left`, but `Missing` at 6:31 still blocks `Join`. Allowing only
+`Missing` adds nothing. `Seed` still blocks `Left`, which in turn blocks
+`Join` through the citation at 6:18.

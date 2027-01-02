@@ -60,15 +60,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-ready"
                 | "--open-routes"
                 | "--closed-subset"
+                | "--site-recovery"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let routes = mode.as_deref() == Some("--open-routes");
-    let subset = mode.as_deref() == Some("--closed-subset");
+    let recovery = mode.as_deref() == Some("--site-recovery");
+    let subset = recovery || mode.as_deref() == Some("--closed-subset");
     let trace_open = routes || subset;
-    if subset && args.len() == 0 {
-        return Err("expected --closed-subset GOAL [GOAL ...]".into());
+    if let Some(flag) = &mode
+        && subset
+        && args.len() == 0
+    {
+        return Err(format!("expected {flag} GOAL [GOAL ...]").into());
     }
     if stages && args.len() == 0 {
         return Err("expected --reading-ready TARGET [READ ...] [--then READ ...]".into());
@@ -340,15 +345,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 return Err("select a uniquely owned local proof step".into());
             };
+            const EXTERNAL: &str = "external";
             let local = |entry: &LabelRefEntry| {
                 let step = target(entry).ok_or("no local target")?;
                 if step.kind() != LabelKind::ProofStep {
-                    return Err("external");
+                    return Err(EXTERNAL);
                 }
                 let key = unique_owner(step).ok_or("unknown owner")?;
                 (key.0 == start.0)
                     .then_some((step.origin_path(), key))
-                    .ok_or("external")
+                    .ok_or(EXTERNAL)
             };
 
             if reading_order {
@@ -412,41 +418,91 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                 open.sort_by_key(|(_, entry, _)| entry.site().range().start);
                 if subset {
-                    // Only callers inherit an open site. Shared prerequisites can survive.
-                    let mut excluded = open.iter().map(|&(id, _, _)| id).collect::<BTreeSet<_>>();
-                    let mut queue = VecDeque::from_iter(excluded.iter().copied());
-                    while let Some(id) = queue.pop_front() {
-                        for &(caller, _) in cited_by.get(&id).into_iter().flatten() {
-                            if excluded.insert(caller) {
-                                queue.push_back(caller);
-                            }
-                        }
-                    }
-                    println!(
-                        "Maximal closed local subset ({} of {} steps)",
-                        remaining.len() - excluded.len(),
-                        remaining.len()
-                    );
                     let mut steps = remaining.keys().copied().collect::<Vec<_>>();
                     steps.sort_by_key(|&id| range(id).start);
-                    for id in steps {
-                        let blocked = excluded.contains(&id);
-                        let action = if blocked { "exclude" } else { "keep" };
-                        println!("  {action} {}", show(range(id)));
-                        for &(caller, site) in cited_by.get(&id).into_iter().flatten() {
-                            if blocked {
-                                println!("    blocks {} via {}", show(range(caller)), show(site));
-                            } else if !excluded.contains(&caller) {
-                                println!("    cited by {} at {}", show(range(caller)), show(site));
+                    let mut cases = vec![None];
+                    if recovery {
+                        for (i, &(_, entry, reason)) in open.iter().enumerate() {
+                            if reason == EXTERNAL
+                                || matches!(entry.resolution(), LabelResolution::Unresolved(_))
+                            {
+                                cases.push(Some(i));
                             }
                         }
-                    }
-                    for (id, entry, reason) in open {
                         println!(
-                            "  direct ({reason}) from {} by {}",
-                            show(range(id)),
-                            citation(entry)
+                            "Baseline before hypothetical availability. Resolution is unchanged."
                         );
+                    }
+                    let mut baseline = BTreeSet::new();
+                    for available in cases {
+                        // Omit just this occurrence, even if another cites the same label.
+                        let blockers = open
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, site)| (Some(i) != available).then_some(site));
+                        // Only callers inherit an open site. Shared prerequisites can survive.
+                        let mut excluded = blockers
+                            .clone()
+                            .map(|&(id, _, _)| id)
+                            .collect::<BTreeSet<_>>();
+                        let mut queue = VecDeque::from_iter(excluded.iter().copied());
+                        while let Some(id) = queue.pop_front() {
+                            for &(caller, _) in cited_by.get(&id).into_iter().flatten() {
+                                if excluded.insert(caller) {
+                                    queue.push_back(caller);
+                                }
+                            }
+                        }
+                        if let Some(i) = available {
+                            let (id, entry, reason) = open[i];
+                            println!(
+                                "If available ({reason}) from {} by {}",
+                                show(range(id)),
+                                citation(entry)
+                            );
+                            println!("Newly readable: {}", baseline.len() - excluded.len());
+                        }
+                        println!(
+                            "Maximal closed local subset ({} of {} steps)",
+                            remaining.len() - excluded.len(),
+                            remaining.len()
+                        );
+                        for &id in &steps {
+                            let blocked = excluded.contains(&id);
+                            let action = if blocked {
+                                "exclude"
+                            } else if baseline.contains(&id) {
+                                "recover"
+                            } else {
+                                "keep"
+                            };
+                            println!("  {action} {}", show(range(id)));
+                            for &(caller, site) in cited_by.get(&id).into_iter().flatten() {
+                                if blocked {
+                                    println!(
+                                        "    blocks {} via {}",
+                                        show(range(caller)),
+                                        show(site)
+                                    );
+                                } else if !excluded.contains(&caller) {
+                                    println!(
+                                        "    cited by {} at {}",
+                                        show(range(caller)),
+                                        show(site)
+                                    );
+                                }
+                            }
+                        }
+                        for &(id, entry, reason) in blockers {
+                            println!(
+                                "  direct ({reason}) from {} by {}",
+                                show(range(id)),
+                                citation(entry)
+                            );
+                        }
+                        if available.is_none() {
+                            baseline = excluded;
+                        }
                     }
                     println!(
                         "Every prerequisite of a kept step is kept. Every excluded step reaches an open site."
