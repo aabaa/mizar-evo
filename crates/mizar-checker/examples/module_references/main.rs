@@ -11,11 +11,17 @@ use mizar_session::{
     SourceAnchor, SourceInput, SourceOriginInput, SourceRange, TextRange, ToolchainInfo,
     WorkspaceRoot, hash_text, normalize_source_path,
 };
-use std::{collections::BTreeMap, error::Error, fmt::Write, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt::Write,
+    fs,
+    path::Path,
+};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | origin FILE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | origin FILE | lines FILE BYTE FILE BYTE ... | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
@@ -23,11 +29,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     let files = matches!(query, [action, ..] if action == "files");
     let mut open_at = None;
     let mut origin = None;
+    let mut targets = Vec::new();
     let (use_at, refs_at, ranges, pick) = match query {
         [] => (None, None, vec![], None),
         [action, byte] if action == "use" => (Some(byte.parse::<usize>()?), None, vec![], None),
         [action, file] if action == "origin" => {
             origin = Some(root.join(file).canonicalize()?);
+            (None, None, vec![], None)
+        }
+        [action, rest @ ..] if action == "lines" => {
+            let (pairs, tail) = rest.as_chunks::<2>();
+            if pairs.len() < 2 || !tail.is_empty() {
+                return Err(usage.into());
+            }
+            for [file, byte] in pairs {
+                targets.push((root.join(file).canonicalize()?, byte.parse::<usize>()?));
+            }
             (None, None, vec![], None)
         }
         [action, file, byte] if action == "refs" => (
@@ -148,7 +165,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut report = String::new();
     let mut boundaries = String::new();
     let mut builtins = String::new();
-    let exact = !ranges.is_empty() || origin.is_some();
+    let cover = !targets.is_empty();
+    let exact = !ranges.is_empty() || origin.is_some() || cover;
     let single = ranges.len() == 1;
     if exact {
         let original = if source.loading_map.is_some() {
@@ -185,14 +203,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut owners = BTreeMap::new();
     for (id, row) in checked.iter() {
         let site = row.site();
-        let (at, bytes, number) = location(&root, source, site.range(), exact)?;
-        if use_at.is_some_and(|offset| !bytes.contains(&offset)) {
-            continue;
-        }
         let text = source
             .source_text
             .get(site.range().start..site.range().end)
             .ok_or("invalid occurrence")?;
+        // A normalized CRLF still separates lines. Keep the owner even if no site fits.
+        if cover && text.contains('\n') {
+            match row.resolution() {
+                NameResolution::Resolved(target) => {
+                    owners.entry(target.symbol()).or_insert_with(Vec::new);
+                }
+                NameResolution::ResolvedBuiltin(_) => {}
+                _ => return Err("unsupported reference result".into()),
+            }
+            continue;
+        }
+        let (at, bytes, number) = location(&root, source, site.range(), exact)?;
+        if use_at.is_some_and(|offset| !bytes.contains(&offset)) {
+            continue;
+        }
         let line = format!("#{} {at} {text:?}", id.index());
         let mut full = [false; 2];
         let mut partial = Vec::new();
@@ -241,6 +270,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut selected = false;
     let mut declarations = BTreeMap::new();
     let mut lines = BTreeMap::new();
+    let mut matched = BTreeSet::new();
+    let mut coverage = BTreeMap::new();
     let mut spellings = BTreeMap::new();
     for (ordinal, (symbol, uses)) in owners.into_iter().enumerate() {
         let (owner, env) = graph.source(symbol.module()).ok_or("missing owner")?;
@@ -253,9 +284,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         let owner = owner.source_context().ok_or("missing owner source")?;
         let (at, bytes, _) = location(&root, owner, *range, exact)?;
-        if let Some((file, byte)) = &open_at
-            && owner.file_path == *file
-        {
+        let mut chosen = origin.as_ref() == Some(&owner.file_path);
+        for (index, (file, byte)) in open_at.iter().chain(&targets).enumerate() {
+            if owner.file_path != *file {
+                continue;
+            }
             let original = if owner.loading_map.is_some() {
                 graph
                     .source_comments(symbol.module())
@@ -267,6 +300,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             if *byte >= original.len() || !original.is_char_boundary(*byte) {
                 return Err("expected an original UTF-8 declaration byte".into());
             }
+            if cover && bytes.contains(byte) {
+                matched.insert(index);
+                chosen = true;
+            }
+        }
+        if cover && !chosen {
+            continue;
         }
         if let Some((file, offset)) = &refs_at
             && (!bytes.contains(offset) || owner.file_path != *file)
@@ -286,13 +326,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             symbol.module().path().as_str(),
             info.primary_spelling()
         );
-        if let Some(file) = &origin {
-            let chosen = owner.file_path == *file;
+        if origin.is_some() || cover {
             let declaration = format!("S{ordinal} {name} {at}");
             for ((number, start, index), line, ..) in uses {
+                if cover {
+                    coverage
+                        .entry(number)
+                        .or_insert_with(BTreeSet::new)
+                        .insert(ordinal);
+                }
                 let sites = lines.entry(number).or_insert_with(BTreeMap::new);
                 let site = format!("{line} -> SymbolId {declaration}");
                 sites.insert((start, index), (chosen, site));
+            }
+            if cover {
+                groups += 1;
+                continue;
             }
             spellings
                 .entry(info.primary_spelling())
@@ -418,7 +467,39 @@ fn main() -> Result<(), Box<dyn Error>> {
             "No symbol used both inside and outside matches byte {byte}."
         )?;
     }
-    if let Some(file) = &origin {
+    if cover {
+        let mut show = |numbers: &[u32]| -> std::fmt::Result {
+            writeln!(report, "Lines {numbers:?}")?;
+            for number in numbers {
+                for (_, site) in lines[number].values() {
+                    writeln!(report, "  {site}")?;
+                }
+            }
+            Ok(())
+        };
+        if matched.len() == targets.len() && groups >= 2 {
+            for (&number, symbols) in &coverage {
+                if symbols.len() == groups {
+                    show(&[number])?;
+                    selected = true;
+                }
+            }
+            if !selected {
+                let mut later = coverage.iter();
+                while let Some((&first, left)) = later.next() {
+                    for (&second, right) in later.clone() {
+                        if left.union(right).count() == groups {
+                            show(&[first, second])?;
+                            selected = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !selected {
+            writeln!(report, "No matching set of one or two lines.")?;
+        }
+    } else if let Some(file) = &origin {
         let path = file.strip_prefix(&root).unwrap_or(file);
         writeln!(report, "Declaration source {}", path.display())?;
         for (number, sites) in lines {

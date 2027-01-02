@@ -200,3 +200,32 @@ Each `S` number identifies one resolved `SymbolId` in this run. The call
 and citation share one ID. The two recorded declarations named `Stamp`
 have distinct IDs. The report uses the current checked table only. It
 does not remove a file, resolve names again or assess possible replacements.
+
+## Read several declarations' uses together
+
+Use `lines FILE BYTE FILE BYTE ...` to select at least two distinct
+declarations by original file and byte, as in `files`. Every position must
+match a checked declaration. Each matching `SymbolId` counts once.
+
+The query lists every original entry line with at least one complete site
+for each selected symbol. Only when no single line qualifies does it list
+all qualifying pairs of lines, including nonadjacent ones. Each result
+links every complete use of the selected symbols on those lines to its
+declaration. Builtins and sites crossing a line break cannot contribute,
+even if a pair includes both sides of the break.
+
+With the unchanged CRLF `folio` files above, try the predicate and the
+eastern lemma, then the two lemmas named `Stamp`.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages lines src/west.miz 40 src/east.miz 40
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages lines src/west.miz 90 src/east.miz 40
+```
+
+The first result is line 4 alone. `W.AgreeDef` [166..176) refers to the
+same predicate as the call on line 3, and `E.Stamp` [178..185) shares
+line 4 with it. The second result pairs line 3 (`W.Stamp` [100..107))
+with line 4 (`E.Stamp`). The search stops at two lines and makes no
+claim about larger sets or the shortest contiguous byte range.
