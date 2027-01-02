@@ -61,13 +61,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--open-routes"
                 | "--closed-subset"
                 | "--site-recovery"
+                | "--minimum-sites"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let routes = mode.as_deref() == Some("--open-routes");
     let recovery = mode.as_deref() == Some("--site-recovery");
-    let subset = recovery || mode.as_deref() == Some("--closed-subset");
+    let minimum = mode.as_deref() == Some("--minimum-sites");
+    let subset = minimum || recovery || mode.as_deref() == Some("--closed-subset");
     let trace_open = routes || subset;
     if let Some(flag) = &mode
         && subset
@@ -285,6 +287,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let mut read = None;
     let mut pending = Vec::new();
+    let mut goals = BTreeMap::new();
     while let Some(selection) = args.next() {
         let selected = selected_at(&selection)?;
         let root = if let Some((_, entry)) = table.iter().find(|(_, e)| selected(e.site().range()))
@@ -375,7 +378,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let range = |id| declarations[&(id, LabelKind::ProofStep)].declaration_range();
                 pending.push((root.origin_path(), start));
                 if subset {
-                    println!("Goal {}", show(declaration));
+                    if minimum {
+                        goals.insert((declaration.start, root.origin_path()), 0_usize);
+                    } else {
+                        println!("Goal {}", show(declaration));
+                    }
                     if args.len() != 0 {
                         continue;
                     }
@@ -418,14 +425,71 @@ fn main() -> Result<(), Box<dyn Error>> {
 
                 open.sort_by_key(|(_, entry, _)| entry.site().range().start);
                 if subset {
+                    let can_allow = |entry: &LabelRefEntry, reason: &str| {
+                        reason == EXTERNAL
+                            || matches!(entry.resolution(), LabelResolution::Unresolved(_))
+                    };
+                    // Only callers inherit an open site. Shared prerequisites can survive.
+                    let blocked_by = |mut excluded: BTreeSet<_>| {
+                        let mut queue = VecDeque::from_iter(excluded.iter().copied());
+                        while let Some(id) = queue.pop_front() {
+                            for &(caller, _) in cited_by.get(&id).into_iter().flatten() {
+                                if excluded.insert(caller) {
+                                    queue.push_back(caller);
+                                }
+                            }
+                        }
+                        excluded
+                    };
+                    if minimum {
+                        for &(_, entry, reason) in &open {
+                            if !can_allow(entry, reason) {
+                                return Err(
+                                    format!("cannot allow ({reason}) {}", citation(entry)).into()
+                                );
+                            }
+                        }
+                        println!(
+                            "Minimum hypothetical set (size {}). Resolution is unchanged.",
+                            open.len()
+                        );
+                        // With every other occurrence allowed, this one still blocks
+                        // precisely the goals that reach its owner.
+                        for (owner, entry, reason) in open {
+                            let blocked = blocked_by(BTreeSet::from([owner]));
+                            let mut affected = Vec::new();
+                            for (&(_, id), count) in &mut goals {
+                                if blocked.contains(&id) {
+                                    *count += 1;
+                                    affected.push(show(range(id)));
+                                }
+                            }
+                            let scope = if affected.len() == 1 {
+                                "specific to"
+                            } else {
+                                "common to"
+                            };
+                            println!(
+                                "  {scope} {} | ({reason}) from {} by {}",
+                                affected.join(", "),
+                                show(range(owner)),
+                                citation(entry)
+                            );
+                        }
+                        for ((_, id), count) in goals {
+                            println!("  {} | sites required = {count}", show(range(id)));
+                        }
+                        println!(
+                            "Allowing all listed sites closes every selected goal under local citations."
+                        );
+                        return Ok(());
+                    }
                     let mut steps = remaining.keys().copied().collect::<Vec<_>>();
                     steps.sort_by_key(|&id| range(id).start);
                     let mut cases = vec![None];
                     if recovery {
                         for (i, &(_, entry, reason)) in open.iter().enumerate() {
-                            if reason == EXTERNAL
-                                || matches!(entry.resolution(), LabelResolution::Unresolved(_))
-                            {
+                            if can_allow(entry, reason) {
                                 cases.push(Some(i));
                             }
                         }
@@ -440,19 +504,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .iter()
                             .enumerate()
                             .filter_map(|(i, site)| (Some(i) != available).then_some(site));
-                        // Only callers inherit an open site. Shared prerequisites can survive.
-                        let mut excluded = blockers
-                            .clone()
-                            .map(|&(id, _, _)| id)
-                            .collect::<BTreeSet<_>>();
-                        let mut queue = VecDeque::from_iter(excluded.iter().copied());
-                        while let Some(id) = queue.pop_front() {
-                            for &(caller, _) in cited_by.get(&id).into_iter().flatten() {
-                                if excluded.insert(caller) {
-                                    queue.push_back(caller);
-                                }
-                            }
-                        }
+                        let excluded = blocked_by(blockers.clone().map(|&(id, _, _)| id).collect());
                         if let Some(i) = available {
                             let (id, entry, reason) = open[i];
                             println!(
