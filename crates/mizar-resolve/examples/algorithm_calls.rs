@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END...]]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | --budget K[,K...] START..END...]]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -28,6 +28,9 @@
 //! Use --copy START..END... for the fewest preview intervals containing only
 //! the selected original bytes. Copy intervals in display order. To restore
 //! the original text, read the individual fragments in original read order.
+//! Use --budget K[,K...] START..END... to also list every way to cover those
+//! intervals with the fewest extra bytes in at most K copies (positive K).
+//! Each choice lists ranges in preview order. Gap rows map the extra bytes.
 //! This only displays text, without editing, reparsing or checking meaning.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
@@ -60,6 +63,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut swap_selections = Vec::new();
     let mut enclose = false;
     let mut copy_segments = false;
+    let mut budgets = Vec::new();
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
         [root, byte]
@@ -77,10 +81,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                     &[]
                 }
                 [option, ranges @ ..]
-                    if matches!(option.as_str(), "--enclose" | "--copy") && !ranges.is_empty() =>
+                    if matches!(option.as_str(), "--enclose" | "--copy" | "--budget")
+                        && !ranges.is_empty() =>
                 {
                     enclose = option == "--enclose";
-                    copy_segments = option == "--copy";
+                    copy_segments = !enclose;
+                    let ranges = if option == "--budget" {
+                        if ranges.len() < 2 {
+                            return Err("expected --budget K[,K...] START..END...".into());
+                        }
+                        for limit in ranges[0].split(',') {
+                            budgets.push(limit.parse::<std::num::NonZeroUsize>()?.get());
+                        }
+                        &ranges[1..]
+                    } else {
+                        ranges
+                    };
                     for range in ranges {
                         swap_selections.push((true, parse_range(range)?));
                     }
@@ -88,7 +104,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 _ => {
                     return Err(
-                        "expected --cursor BYTE..., --select START..END, --original START..END, --enclose START..END... or --copy START..END... after swap numbers"
+                        "expected --cursor BYTE..., --select START..END, --original START..END, --enclose START..END..., --copy START..END... or --budget K[,K...] START..END... after swap numbers"
                             .into(),
                     );
                 }
@@ -120,7 +136,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END...]]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | --budget K[,K...] START..END...]]".into(),
             );
         }
     };
@@ -350,12 +366,38 @@ fn main() -> Result<(), Box<dyn Error>> {
                             segments.len()
                         );
                         let mut display = String::with_capacity(selection.len());
-                        for segment in segments {
+                        for segment in &segments {
                             let text = &preview[segment.clone()];
                             println!("    copy preview {segment:?} {text:?}");
                             display.push_str(text);
                         }
                         println!("  preview bytes in display order {display:?}");
+                        for &k in &budgets {
+                            // One swap divides the application into five contiguous
+                            // pieces. One original selection leaves at most three
+                            // runs, so only K=2 can require a choice of gaps.
+                            let choices = if k >= segments.len() {
+                                vec![segments.clone()]
+                            } else if k == 1 {
+                                vec![vec![cover.clone()]]
+                            } else {
+                                let gaps = segments.windows(2).map(|w| w[0].end..w[1].start);
+                                let widest = gaps.clone().map(|gap| gap.len()).max();
+                                gaps.filter(|gap| Some(gap.len()) == widest)
+                                    .map(|gap| vec![cover.start..gap.start, gap.end..cover.end])
+                                    .collect()
+                            };
+                            for ranges in choices {
+                                let text = ranges
+                                    .iter()
+                                    .map(|r| &preview[r.clone()])
+                                    .collect::<String>();
+                                let extra = text.len() - selection.len();
+                                println!(
+                                    "  copy budget {k}: {ranges:?}, extra bytes {extra}, {text:?}"
+                                );
+                            }
+                        }
                     }
                     if enclose {
                         let copy = &preview[cover.clone()];
@@ -374,6 +416,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                         );
                         if extra == 0 {
                             continue;
+                        }
+                    }
+                    if enclose || (!budgets.is_empty() && segments.len() > 1) {
+                        if !enclose {
+                            println!("  gaps between required copy intervals:");
                         }
                         // Clip each copied piece to the cover, then subtract the selection.
                         for (dest, source, actual) in &pieces {
