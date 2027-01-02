@@ -63,6 +63,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-layers"
                 | "--reading-critical-path"
                 | "--reading-avoidance"
+                | "--reading-partition"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
@@ -70,12 +71,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     let check = mode.as_deref() == Some("--reading-check");
     let layers = mode.as_deref() == Some("--reading-layers");
     let avoidance = mode.as_deref() == Some("--reading-avoidance");
-    let critical = avoidance || mode.as_deref() == Some("--reading-critical-path");
+    let partition = mode.as_deref() == Some("--reading-partition");
+    let critical = avoidance || partition || mode.as_deref() == Some("--reading-critical-path");
     let repair = layers || critical || mode.as_deref() == Some("--reading-repair");
     let avoidance_usage =
         "expected --reading-avoidance TARGET STEP ... --avoid STEP ... [--avoid STEP ...]";
     if avoidance && args.len() < 4 {
         return Err(avoidance_usage.into());
+    }
+    let partition_usage = "expected --reading-partition TARGET STEP ... --pair FIRST SECOND [--pair FIRST SECOND ...]";
+    if partition && args.len() < 5 {
+        return Err(partition_usage.into());
     }
     if let Some(flag) = &mode
         && (check || repair)
@@ -538,7 +544,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let mut plan = Vec::new();
                     let mut requested = BTreeMap::new();
                     let mut exclusions = Vec::new();
+                    let mut pairs = Vec::new();
                     for mark in args {
+                        if partition && mark == "--pair" {
+                            pairs.push(Vec::new());
+                            continue;
+                        }
                         if avoidance && mark == "--avoid" {
                             exclusions.push(BTreeSet::new());
                             continue;
@@ -551,6 +562,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .ok_or_else(|| {
                                 format!("{mark} outside reachable local declarations")
                             })?;
+                        if let Some(pair) = pairs.last_mut() {
+                            pair.push(id);
+                            continue;
+                        }
                         if let Some(set) = exclusions.last_mut() {
                             set.insert(id);
                             continue;
@@ -568,6 +583,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                             || exclusions.iter().any(BTreeSet::is_empty))
                     {
                         return Err(avoidance_usage.into());
+                    }
+                    if partition && (plan.is_empty() || pairs.is_empty()) {
+                        return Err(partition_usage.into());
+                    }
+                    for pair in &pairs {
+                        let [first, second] = pair.as_slice() else {
+                            return Err(partition_usage.into());
+                        };
+                        if first == second {
+                            return Err("select two distinct steps for --pair".into());
+                        }
                     }
                     let mut prerequisites = BTreeMap::new();
                     for (&id, uses) in &cited_by {
@@ -622,7 +648,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         }
                         if critical {
-                            for id in exclusions.iter().flatten() {
+                            for id in exclusions.iter().flatten().chain(pairs.iter().flatten()) {
                                 if !done.contains(id) {
                                     return Err(format!(
                                         "{} outside repaired plan",
@@ -698,18 +724,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 };
                                 println!("  on {name}: {list}");
                             }
-                            for excluded in exclusions {
-                                let mut names = Vec::new();
+                            let report = |name: &str, required: &[_], excluded: &BTreeSet<_>| {
                                 let mut paths = BTreeMap::new();
                                 let mut surviving = 0_u128;
                                 let mut last = None;
                                 for &id in &repaired {
-                                    if excluded.contains(id) {
-                                        names.push(show(range(id)));
-                                        continue;
-                                    }
                                     let depth = forward[id].0;
-                                    if depth + backward[id].0 - 1 != length {
+                                    // Each longest chain visits exactly one step at each depth.
+                                    if depth + backward[id].0 - 1 != length
+                                        || excluded.contains(id)
+                                        || required
+                                            .iter()
+                                            .any(|&step| forward[step].0 == depth && step != id)
+                                    {
                                         continue;
                                     }
                                     // Only consecutive original depths can extend a longest chain.
@@ -734,10 +761,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         last.get_or_insert(id);
                                     }
                                 }
-                                println!(
-                                    "Original longest chains avoiding {}: {surviving}",
-                                    names.join(", ")
-                                );
+                                println!("{name}: {surviving}");
                                 let mut chain = Vec::new();
                                 while let Some(id) = last {
                                     chain.push(show(range(id)));
@@ -747,6 +771,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 if !chain.is_empty() {
                                     println!("  representative: {}", chain.join(" -> "));
                                 }
+                                Ok::<_, &'static str>(())
+                            };
+                            for excluded in exclusions {
+                                let names = repaired
+                                    .iter()
+                                    .filter(|id| excluded.contains(*id))
+                                    .map(|&id| show(range(id)))
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                let title = format!("Original longest chains avoiding {names}");
+                                report(&title, &[], &excluded)?;
+                            }
+                            for pair in pairs {
+                                let (first, second) = (pair[0], pair[1]);
+                                println!(
+                                    "Original longest chains for {} and {}",
+                                    show(range(first)),
+                                    show(range(second))
+                                );
+                                report("  both", &pair, &BTreeSet::new())?;
+                                report("  first only", &[first], &BTreeSet::from([second]))?;
+                                report("  second only", &[second], &BTreeSet::from([first]))?;
+                                report("  neither", &[], &BTreeSet::from([first, second]))?;
                             }
                         } else if layers {
                             let mut paths = BTreeMap::<_, (usize, Option<_>)>::new();

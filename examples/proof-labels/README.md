@@ -209,3 +209,26 @@ original longest chains, keeping one predecessor per step. A representative
 starts from the first surviving endpoint in repaired order and traces back
 through the first surviving citation at each tie. Avoidance leaves the
 reading plan and its open references unchanged.
+
+## Can two steps occur on the same longest chain?
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-partition 6:3 3:26 6:3 4:3 5:3 --pair 4:3 5:3 --pair 3:26 4:3
+```
+
+Each `--pair` selects two distinct declaration positions in the repaired
+plan. The order sets the meaning of **first** and **second**. Each row
+accounts for the same two original longest chains of three steps.
+
+| First | Second | Both | First only | Second only | Neither |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Left | Right | 0 | 1 | 1 | 0 |
+| Base | Left | 1 | 1 | 0 | 0 |
+
+Every longest chain visits one step at each original depth. Requiring a
+step rules out all alternatives at its depth. So `Left` and `Right` cannot
+coexist, while `Base` and `Left` occur together on `Base` → `Left` → `Join`.
+Each nonempty group shows one representative using the avoidance tie rules.
+The query never promotes a shorter chain or enumerates all chains. An
+intermediate count can exceed `u128` even if the final counts would fit.
+In that case the query stops with an error and gives no estimates.
