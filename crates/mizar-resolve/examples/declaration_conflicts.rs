@@ -22,6 +22,10 @@
 //! Use --extract SHELL MARKER BYTE START END (e.g. --extract 8 Facet 296 269 320)
 //! to select [START, END) in that expanded view. Source fragments must respect UTF-8
 //! boundaries. Even one byte of a remaining marker yields only a candidate range.
+//! Use --plan SHELL MARKER BYTE START END [START END ...] to plan each selection
+//! independently (e.g. --plan 8 Facet 296 269 317 272 320 269 320). Each touched
+//! marker requires its entire declaration. Additional bytes count original text only.
+//! Included bytes belong to the open declaration. Gaps are other selected source.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -91,13 +95,14 @@ enum Preview {
     Hide,
     Expand(usize),
     Extract(usize, TextRange),
+    Plan(usize, Vec<TextRange>),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END)"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...])"
                 .into(),
         );
     };
@@ -122,6 +127,21 @@ fn main() -> Result<(), Box<dyn Error>> {
             marker.clone(),
             Preview::Extract(byte.parse()?, selection(start, end)?),
         ),
+        [mode, shell, marker, byte, bounds @ ..] if mode == "--plan" => {
+            let (pairs, rest) = bounds.as_chunks::<2>();
+            if !rest.is_empty() {
+                return Err("expected paired START END bounds".into());
+            }
+            let ranges = pairs
+                .iter()
+                .map(|[start, end]| selection(start, end))
+                .collect::<Result<_, _>>()?;
+            Query::Preview(
+                shell.parse()?,
+                marker.clone(),
+                Preview::Plan(byte.parse()?, ranges),
+            )
+        }
         [mode, rest @ ..] if mode == "--split" || mode == "--closure" => {
             let [start, end] = rest else {
                 return Err(format!("expected {mode} START END").into());
@@ -666,10 +686,10 @@ fn marker_preview(
     }
     preview.push_str(&original[end..]);
     let mut report = String::new();
-    if !matches!(mode, Preview::Extract(..)) {
+    if matches!(mode, Preview::Hide | Preview::Expand(_)) {
         writeln!(report, "hidden={preview:?}")?;
     }
-    if let Preview::Expand(byte) | Preview::Extract(byte, _) = mode {
+    if let Preview::Expand(byte) | Preview::Extract(byte, _) | Preview::Plan(byte, _) = mode {
         let index = positions
             .iter()
             .position(|&(_, _, pos)| (pos..pos + marker.len()).contains(&byte))
@@ -680,39 +700,74 @@ fn marker_preview(
         for (_, _, later) in &mut positions[index + 1..] {
             *later = *later - marker.len() + text.len();
         }
-        if let Preview::Extract(_, range) = mode {
+        let (selections, plan): (&[TextRange], bool) = match &mode {
+            Preview::Extract(_, range) => (std::slice::from_ref(range), false),
+            Preview::Plan(_, ranges) if ranges.is_empty() => {
+                return Err("expected at least one selection".into());
+            }
+            Preview::Plan(_, ranges) => (ranges, true),
+            _ => (&[], false),
+        };
+        for range in selections {
             if range.is_empty() || range.end > preview.len() {
                 return Err("expected a nonempty selection inside the expanded preview".into());
             }
-            let source =
-                |report: &mut String, at: usize, bytes: TextRange| -> Result<(), Box<dyn Error>> {
-                    let start = at.max(range.start);
-                    let end = (at + bytes.len()).min(range.end);
-                    if start < end {
-                        let from = bytes.start + (start - at);
-                        let to = bytes.start + (end - at);
-                        let text = original
-                            .get(from..to)
-                            .ok_or("selection cuts a UTF-8 character")?;
-                        writeln!(
-                            report,
-                            "source expanded={start}..{end} original={from}..{to} text={text:?}"
-                        )?;
+            let mut targets = Vec::new();
+            let (mut additional, mut included, mut gaps) = (0, 0, 0);
+            if plan {
+                writeln!(report, "selection={}..{}", range.start, range.end)?;
+            }
+            let mut source = |report: &mut String,
+                              at: usize,
+                              bytes: TextRange,
+                              opened|
+             -> Result<(), Box<dyn Error>> {
+                let start = at.max(range.start);
+                let end = (at + bytes.len()).min(range.end);
+                if start < end {
+                    let from = bytes.start + (start - at);
+                    let to = bytes.start + (end - at);
+                    let text = original
+                        .get(from..to)
+                        .ok_or("selection cuts a UTF-8 character")?;
+                    if !plan {
+                        write!(report, "source")?;
+                    } else if opened {
+                        included += text.len();
+                        write!(report, "included shell={shell}")?;
+                    } else {
+                        gaps += text.len();
+                        write!(report, "gap")?;
                     }
-                    Ok(())
-                };
+                    writeln!(
+                        report,
+                        " expanded={start}..{end} original={from}..{to} text={text:?}"
+                    )?;
+                }
+                Ok(())
+            };
             // Keep the opened entry as a boundary between its two untouched gaps.
             let (mut view, mut raw) = (0, 0);
-            for (i, (id, span, at)) in positions.into_iter().enumerate() {
-                source(&mut report, view, TextRange::new(raw, span.start))?;
+            for (i, &(id, span, at)) in positions.iter().enumerate() {
+                source(&mut report, view, TextRange::new(raw, span.start), false)?;
                 if i == index {
-                    source(&mut report, at, span)?;
+                    source(&mut report, at, span, true)?;
                     view = at + span.len();
                 } else {
                     view = at + marker.len();
                     let start = at.max(range.start);
                     let end = view.min(range.end);
-                    if start < end {
+                    if start < end && plan {
+                        targets.push(id);
+                        additional += span.len();
+                        writeln!(
+                            report,
+                            "target expanded={start}..{end} shell={id} original={}..{} additional={}",
+                            span.start,
+                            span.end,
+                            span.len()
+                        )?;
+                    } else if start < end {
                         writeln!(
                             report,
                             "marker expanded={start}..{end} shell={id} candidate={}..{}",
@@ -722,7 +777,20 @@ fn marker_preview(
                 }
                 raw = span.end;
             }
-            source(&mut report, view, TextRange::new(raw, original.len()))?;
+            source(
+                &mut report,
+                view,
+                TextRange::new(raw, original.len()),
+                false,
+            )?;
+            if plan {
+                writeln!(
+                    report,
+                    "targets={targets:?} additional={additional} included={included} gaps={gaps}"
+                )?;
+            }
+        }
+        if !selections.is_empty() {
             return Ok(report);
         }
         positions.remove(index);
@@ -834,6 +902,51 @@ fn extracts_source_and_clips_only_the_preview_side_of_markers() {
     assert!(extract(2, 6, 6).is_err());
     assert!(extract(2, 0, 15).is_err());
     assert!(extract(4, 0, 1).is_err());
+}
+
+#[test]
+fn plans_only_intersected_markers_and_counts_whole_originals() {
+    let ranges = [
+        (1, TextRange::new(1, 3)),
+        (2, TextRange::new(6, 8)),
+        (3, TextRange::new(8, 11)),
+    ];
+    let plan = |byte, selections| {
+        let mode = Preview::Plan(byte, selections);
+        marker_preview("zaa◆bcdef!!", ranges.into_iter(), "◆", mode)
+    };
+    // The literal diamond ends where the two adjacent markers begin.
+    let range = TextRange::new;
+    assert_eq!(
+        plan(
+            2,
+            vec![range(2, 7), range(9, 13), range(8, 10), range(3, 6)]
+        )
+        .unwrap(),
+        concat!(
+            "selection=2..7\n",
+            "included shell=1 expanded=2..3 original=2..3 text=\"a\"\n",
+            "gap expanded=3..6 original=3..6 text=\"◆\"\n",
+            "target expanded=6..7 shell=2 original=6..8 additional=2\n",
+            "targets=[2] additional=2 included=1 gaps=3\n",
+            "selection=9..13\n",
+            "target expanded=9..12 shell=3 original=8..11 additional=3\n",
+            "gap expanded=12..13 original=11..12 text=\"!\"\n",
+            "targets=[3] additional=3 included=0 gaps=1\n",
+            "selection=8..10\n",
+            "target expanded=8..9 shell=2 original=6..8 additional=2\n",
+            "target expanded=9..10 shell=3 original=8..11 additional=3\n",
+            "targets=[2, 3] additional=5 included=0 gaps=0\n",
+            "selection=3..6\n",
+            "gap expanded=3..6 original=3..6 text=\"◆\"\n",
+            "targets=[] additional=0 included=0 gaps=3\n",
+        )
+    );
+    assert!(plan(2, vec![range(6, 7), range(4, 7)]).is_err());
+    assert!(plan(2, vec![]).is_err());
+    assert!(plan(2, vec![range(6, 6)]).is_err());
+    assert!(plan(2, vec![range(0, 15)]).is_err());
+    assert!(plan(4, vec![range(0, 1)]).is_err());
 }
 
 #[test]
