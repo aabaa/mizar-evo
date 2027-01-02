@@ -60,6 +60,18 @@ then maximize visits to desired modules. optimal_count counts all ties.
 The first canonical optimum supplies the saved edges, missed_through and
 violated_avoid. A missed module may be present on another optimum.
 
+Add --points to compare all tied optima at each intermediate module.
+
+    python3 examples/analysis_consumers.py --shortest-preferred graph.json "$root" "$target" --points --through "$heath" "$cedar"
+    python3 examples/analysis_consumers.py --shortest-preferred graph.json "$root" "$target" --points --avoid "$cedar"
+
+For each intermediate key on an original shortest route, points gives the
+decimal count of optimal routes through it (possibly zero). A point is
+mandatory only if the count equals optimal_count. In the diamond, heath
+lies on one of two tied optima. Avoiding cedar makes heath mandatory on
+the sole optimum. This says nothing about longer routes or whether a
+module can be removed.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -395,7 +407,7 @@ def shortest_via(filename, root, target, via):
     }
 
 
-def shortest_preferred(filename, root, target, through, avoid):
+def shortest_preferred(filename, root, target, through, avoid, *, points=False):
     keys = [root, target, *through, *avoid]
     report, _, order, _ = read_layer_graph(filename, keys)
     distance, steps = shortest_steps(report, order, target)
@@ -416,22 +428,22 @@ def shortest_preferred(filename, root, target, through, avoid):
     for source, children in steps.items():
         if source not in active or source == target:
             continue
-        child = min(children, key=scores.__getitem__)
-        onward[source] = child  # First canonical step among tied suffixes.
-        violations, negative_hits = scores[child]
+        best = min(scores[n] for n in children)
+        onward[source] = [n for n in children if scores[n] == best]
+        violations, negative_hits = best
         scores[source] = violations + (source in avoided), negative_hits - (source in desired)
-        counts[source] = sum(counts[n] for n in children if scores[n] == scores[child])
+        counts[source] = sum(counts[n] for n in onward[source])
         totals[source] = sum(totals[n] for n in children)
 
     path = []
     visited = set()
     source = root
     while source != target:
-        child = onward[source]
+        child = onward[source][0]  # First canonical step among tied suffixes.
         path.append({"from": source, "to": child, "kinds": report["edges"][source][child]})
         visited.add(child)
         source = child
-    return {
+    result = {
         "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
         "target": target, "distance": distance[root], "shortest_count": str(totals[root]),
         "through": sorted(desired), "avoid": sorted(avoided),
@@ -439,6 +451,18 @@ def shortest_preferred(filename, root, target, through, avoid):
         "optimal_count": str(counts[root]), "path": path,
         "missed_through": sorted(desired - visited), "violated_avoid": sorted(avoided & visited),
     }
+    if points:
+        # Only prefixes following tied best steps can pair with optimal suffixes.
+        prefixes = Counter({root: 1})
+        for source in reversed(onward):
+            if source in prefixes:
+                for child in onward[source]:
+                    prefixes[child] += prefixes[source]
+        result["points"] = {}
+        for node in active - {root, target}:
+            count = prefixes[node] * counts[node]
+            result["points"][node] = {"count": str(count), "mandatory": count == counts[root]}
+    return result
 
 
 def shortest_waypoints(filename, root, target, first, second):
@@ -735,8 +759,13 @@ if __name__ == "__main__":
             parser.add_argument("target")
             parser.add_argument("--through", nargs="+", action="extend", default=[])
             parser.add_argument("--avoid", nargs="+", action="extend", default=[])
+            parser.add_argument(
+                "--points", action="store_true", help="count optimal routes per intermediate module"
+            )
             opts = parser.parse_args(args[1:])
-            result = shortest_preferred(opts.report, opts.root, opts.target, opts.through, opts.avoid)
+            result = shortest_preferred(
+                opts.report, opts.root, opts.target, opts.through, opts.avoid, points=opts.points
+            )
             print(json.dumps(result, sort_keys=True, indent=2))
             sys.exit(0)
         if args[:1] == ["--shortest-waypoints"]:
@@ -771,7 +800,8 @@ if __name__ == "__main__":
                      "--shortest-routes REPORT ROOT TARGET RANK | "
                      "--shortest-via REPORT ROOT TARGET VIA | "
                      "--shortest-waypoints REPORT ROOT TARGET FIRST SECOND | "
-                     "--shortest-preferred REPORT ROOT TARGET [--through KEY ...] [--avoid KEY ...] | "
+                     "--shortest-preferred REPORT ROOT TARGET [--through KEY ...] "
+                     "[--avoid KEY ...] [--points] | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
