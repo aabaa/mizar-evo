@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | (--budget K[,K...] | --excess B[,B...]) START..END... [--forbid START..END...]...]]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | (--budget K[,K...] | --excess B[,B...] | --max-bytes N[,N...]) START..END... [--forbid START..END...]...]]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -33,6 +33,9 @@
 //! Use --excess B[,B...] START..END... for the fewest copies with at most
 //! B extra bytes (zero allowed), then the fewest extra bytes. All ties are
 //! listed. Look up each included preview gap in the source rows below.
+//! Use --max-bytes N[,N...] START..END... for the fewest copies of at most
+//! N bytes each (positive N), then the fewest extra bytes. For each tied
+//! set of included gaps, split longest first at UTF-8 character boundaries.
 //! Append --forbid START..END... to exclude nonempty preview ranges together.
 //! Repeat --forbid to compare independent sets. A forbidden required byte
 //! rules out the selection. A forbidden gap forces a separate copy across it.
@@ -70,6 +73,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut copy_segments = false;
     let mut budgets = Vec::new();
     let mut excess_budget = false;
+    let mut max_bytes = false;
     let mut forbidden_sets = Vec::new();
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
@@ -90,15 +94,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                 [option, ranges @ ..]
                     if matches!(
                         option.as_str(),
-                        "--enclose" | "--copy" | "--budget" | "--excess"
+                        "--enclose" | "--copy" | "--budget" | "--excess" | "--max-bytes"
                     ) && !ranges.is_empty() =>
                 {
                     enclose = option == "--enclose";
                     copy_segments = !enclose;
                     excess_budget = option == "--excess";
-                    let ranges = if option == "--budget" || excess_budget {
+                    max_bytes = option == "--max-bytes";
+                    let ranges = if option == "--budget" || excess_budget || max_bytes {
                         if ranges.len() < 2 {
-                            return Err(if excess_budget {
+                            return Err(if max_bytes {
+                                "expected --max-bytes N[,N...] START..END...".into()
+                            } else if excess_budget {
                                 "expected --excess B[,B...] START..END...".into()
                             } else {
                                 "expected --budget K[,K...] START..END...".into()
@@ -135,7 +142,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 _ => {
                     return Err(
-                        "expected --cursor BYTE..., --select START..END, --original START..END, --enclose START..END..., --copy START..END... or (--budget K[,K...] | --excess B[,B...]) START..END... [--forbid START..END...]... after swap numbers"
+                        "expected --cursor BYTE..., --select START..END, --original START..END, --enclose START..END..., --copy START..END... or (--budget K[,K...] | --excess B[,B...] | --max-bytes N[,N...]) START..END... [--forbid START..END...]... after swap numbers"
                             .into(),
                     );
                 }
@@ -167,7 +174,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | (--budget K[,K...] | --excess B[,B...]) START..END... [--forbid START..END...]...]]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | (--budget K[,K...] | --excess B[,B...] | --max-bytes N[,N...]) START..END... [--forbid START..END...]...]]".into(),
             );
         }
     };
@@ -428,14 +435,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                     println!("  {output_name} bytes in {input_name} order {restored:?}");
                     if copy_segments {
-                        println!(
-                            "  minimum copy intervals in display order: {}",
-                            segments.len()
-                        );
+                        let (heading, label) = if max_bytes {
+                            ("required intervals before splitting", "required")
+                        } else {
+                            ("minimum copy intervals in display order", "copy")
+                        };
+                        println!("  {heading}: {}", segments.len());
                         let mut display = String::with_capacity(selection.len());
                         for segment in &segments {
                             let text = &preview[segment.clone()];
-                            println!("    copy preview {segment:?} {text:?}");
+                            println!("    {label} preview {segment:?} {text:?}");
                             display.push_str(text);
                         }
                         println!("  preview bytes in display order {display:?}");
@@ -450,12 +459,71 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .collect::<Vec<_>>();
                         let minimum = cuts.len() + 1;
                         if !cuts.is_empty() {
-                            println!("  mandatory cuts at {cuts:?}, minimum copies {minimum}");
+                            if max_bytes {
+                                println!("  mandatory cuts at {cuts:?}");
+                            } else {
+                                println!("  mandatory cuts at {cuts:?}, minimum copies {minimum}");
+                            }
                         }
-                        // One swap leaves at most three runs. If the whole cover
-                        // is unavailable, we can save at most one copy by bridging
-                        // a single affordable gap. Keep all minimum-excess K-copy plans.
                         for &limit in &budgets {
+                            if max_bytes {
+                                // An optimum can trim every partial gap. One swap leaves
+                                // at most two gaps, so try every legal set of bridges.
+                                let mut plans = Vec::new();
+                                'plan: for mask in 0..1usize << gaps.len() {
+                                    let mut portions = segments.clone();
+                                    let mut included = Vec::new();
+                                    for (i, gap) in gaps.clone().enumerate().rev() {
+                                        if mask & (1 << i) != 0 {
+                                            if cuts.contains(&gap) || gap.len() >= limit {
+                                                continue 'plan;
+                                            }
+                                            portions[i].end = portions.remove(i + 1).end;
+                                            included.push(gap);
+                                        }
+                                    }
+                                    // The longest legal prefix reaches at least as far
+                                    // as any other split after the same number of copies.
+                                    let mut ranges = Vec::new();
+                                    for part in portions {
+                                        let mut start = part.start;
+                                        while start < part.end {
+                                            let end = preview.floor_char_boundary(
+                                                start + limit.min(part.end - start),
+                                            );
+                                            if end == start {
+                                                continue 'plan;
+                                            }
+                                            ranges.push(start..end);
+                                            start = end;
+                                        }
+                                    }
+                                    included.reverse();
+                                    let extra = included.iter().map(|gap| gap.len()).sum::<usize>();
+                                    plans.push(((ranges.len(), extra), ranges, included));
+                                }
+                                let Some(best) = plans.iter().map(|p| p.0).min() else {
+                                    println!(
+                                        "  max bytes {limit}: infeasible, required UTF-8 character exceeds limit"
+                                    );
+                                    continue;
+                                };
+                                for (cost, ranges, included) in plans {
+                                    if cost == best {
+                                        let text = ranges
+                                            .iter()
+                                            .map(|r| &preview[r.clone()])
+                                            .collect::<String>();
+                                        let (k, extra) = cost;
+                                        println!(
+                                            "  max bytes {limit}: minimum copies {k}, {ranges:?}, extra bytes {extra}, included gaps {included:?}, {text:?}"
+                                        );
+                                    }
+                                }
+                                continue;
+                            }
+                            // If the whole cover is unavailable, we can save at most
+                            // one copy by bridging a single affordable gap.
                             let k = if !excess_budget {
                                 limit
                             } else if cuts.is_empty() && cover.len() - selection.len() <= limit {
