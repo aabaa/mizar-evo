@@ -244,3 +244,26 @@ In the CRLF `folio` example, reaching `E.Stamp` (#5) requires **102 bytes**
 from `W.agrees(x,x)` (#0) and 19 from `W.AgreeDef` (#4). The maximum is
 [83..185). Starting at #5 gives **19 bytes** because #4 is its nearest
 partner at [166..176), so the reverse passage [166..185) misses the call.
+
+## Which references are nearest to each other?
+
+Use `mutual FILE BYTE FILE BYTE` with the same declaration positions and
+complete byte intervals as `directed`. Each occurrence chooses every use
+of the other declaration tied for its shortest passage. The report shows
+each mutual pair once, points one-way arrows from the choosing occurrence
+to its partner, and lists every occurrence with no mutual partner. Pairs
+chosen by neither side are omitted. Equal passages keep distinct row IDs.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages mutual src/west.miz 40 src/east.miz 40
+```
+
+In `folio`, both west uses choose the only east use, `E.Stamp` (#5).
+From #5 the citation `W.AgreeDef` (#4) is closer than the call (#0).
+
+```text
+one-way #0 -> #5 [83..185) | 102 bytes
+mutual #4 <-> #5 [166..185) | 19 bytes
+no mutual partner #0
+```
