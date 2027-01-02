@@ -217,9 +217,9 @@ counts the shared occurrence of `Seed` once. Allowances are hypothetical.
 cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --site-budget 4:3 5:3 6:3 --forbid 4:24 --forbid 6:31 --forbid 4:24 6:31
 ```
 
-Each `--forbid` starts a separate comparison. Give one or more positions
+Used alone, each `--forbid` starts a separate comparison. Give one or more positions
 in reachable external or unresolved citations. The exclusion applies only
-to those occurrences. Use `--require` in a separate query.
+to those occurrences.
 
 | Forbidden sites | Permanently blocked under this exclusion | Readable at 0 | Readable at 1 | Readable at 2 |
 | --- | --- | --- | --- | --- |
@@ -233,3 +233,25 @@ optimal allowance set. With `Seed` forbidden, allowing `Missing` ties with
 allowing nothing because `Join` still needs `Left`. With `Missing` forbidden,
 only the budget blocks `Left` at zero. One allowance for `Seed` recovers it.
 The actual resolutions stay unchanged.
+
+## Require goals while forbidding citations
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --site-budget 4:3 5:3 6:3 --require 6:3 --forbid 4:24 --require 4:3 --forbid 6:31 --require 5:3 6:3 --forbid 4:24 6:31 --require 5:3 --forbid 4:24
+```
+
+Put `--forbid` immediately after a `--require` group to apply both constraints
+in one comparison. Repeat the pair to compare other plans.
+
+| Required | Forbidden | Result |
+| --- | --- | --- |
+| Join | Seed at 4:24 | Impossible at any budget |
+| Left | Missing at 6:31 | Short one at zero. Seed alone makes Left and Right readable at limits one and two. |
+| Right and Join | Seed at 4:24 and Missing at 6:31 | Join and the ban on Seed already conflict. |
+| Right | Seed at 4:24 | Right needs nothing. Allowing Missing ties with allowing nothing at limits one and two. |
+
+One mandatory goal and one forbidden occurrence suffice to show a conflict.
+The query reports the first such pair in source order. `Join` cites `Left`
+at 6:18, so it needs the citation of `Seed` in `Left` at 4:24. Dropping either
+constraint from that pair removes the conflict. The citation still resolves
+to the theorem at 1:9 and `Missing` stays unresolved.

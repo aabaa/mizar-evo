@@ -398,8 +398,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                     } else {
                         println!("Goal {}", show(declaration));
                     }
-                    // Resolve forbidden positions against the completed open-site list.
-                    if args.peek().is_some_and(|arg| !budget || arg != "--forbid") {
+                    // Pair a prohibition with the immediately preceding requirement.
+                    // Keep positions until the selected goals' open sites are known.
+                    while budget && args.next_if(|arg| arg == "--forbid").is_some() {
+                        let mut positions = Vec::new();
+                        while let Some(site) =
+                            args.next_if(|arg| arg != "--forbid" && arg != "--require")
+                        {
+                            positions.push(site);
+                        }
+                        if positions.is_empty() {
+                            return Err("expected --forbid SITE [SITE ...]".into());
+                        }
+                        match comparisons.last_mut() {
+                            Some((_, sites)) if sites.is_empty() => *sites = positions,
+                            _ => comparisons.push((BTreeSet::new(), positions)),
+                        }
+                    }
+                    if args.peek().is_some() {
                         continue;
                     }
                     if pending.iter().any(|(_, key)| key.0 != start.0) {
@@ -505,12 +521,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .collect::<Vec<_>>()
                                     .join(", ")
                             };
-                            if args.len() != 0 && !comparisons.is_empty() {
-                                return Err("use --require and --forbid separately".into());
+                            if comparisons.is_empty() {
+                                comparisons.push((BTreeSet::new(), Vec::new()));
                             }
-                            while args.next_if(|arg| arg == "--forbid").is_some() {
+                            for (group, positions) in comparisons {
                                 let mut forbidden = Vec::new();
-                                while let Some(site) = args.next_if(|arg| arg != "--forbid") {
+                                for site in positions {
                                     let selected = selected_at(&site)?;
                                     let i = open
                                         .iter()
@@ -520,33 +536,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         })?;
                                     forbidden.push(i);
                                 }
-                                if forbidden.is_empty() {
-                                    return Err("expected --forbid SITE [SITE ...]".into());
-                                }
                                 forbidden.sort_unstable();
                                 forbidden.dedup();
-                                comparisons.push((BTreeSet::new(), forbidden));
-                            }
-                            if comparisons.is_empty() {
-                                comparisons.push((BTreeSet::new(), Vec::new()));
-                            }
-                            for (group, forbidden) in comparisons {
                                 if !forbidden.is_empty() {
                                     println!("Forbid [{}]", site_list(&forbidden));
                                 }
                                 let excluded = |i: &usize| forbidden.binary_search(i).is_ok();
                                 let mut possible = Vec::new();
-                                for (&(_, id), needed) in &goals {
+                                let mut conflict = None;
+                                for (&goal, needed) in &goals {
+                                    let (_, id) = goal;
                                     let blockers =
                                         needed.iter().copied().filter(excluded).collect::<Vec<_>>();
-                                    if blockers.is_empty() {
-                                        possible.push((id, needed));
-                                    } else {
+                                    if let Some(&site) = blockers.first() {
+                                        if group.contains(&goal) {
+                                            conflict.get_or_insert((id, site));
+                                        }
                                         println!(
                                             "  permanent under this exclusion {} | forbidden [{}]",
                                             show(range(id)),
                                             site_list(&blockers)
                                         );
+                                    } else {
+                                        possible.push((id, needed));
                                     }
                                 }
                                 let sites =
@@ -571,6 +583,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                                         required.len(),
                                         site_list(&required)
                                     );
+                                }
+                                if let Some((id, i)) = conflict {
+                                    let (owner, entry, _) = open[i];
+                                    println!(
+                                        "Infeasible at any budget | required {} needs forbidden citation from {} by {}",
+                                        show(range(id)),
+                                        show(range(owner)),
+                                        citation(entry)
+                                    );
+                                    continue;
                                 }
                                 for limit in 0..=2 {
                                     if required.len() > limit {
