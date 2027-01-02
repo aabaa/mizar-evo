@@ -189,3 +189,23 @@ each step. If the two lengths minus the shared step reach the overall
 maximum, multiplying the counts gives the number of longest chains through
 that step. Otherwise the step lies on none. Counts use checked `u128`
 arithmetic. The query neither lists the chains nor estimates elapsed time.
+
+## Which longest chains avoid a set of steps?
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-avoidance 6:3 3:26 6:3 4:3 5:3 --avoid 4:3 --avoid 5:3 --avoid 4:3 5:3 --avoid 3:26 --avoid 6:3
+```
+
+Each `--avoid` starts an independent set of one or more declaration
+positions in the repaired plan. Repeated positions count once.
+Avoiding `Left` leaves one chain, `Base` → `Right` → `Join`. Avoiding
+`Right` leaves one, `Base` → `Left` → `Join`. Avoiding both leaves zero.
+Avoiding either `Base` or `Join` also leaves zero. These two steps are
+mandatory on every longest chain, as shown under **on all**.
+
+The query keeps the original length of three steps even when only shorter
+chains remain. It sums surviving prefixes along consecutive depths of the
+original longest chains, keeping one predecessor per step. A representative
+starts from the first surviving endpoint in repaired order and traces back
+through the first surviving citation at each tie. Avoidance leaves the
+reading plan and its open references unchanged.
