@@ -7,6 +7,9 @@
 //! Use FILE --diff LEFT RIGHT to jump to two sibling introductions and
 //! the differing body ranges. Strip matching lines (characters for two
 //! single-line bodies), prefix first. Only original source is compared.
+//! Use FILE --map POSITION OTHER to map a character position in one body
+//! to the sibling containing OTHER. Shared prefixes and suffixes give exact
+//! positions. A difference gives the whole candidate interval, possibly empty.
 //! Use FILE --compare LEFT RIGHT with two original byte offsets in the
 //! same innermost proof to jump to their shared case/suppose path and
 //! first distinct introductions. This says nothing about proof success.
@@ -66,6 +69,38 @@ fn original_body_ranges() {
     assert_eq!(differences("aa", "aaa"), [2..2, 2..3]);
     assert_eq!(differences("x\nz", "x\nz"), [3..3, 3..3]);
     assert_eq!(differences("", "x"), [0..0, 0..1]);
+}
+
+// Offsets are relative to each body. An empty candidate is still a range,
+// even though its source link looks like a cursor.
+fn correspondence(offset: usize, [from, to]: &[Range<usize>; 2]) -> (&'static str, Range<usize>) {
+    let target = if offset < from.start {
+        offset
+    } else if offset >= from.end {
+        to.end + (offset - from.end)
+    } else {
+        return ("candidate interval", to.clone());
+    };
+    ("exact position", target..target)
+}
+
+#[test]
+fn sibling_correspondence() {
+    let changes = differences("αé;", "αê;");
+    assert_eq!(correspondence(0, &changes), ("exact position", 0..0));
+    assert_eq!(correspondence(2, &changes), ("candidate interval", 2..4));
+    assert_eq!(correspondence(4, &changes), ("exact position", 4..4));
+
+    let lines = differences("a\nx1\nz", "a\nx22\nz");
+    assert_eq!(correspondence(3, &lines), ("candidate interval", 2..6));
+    assert_eq!(correspondence(5, &lines), ("exact position", 6..6));
+
+    let deletion = differences("aβγ;z", "a;z");
+    assert_eq!(correspondence(3, &deletion), ("candidate interval", 1..1));
+    assert_eq!(correspondence(6, &deletion), ("exact position", 2..2));
+    let insertion = differences("a;z", "aβγ;z");
+    assert_eq!(correspondence(1, &insertion), ("exact position", 5..5));
+    assert_eq!(correspondence(2, &insertion), ("exact position", 6..6));
 }
 
 struct View<'a> {
@@ -487,6 +522,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut sibling_position = None;
     let mut diff = false;
+    let mut map = false;
     let (file, range, positions) = match args.as_slice() {
         [file] => (file, None, None),
         [file, range] => (file, Some(range), None),
@@ -494,11 +530,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             sibling_position = Some(p.parse::<usize>()?);
             (file, None, None)
         }
-        [file, flag, a, b] if matches!(flag.as_str(), "--compare" | "--diff") => {
-            diff = flag == "--diff";
+        [file, flag, a, b] if matches!(flag.as_str(), "--compare" | "--diff" | "--map") => {
+            map = flag == "--map";
+            diff = map || flag == "--diff";
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -603,6 +640,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         let [left_intro, left_body] = view.branch_ranges(left)?;
         let [right_intro, right_body] = view.branch_ranges(right)?;
         let changes = differences(&original[left_body.clone()], &original[right_body.clone()]);
+        if map {
+            if !left_body.contains(&a) {
+                return Err("position outside the source branch body".into());
+            }
+            let (label, target) = correspondence(a - left_body.start, &changes);
+            let span = right_body.start + target.start..right_body.start + target.end;
+            let source = view.source_link("source position", &(a..a));
+            let target = view.source_link(label, &span);
+            view.tree.push_str(&format!("<p>{source} →{target}</p>"));
+        }
         for ((p, intro, body), change) in [(a, left_intro, left_body), (b, right_intro, right_body)]
             .into_iter()
             .zip(changes)
