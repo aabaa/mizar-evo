@@ -245,6 +245,35 @@ from `W.agrees(x,x)` (#0) and 19 from `W.AgreeDef` (#4). The maximum is
 [83..185). Starting at #5 gives **19 bytes** because #4 is its nearest
 partner at [166..176), so the reverse passage [166..185) misses the call.
 
+## How wide must the search be for every origin to find a partner?
+
+Use `width FILE BYTE FILE BYTE BUDGET` to select the two sets of checked
+uses as in `directed`. Each origin can use its own passage and several
+origins can share a partner. The budget includes passages of exactly
+that many original bytes. An origin loses all partners only when its
+shortest passage exceeds the budget.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages width src/west.miz 40 src/east.miz 40 19
+```
+
+```text
+budget 19 bytes | partner reuse allowed
+A -> B | minimum 102 bytes
+  limiting #0 -> #5 [83..185) | 102 bytes
+  no partner within budget #0
+  nearest #4 -> #5 [166..185) | 19 bytes
+B -> A | minimum 19 bytes
+  limiting #5 -> #4 [166..185) | 19 bytes
+both directions | minimum 102 bytes | limited by A -> B
+```
+
+In `folio`, #4 and #5 can reach each other at 19 bytes. Covering both
+directions requires the larger minimum because #0 also needs to reach #5.
+Each direction marks every origin that sets its minimum as `limiting`
+and lists all tied nearest partners by row.
+
 ## Which references are nearest to each other?
 
 Use `mutual FILE BYTE FILE BYTE` with the same declaration positions and
