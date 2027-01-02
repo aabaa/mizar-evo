@@ -11,7 +11,8 @@ COMMAND = ["cargo", "mizar", "watch", "--locked", "--offline", "--message-format
 USAGE = ("watch.py record DIR COUNT (--workspace | --package NAME)  or  "
          "watch.py (read | failure-runs) DIR  or  watch.py failure-context DIR ORDINAL "
          "(one-based watch.jsonl line of a failure)  or  "
-         "watch.py error-diff DIR LEFT RIGHT (distinct one-based watch.jsonl failure lines)")
+         "watch.py error-diff DIR LEFT RIGHT (distinct one-based watch.jsonl failure lines)  or  "
+         "watch.py error-search DIR TEXT (nonempty literal error substring)")
 
 
 def selection(args):
@@ -87,7 +88,7 @@ def report_error(line, scope):
     return None
 
 
-def read(directory, *, failure_runs=False, failure=None, compare_with=None):
+def read(directory, *, failure_runs=False, failure=None, compare_with=None, fragment=None):
     receipt = (directory / "run.json").read_bytes()
     run = json.loads(receipt.decode(), object_pairs_hook=unique)
     if (not receipt.endswith(b"\n") or not isinstance(run, dict)
@@ -112,6 +113,27 @@ def read(directory, *, failure_runs=False, failure=None, compare_with=None):
             raise ValueError("ordinal must identify a failed watch.jsonl report")
 
     print(*scope, f"(watch exit {code})")
+    if fragment is not None:
+        print("run sha256", run["sha256"])
+        print("search", json.dumps(fragment), "| zero-based Unicode code points, end exclusive")
+        starts = [error.find(fragment) if error is not None else -1 for error in reports]
+        for i, (error, start) in enumerate(zip(reports, starts)):
+            line = f"watch.jsonl:{i + 1}"
+            if start < 0:
+                print(line, "success" if error is None else "failure without match")
+                continue
+            if i == 0 or starts[i - 1] < 0:
+                print("previous change", f"watch.jsonl:{i} -> {line}" if i else "none")
+            while start >= 0:
+                end = start + len(fragment)
+                print(line, f"error[{start}:{end}]", json.dumps(error[start:end], ensure_ascii=False))
+                start = error.find(fragment, start + 1)  # Include overlapping matches.
+            if i + 1 == count or starts[i + 1] < 0:
+                print("next change", f"{line} -> watch.jsonl:{i + 2}" if i + 1 < count else "none")
+        if max(starts) < 0:
+            print("no matches")
+        return code
+
     if compare_with is not None:
         left, right = reports[failure - 1], reports[compare_with - 1]
         start, limit = 0, min(len(left), len(right))
@@ -206,6 +228,8 @@ try:
         case ["error-diff", directory, left, right] if (
                 left != right and all(re.fullmatch(r"[1-9][0-9]*", n) for n in (left, right))):
             sys.exit(read(Path(directory), failure=int(left), compare_with=int(right)))
+        case ["error-search", directory, fragment] if fragment:
+            sys.exit(read(Path(directory), fragment=fragment))
         case _:
             raise ValueError(USAGE)
 except (OSError, ValueError, TypeError, RecursionError) as exc:
