@@ -54,20 +54,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mode = args.next_if(|arg| {
         matches!(
             arg.as_str(),
-            "--shared" | "--reading-order" | "--reading-delta"
+            "--shared" | "--reading-order" | "--reading-delta" | "--reading-ready"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
+    let stages = mode.as_deref() == Some("--reading-ready");
+    if stages && args.len() == 0 {
+        return Err("expected --reading-ready TARGET [READ ...] [--then READ ...]".into());
+    }
     if delta && args.len() != 2 {
         return Err("expected --reading-delta READ_LINE:COLUMN NEXT_LINE:COLUMN".into());
     }
     if let Some(flag) = &mode
         && !delta
+        && !stages
         && args.len() != 1
     {
         return Err(format!("expected {flag} LINE:COLUMN").into());
     }
-    let reading_order = delta || mode.as_deref() == Some("--reading-order");
+    let reading_order = stages || delta || mode.as_deref() == Some("--reading-order");
     let path = Path::new(&file).canonicalize()?;
     let stem = path
         .file_stem()
@@ -251,21 +256,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let lines = source.source_text.lines().collect::<Vec<_>>();
     let context = |range| lines[position(range).start.line as usize - 1];
-    let mut read = None;
-    for selection in args {
+    let selected_at = |selection: &str| -> Result<_, Box<dyn Error>> {
         let (line, column) = selection.split_once(':').ok_or("expected LINE:COLUMN")?;
         let point = (line.parse::<u32>()?, column.parse::<u32>()?);
-        let selected = |range| {
+        Ok(move |range| {
             let span = position(range);
             (span.start.line, span.start.column) <= point
                 && point < (span.end.line, span.end.column)
-        };
+        })
+    };
+    let mut read = None;
+    while let Some(selection) = args.next() {
+        let selected = selected_at(&selection)?;
         let root = if let Some((_, entry)) = table.iter().find(|(_, e)| selected(e.site().range()))
         {
             let line = context(entry.site().range());
             println!("citation {}\n    {line}", citation(entry));
             let Some(label) = target(entry) else {
-                if delta {
+                if delta || stages {
                     return Err("select a resolved local proof step".into());
                 }
                 if reading_order {
@@ -281,7 +289,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             label
         } else {
-            if delta {
+            if delta || stages {
                 return Err(format!("{selection} outside collected labels and citations").into());
             }
             println!("{selection} outside collected labels and citations");
@@ -312,7 +320,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .then_some(key)
             };
             let Some(start) = unique_owner(root) else {
-                if reading_order && !delta {
+                if reading_order && !delta && !stages {
                     println!("  open {} (external or unknown owner)", show(declaration));
                     return Ok(());
                 }
@@ -388,6 +396,81 @@ fn main() -> Result<(), Box<dyn Error>> {
                             ready.insert((range(caller).start, caller));
                         }
                     }
+                }
+                if stages {
+                    let mut steps = remaining.keys().copied().collect::<Vec<_>>();
+                    steps.sort_by_key(|&id| range(id).start);
+                    let mut marked = BTreeSet::new();
+                    let marks = args.collect::<Vec<_>>();
+                    println!(
+                        "Local reading progress for {} (open references stay open)",
+                        show(declaration)
+                    );
+                    for (stage, additions) in marks.split(|arg| arg == "--then").enumerate() {
+                        if stage > 0 && additions.is_empty() {
+                            return Err("expected read positions after --then".into());
+                        }
+                        for mark in additions {
+                            let selected = selected_at(mark)?;
+                            let id = steps
+                                .iter()
+                                .copied()
+                                .find(|&id| selected(range(id)))
+                                .ok_or_else(|| {
+                                    format!("{mark} outside reachable local declarations")
+                                })?;
+                            // A whole cycle could otherwise pass a predecessor-closure check.
+                            if remaining[&id] != 0 {
+                                return Err(format!("{mark} depends on a citation cycle").into());
+                            }
+                            marked.insert(id);
+                        }
+                        let mut blocked = BTreeSet::new();
+                        let mut blockers = Vec::new();
+                        for (&id, uses) in &cited_by {
+                            if marked.contains(&id) {
+                                continue;
+                            }
+                            for &(caller, site) in uses {
+                                if marked.contains(&caller) {
+                                    return Err(format!(
+                                        "{} still needs {}",
+                                        show(range(caller)),
+                                        show(site)
+                                    )
+                                    .into());
+                                }
+                                blocked.insert(caller);
+                                blockers.push((site, caller, id));
+                            }
+                        }
+                        let ready_count = steps.len() - marked.len() - blocked.len();
+                        println!(
+                            "Stage {} ({} read, {ready_count} ready)",
+                            stage + 1,
+                            marked.len()
+                        );
+                        for &id in &steps {
+                            if marked.contains(&id) {
+                                println!("  read {}", show(range(id)));
+                            } else if !blocked.contains(&id) {
+                                println!("  ready {}", show(range(id)));
+                            }
+                        }
+                        blockers.sort_by_key(|(site, _, _)| site.start);
+                        for (site, caller, id) in blockers {
+                            println!(
+                                "  {} waits at {} for {}",
+                                show(range(caller)),
+                                show(site),
+                                show(range(id))
+                            );
+                        }
+                        if order.len() != remaining.len() {
+                            println!("  cycle remains in resolved local citations");
+                        }
+                    }
+                    return Ok(());
                 }
                 if order.len() != remaining.len() {
                     println!("  cycle in resolved citations, no reading order");

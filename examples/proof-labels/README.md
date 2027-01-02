@@ -78,3 +78,20 @@ Both selections follow resolved explicit local citations transitively.
 The external theorem `Seed` at 4:24 stays open on both sides. Unresolved
 `Missing` at 6:31 stays open on the next side only. These references never
 count as read. A cycle on either side withholds the order.
+
+## Find all steps ready to read
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-ready 6:3 3:26 --then 4:3
+```
+
+Select the target first. Mark read steps by declaration position, in any
+order, or omit them to start with none read. Each `--then` adds to the
+read set. Every marked step must be reachable from the target and all its
+resolved local prerequisites must also be marked.
+
+With `Base` read, both `Left` and `Right` are ready. `Join` waits on their
+citations at 6:18 and 6:24. After reading `Left`, only `Right` is ready
+and only 6:24 still blocks `Join`. External `Seed` at 4:24 and unresolved
+`Missing` at 6:31 stay open across stages. Cycles and steps that depend
+on them remain blocked. Reading every local step cannot establish a proof.
