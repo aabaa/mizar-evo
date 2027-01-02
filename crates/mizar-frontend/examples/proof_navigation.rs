@@ -24,6 +24,9 @@
 //! Use FILE --budget START..END START..END LEFT_BYTES RIGHT_BYTES to fit
 //! each full difference in its own budget and maximize shared context.
 //! List all best (before, after) byte splits and show the first pair.
+//! Use FILE --minimum START..END START..END LEFT_BYTES RIGHT_BYTES BEFORE AFTER [AFTER ...]
+//! to find the smallest budgets for at least BEFORE and AFTER shared bytes.
+//! Round out to whole characters. Compare trailing minima under the same budgets.
 //! Use FILE --extend START..END START..END to grow the second selection
 //! just enough to cover all exact matches of the first. Swap the ranges
 //! to change direction. Additions can include unmatched bytes.
@@ -223,6 +226,25 @@ fn budgeted_context(
     splits
 }
 
+fn minimum_context(
+    original: &str,
+    deltas: &[Range<usize>; 2],
+    left_excerpt: &Range<usize>,
+    [before, after]: [usize; 2],
+    budgets: [usize; 2],
+) -> Option<([Range<usize>; 2], [usize; 2])> {
+    let a = &deltas[0];
+    if before > a.start - left_excerpt.start || after > left_excerpt.end - a.end {
+        return None;
+    }
+    // The nearest outward boundaries are shared by both exact flanks.
+    let before = a.start - original.floor_char_boundary(a.start - before);
+    let after = original.ceil_char_boundary(a.end + after) - a.end;
+    let excerpts = deltas.each_ref().map(|d| d.start - before..d.end + after);
+    let deficits = [0, 1].map(|i| excerpts[i].len().saturating_sub(budgets[i]));
+    Some((excerpts, deficits))
+}
+
 fn extended_selection(existing: &Range<usize>, pairs: &[[Range<usize>; 2]]) -> Range<usize> {
     pairs.iter().fold(existing.clone(), |span, [_, target]| {
         span.start.min(target.start)..span.end.max(target.end)
@@ -254,6 +276,35 @@ fn unmatched(
         gaps.push_str(" none");
     }
     gaps
+}
+
+#[test]
+fn sibling_minimum_context() {
+    let text = "zαxβq|zαYYβq";
+    let (a, b) = (0..7, 8..16);
+    let changes = differences(&text[a.clone()], &text[b.clone()]);
+    let deltas = [3..4, 11..13];
+    let pairs = common_source(text, &[0..7, 9..15], [&a, &b], &changes, false).unwrap();
+    let bounds = difference_excerpts(text, &deltas, &pairs, usize::MAX);
+    let plan =
+        |pre, post, budgets| minimum_context(text, &deltas, &bounds[0], [pre, post], budgets);
+    assert_eq!(plan(0, 0, [0, 2]), Some((deltas.clone(), [1, 0])));
+    assert_eq!(plan(1, 0, [1, 5]), Some(([1..4, 9..13], [2, 0])));
+    assert_eq!(plan(1, 1, [6, 4]), Some(([1..6, 9..15], [0, 2])));
+    assert_eq!(plan(2, 2, [5, 6]), Some(([1..6, 9..15], [0, 0])));
+    assert_eq!(plan(3, 1, [99, 99]), None);
+    assert_eq!(plan(0, 3, [99, 99]), None);
+    assert_eq!(plan(0, usize::MAX, [0, 0]), None);
+    assert_eq!(
+        minimum_context(text, &[11..13, 3..4], &bounds[1], [1, 1], [4, 6]),
+        Some(([9..15, 1..6], [2, 0]))
+    );
+
+    let text = "xα;|xα&;";
+    assert_eq!(
+        minimum_context(text, &[3..3, 8..9], &(0..4), [1, 1], [0, 1]),
+        Some(([1..4, 6..10], [3, 3]))
+    );
 }
 
 #[test]
@@ -498,6 +549,21 @@ impl<'a> View<'a> {
             self.jumps.insert((span.end, false, Reverse(span.start)));
         }
         format!(" <a href='#s{span:?}'>{label} {span:?}</a>")
+    }
+
+    fn show_excerpts(&mut self, deltas: &[Range<usize>; 2], excerpts: &[Range<usize>; 2]) {
+        for (i, excerpt) in excerpts.iter().enumerate() {
+            let delta = &deltas[i];
+            let before = excerpt.start..delta.start;
+            let after = delta.end..excerpt.end;
+            let link = self.source_link(["Left", "Right"][i], excerpt);
+            let prefix = self.source_link("before", &before);
+            let suffix = self.source_link("after", &after);
+            self.tree.push_str(&format!(
+                "<h3>{link} ·{prefix} ·{suffix}</h3><code style='user-select:all'>{}<mark>{}</mark>{}</code>",
+                escape(&self.original[before]), escape(&self.original[delta.clone()]), escape(&self.original[after])
+            ));
+        }
     }
 
     fn link(&mut self, label: &str, node: Node<'_>) -> Result<Range<usize>, String> {
@@ -897,6 +963,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut extend = false;
     let mut blocks = false;
     let mut context = None;
+    let mut minimum = None;
     let parse_range = |range: &str| -> Result<Range<usize>, Box<dyn Error>> {
         let (start, end) = range.split_once("..").ok_or("expected START..END")?;
         Ok(start.parse()?..end.parse()?)
@@ -909,12 +976,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             (file, None, None)
         }
         [file, flag, a, b, rest @ ..] if matches!((flag.as_str(), rest),
-            ("--common" | "--blocks" | "--extend", []) | ("--context", [_]) | ("--budget", [_, _])) => {
+            ("--common" | "--blocks" | "--extend", []) | ("--context", [_]) | ("--budget", [_, _])
+            | ("--minimum", [_, _, _, _, ..])) => {
             extend = flag == "--extend";
             blocks = flag == "--blocks";
             context = match rest {
                 [limit] => Some((limit.parse()?, None)),
-                [left, right] => Some((usize::MAX, Some([left.parse()?, right.parse()?]))),
+                [left, right, rest @ ..] => {
+                    if let [before, posts @ ..] = rest {
+                        minimum = Some((before.parse::<usize>()?, posts));
+                    }
+                    Some((usize::MAX, Some([left.parse()?, right.parse()?])))
+                }
                 _ => None,
             };
             let selections = [parse_range(a)?, parse_range(b)?];
@@ -934,7 +1007,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --blocks START..END START..END | --context START..END START..END BYTES | --budget START..END START..END LEFT_BYTES RIGHT_BYTES | --extend START..END START..END]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --blocks START..END START..END | --context START..END START..END BYTES | --budget START..END START..END LEFT_BYTES RIGHT_BYTES | --minimum START..END START..END LEFT_BYTES RIGHT_BYTES BEFORE AFTER [AFTER ...] | --extend START..END START..END]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -1076,48 +1149,66 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             if let Some((limit, budgets)) = context {
                 let bounds = difference_excerpts(&original, &deltas, &pairs, limit);
-                let excerpts = if let Some([left, right]) = budgets {
-                    let splits = budgeted_context(&original, &deltas, &bounds[0], [left, right]);
+                if let Some([left, right]) = budgets {
                     view.tree.push_str(&format!(
                         "<p>Display budgets in bytes · left {:?} ≤ {left}, right {:?} ≤ {right}. Full difference sizes in bytes · left {}, right {}.</p>",
                         selections[0], selections[1], deltas[0].len(), deltas[1].len()
                     ));
-                    if let Some(&(before, after)) = splits.first() {
-                        let outcome = if splits.len() == 1 {
-                            "Unique optimum"
-                        } else {
-                            "Tied optima"
-                        };
-                        view.tree.push_str(&format!(
-                            "<p>{outcome} · {} shared bytes · optimal split count {}. Best splits (before, after) {splits:?}. First split shown with full differences highlighted.</p>",
-                            before + after, splits.len()
-                        ));
-                        Some(deltas.each_ref().map(|d| d.start - before..d.end + after))
+                    if let Some((before, posts)) = minimum {
+                        for post in posts {
+                            let after = post.parse::<usize>()?;
+                            view.tree.push_str(&format!(
+                                "<h3>Required shared bytes · before {before}, after {after}</h3>"
+                            ));
+                            let Some((excerpts, [l, r])) = minimum_context(
+                                &original,
+                                &deltas,
+                                &bounds[0],
+                                [before, after],
+                                [left, right],
+                            ) else {
+                                view.tree.push_str(&format!(
+                                    "<p>Insufficient matching context. Available bytes · before {}, after {}. No budget can meet this request.</p>",
+                                    deltas[0].start - bounds[0].start, bounds[0].end - deltas[0].end
+                                ));
+                                continue;
+                            };
+                            view.tree.push_str(&format!(
+                                "<p>Whole-character context in bytes · before {}, after {}. Minimum budgets in bytes · left {}, right {}. Additional bytes needed · left {l}, right {r}.</p>",
+                                deltas[0].start - excerpts[0].start, excerpts[0].end - deltas[0].end,
+                                excerpts[0].len(), excerpts[1].len()
+                            ));
+                            view.show_excerpts(&deltas, &excerpts);
+                        }
                     } else {
-                        view.tree.push_str(&format!(
-                            "<p>Insufficient budget for a pair. Additional bytes needed · left {}, right {}.</p>",
-                            deltas[0].len().saturating_sub(left), deltas[1].len().saturating_sub(right)
-                        ));
-                        None
+                        let splits =
+                            budgeted_context(&original, &deltas, &bounds[0], [left, right]);
+                        if let Some(&(before, after)) = splits.first() {
+                            let outcome = if splits.len() == 1 {
+                                "Unique optimum"
+                            } else {
+                                "Tied optima"
+                            };
+                            view.tree.push_str(&format!(
+                                "<p>{outcome} · {} shared bytes · optimal split count {}. Best splits (before, after) {splits:?}. First split shown with full differences highlighted.</p>",
+                                before + after, splits.len()
+                            ));
+                            let excerpts =
+                                deltas.each_ref().map(|d| d.start - before..d.end + after);
+                            view.show_excerpts(&deltas, &excerpts);
+                        } else {
+                            view.tree.push_str(&format!(
+                                "<p>Insufficient budget for a pair. Additional bytes needed · left {}, right {}.</p>",
+                                deltas[0].len().saturating_sub(left), deltas[1].len().saturating_sub(right)
+                            ));
+                        }
                     }
                 } else {
                     view.tree.push_str(&format!(
                         "<p>Full differences highlighted. Shared context from {:?} ↔ {:?}, up to {limit} bytes before and after.</p>",
                         selections[0], selections[1]
                     ));
-                    Some(bounds)
-                };
-                for (i, excerpt) in excerpts.iter().flatten().enumerate() {
-                    let delta = &deltas[i];
-                    let before = excerpt.start..delta.start;
-                    let after = delta.end..excerpt.end;
-                    let link = view.source_link(["Left", "Right"][i], excerpt);
-                    let prefix = view.source_link("before", &before);
-                    let suffix = view.source_link("after", &after);
-                    view.tree.push_str(&format!(
-                        "<h3>{link} ·{prefix} ·{suffix}</h3><code style='user-select:all'>{}<mark>{}</mark>{}</code>",
-                        escape(&original[before]), escape(&original[delta.clone()]), escape(&original[after])
-                    ));
+                    view.show_excerpts(&deltas, &bounds);
                 }
             } else if blocks {
                 view.tree.push_str(&format!(
