@@ -16,6 +16,8 @@
 //! Use FILE --common START..END START..END for two nonempty sibling body
 //! selections. Only exact pairs selected on both sides are shared. Unmatched
 //! bytes include any selected differences. No semantic equivalence is inferred.
+//! Use FILE --blocks START..END START..END to copy maximal shared excerpts
+//! continuous in both selections. Gaps stay separate and neither range grows.
 //! Use FILE --extend START..END START..END to grow the second selection
 //! just enough to cover all exact matches of the first. Swap the ranges
 //! to change direction. Additions can include unmatched bytes.
@@ -150,6 +152,18 @@ fn common_source(
     Ok(pairs)
 }
 
+fn coalesce_blocks(pairs: &mut Vec<[Range<usize>; 2]>) {
+    // The producer emits exact fragments in source order on both sides.
+    pairs.dedup_by(|[a, b], [left, right]| {
+        if left.end != a.start || right.end != b.start {
+            return false;
+        }
+        left.end = a.end;
+        right.end = b.end;
+        true
+    });
+}
+
 fn extended_selection(existing: &Range<usize>, pairs: &[[Range<usize>; 2]]) -> Range<usize> {
     pairs.iter().fold(existing.clone(), |span, [_, target]| {
         span.start.min(target.start)..span.end.max(target.end)
@@ -181,6 +195,35 @@ fn unmatched(
         gaps.push_str(" none");
     }
     gaps
+}
+
+#[test]
+fn sibling_excerpt_blocks() {
+    let text = "xα;|xα&;";
+    let (a, b) = (0..4, 5..10);
+    let blocks = |left, right, from: &Range<usize>, to: &Range<usize>| {
+        let changes = differences(&text[from.clone()], &text[to.clone()]);
+        let mut pairs = common_source(text, &[left, right], [from, to], &changes, false).unwrap();
+        coalesce_blocks(&mut pairs);
+        pairs
+    };
+    let mut parts = blocks(0..1, 5..10, &a, &b);
+    parts.extend(blocks(1..4, 5..10, &a, &b));
+    coalesce_blocks(&mut parts);
+    assert_eq!(parts, [[0..3, 5..8], [3..4, 9..10]]);
+
+    let pairs = blocks(0..4, 6..10, &a, &b);
+    assert_eq!(pairs, [[1..3, 6..8], [3..4, 9..10]]);
+    assert_eq!(unmatched(text, &a, &pairs, 0), " 0..1 <code>x</code>");
+    assert_eq!(
+        unmatched(text, &(6..10), &pairs, 1),
+        " 8..9 <code>&amp;</code>"
+    );
+    assert_eq!(blocks(6..10, 0..4, &b, &a), [[6..8, 1..3], [9..10, 3..4]]);
+    assert!(blocks(0..4, 8..9, &a, &b).is_empty());
+    let changes = differences(&text[a.clone()], &text[b.clone()]);
+    let all = common_source(text, &[0..4, 6..10], [&a, &b], &changes, true).unwrap();
+    assert_eq!(extended_selection(&(6..10), &all), b);
 }
 
 #[test]
@@ -726,6 +769,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut map_end = None;
     let mut common = None;
     let mut extend = false;
+    let mut blocks = false;
     let parse_range = |range: &str| -> Result<Range<usize>, Box<dyn Error>> {
         let (start, end) = range.split_once("..").ok_or("expected START..END")?;
         Ok(start.parse()?..end.parse()?)
@@ -737,8 +781,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             sibling_position = Some(p.parse::<usize>()?);
             (file, None, None)
         }
-        [file, flag, a, b] if matches!(flag.as_str(), "--common" | "--extend") => {
+        [file, flag, a, b] if matches!(flag.as_str(), "--common" | "--blocks" | "--extend") => {
             extend = flag == "--extend";
+            blocks = flag == "--blocks";
             let selections = [parse_range(a)?, parse_range(b)?];
             let starts = [selections[0].start, selections[1].start];
             common = Some(selections);
@@ -756,7 +801,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --extend START..END START..END]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --blocks START..END START..END | --extend START..END START..END]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -861,7 +906,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let [right_intro, right_body] = view.branch_ranges(right)?;
         let changes = differences(&original[left_body.clone()], &original[right_body.clone()]);
         if let Some(selections) = &common {
-            let pairs = common_source(
+            let mut pairs = common_source(
                 &original,
                 selections,
                 [&left_body, &right_body],
@@ -889,24 +934,61 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
-            view.tree.push_str("<h3>Shared original text only</h3>");
-            if pairs.is_empty() {
-                view.tree.push_str("<p>No shared selection</p>");
-            }
-            for [left, right] in &pairs {
-                let l = view.source_link("left", left);
-                let r = view.source_link("right", right);
+            if blocks {
+                coalesce_blocks(&mut pairs);
                 view.tree.push_str(&format!(
-                    "<p>{l} <code>{}</code> ↔{r} <code>{}</code></p>",
-                    escape(&original[left.clone()]),
-                    escape(&original[right.clone()])
+                    "<p>Fixed selections {:?} ↔ {:?}. Select a block to copy it separately. Use --extend to grow the right selection just enough to cover all exact matches of the left.</p>",
+                    selections[0], selections[1]
                 ));
-            }
-            for (i, side, span) in [(0, "Left", &selections[0]), (1, "Right", &target)] {
-                let gaps = unmatched(&original, span, &pairs, i);
-                view.tree.push_str(&format!(
-                    "<p>{side} selection {span:?} · unmatched{gaps}</p>"
-                ));
+                if pairs.is_empty() {
+                    view.tree.push_str("<p>No shared selection</p>");
+                }
+                let mut cursor = selections.each_ref().map(|s| s.start);
+                // A final empty pair flushes trailing gaps, even with no matches.
+                let end = selections.each_ref().map(|s| s.end..s.end);
+                for (index, pair) in pairs.iter().chain([&end]).enumerate() {
+                    for (i, side) in [(0, "Left"), (1, "Right")] {
+                        let gap = cursor[i]..pair[i].start;
+                        if !gap.is_empty() {
+                            let text = escape(&original[gap.clone()]);
+                            view.tree.push_str(&format!(
+                                "<p>{side} unmatched {gap:?} <code>{text}</code></p>"
+                            ));
+                        }
+                        cursor[i] = pair[i].end;
+                    }
+                    let [left, right] = pair;
+                    if left.is_empty() {
+                        break;
+                    }
+                    let l = view.source_link("left", left);
+                    let r = view.source_link("right", right);
+                    view.tree.push_str(&format!(
+                        "<h3>Block {} ·{l} ↔{r}</h3><code style='user-select:all'>{}</code>",
+                        index + 1,
+                        escape(&original[left.clone()])
+                    ));
+                }
+            } else {
+                view.tree.push_str("<h3>Shared original text only</h3>");
+                if pairs.is_empty() {
+                    view.tree.push_str("<p>No shared selection</p>");
+                }
+                for [left, right] in &pairs {
+                    let l = view.source_link("left", left);
+                    let r = view.source_link("right", right);
+                    view.tree.push_str(&format!(
+                        "<p>{l} <code>{}</code> ↔{r} <code>{}</code></p>",
+                        escape(&original[left.clone()]),
+                        escape(&original[right.clone()])
+                    ));
+                }
+                for (i, side, span) in [(0, "Left", &selections[0]), (1, "Right", &target)] {
+                    let gaps = unmatched(&original, span, &pairs, i);
+                    view.tree.push_str(&format!(
+                        "<p>{side} selection {span:?} · unmatched{gaps}</p>"
+                    ));
+                }
             }
             view.tree
                 .push_str("</div><h3>Body difference candidates</h3>");
@@ -955,6 +1037,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         if extend {
             "<h2>Minimal sibling selection extension</h2>".to_owned()
+        } else if blocks {
+            "<h2>Maximal common excerpt blocks</h2>".to_owned()
         } else if common.is_some() {
             "<h2>Common source in sibling selections</h2>".to_owned()
         } else {
