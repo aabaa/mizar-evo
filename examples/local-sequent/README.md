@@ -275,6 +275,50 @@ original excerpt determine which IDs are required. Guards and implicit
 references are excluded. The reader rejects missing or overlapping site
 data and makes no inference about scope.
 
+## Which declarations do two excerpts need together?
+
+Start the first excerpt at `Inner` on [line 3](src/boxes.miz#L3) and end it
+just after the declaration of `item`. The second excerpt reaches the theorem.
+It uses `item` on [line 4](src/boxes.miz#L4), so the first already supplies
+the declaration it needs.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-excerpts 57 90 117 256
+```
+
+```text
+examples/local-sequent/src/boxes.miz first [57, 90) second [117, 256) (exact original bytes, no proof checked)
+first written use [57, 62) -> #0 Inner
+first written use [66, 71) -> #1 Outer
+excluded partial #0 Inner written use [115, 120)
+second written use [127, 131) -> #2 item
+second written use [135, 140) -> #1 Outer
+second written use [211, 217) -> #4 Middle
+second written use [221, 226) -> #5 Outer
+second written use [229, 234) -> #3 Inner
+second written use [238, 244) -> #4 Middle
+excluded partial #3 Inner written use [253, 258)
+first only #0 Inner declaration missing from both, add [17, 22)
+shared #1 Outer declaration missing from both, add [24, 29)
+second only #2 item declaration included in first [86, 90)
+second only #3 Inner declaration included in second [175, 180)
+second only #4 Middle declaration included in second [182, 188)
+second only #5 Outer declaration included in second [190, 195)
+6 required declarations, 4 included, 2 to add
+```
+
+Copy the two indicated ranges from [line 2](src/boxes.miz#L2) once each.
+Both excerpts need `#1 Outer`. The theorem's `#3 Inner` cannot supply
+`#0 Inner`, and the two uses of `Middle` need just one declaration.
+
+`--binding-excerpts START1 END1 START2 END2` takes two disjoint, nonempty
+original UTF-8 byte ranges in either order. First and second follow the
+arguments. Only uses wholly inside one excerpt count. Each required binding
+ID gets one row showing which excerpts use it and which already contains
+its declaration. If neither contains the whole declaration, add its exact
+range. Guards and partial uses contribute nothing. The query infers no
+scope, implicit references or semantic dependencies.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.

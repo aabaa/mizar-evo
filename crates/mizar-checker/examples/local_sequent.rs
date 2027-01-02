@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         At(usize),
         Boundaries(usize, usize),
         Excerpt(usize, usize),
+        Excerpts(usize, usize, usize, usize),
         Uses(&'a str, usize, usize),
         Switches(&'a str, usize, usize),
         Neighbors(usize, usize, usize),
@@ -31,6 +32,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         [root, flag, start, end] if flag == "--binding-excerpt" => {
             (root, Some(Query::Excerpt(start.parse()?, end.parse()?)))
         }
+        [root, flag, a, b, c, d] if flag == "--binding-excerpts" => (
+            root,
+            Some(Query::Excerpts(
+                a.parse()?,
+                b.parse()?,
+                c.parse()?,
+                d.parse()?,
+            )),
+        ),
         [root, flag, name, start, end] if flag == "--binding-uses" => {
             (root, Some(Query::Uses(name, start.parse()?, end.parse()?)))
         }
@@ -52,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
                         [--binding-at BYTE | --binding-boundaries START END | \
-                        --binding-excerpt START END | \
+                        --binding-excerpt START END | --binding-excerpts START1 END1 START2 END2 | \
                         --binding-uses NAME START END | --binding-neighbors BYTE START END | \
                         --binding-ranges BYTE START END | --binding-switches NAME START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
@@ -158,6 +168,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     | Query::Neighbors(..)
                     | Query::Switches(..)
                     | Query::Excerpt(..)
+                    | Query::Excerpts(..)
             )
         {
             for (id, name, _, binder) in checked.bindings() {
@@ -176,9 +187,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             sites.sort_by_key(|(r, ..)| (r.start, r.end));
         }
-        if let Query::Switches(_, start, end) | Query::Excerpt(start, end) = query {
-            if end <= start || original.get(start..end).is_none() {
+        if let Query::Switches(_, start, end)
+        | Query::Excerpt(start, end)
+        | Query::Excerpts(start, end, ..) = query
+        {
+            let invalid = |a, b| b <= a || original.get(a..b).is_none();
+            if invalid(start, end) || matches!(query, Query::Excerpts(_, _, c, d) if invalid(c, d))
+            {
                 return Err("expected a nonempty original UTF-8 range".into());
+            }
+            if matches!(query, Query::Excerpts(_, _, c, d) if start < d && c < end) {
+                return Err("expected disjoint original excerpts".into());
             }
             let count = checked.bindings().count();
             if checked.terms().any(|(_, _, id)| id >= count) {
@@ -193,15 +212,73 @@ fn main() -> Result<(), Box<dyn Error>> {
             {
                 return Err("missing exact spelling at recorded site".into());
             }
+            if sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
+                if matches!(query, Query::Switches(..)) {
+                    return Err("ambiguous overlapping sites for this spelling".into());
+                }
+                return Err("ambiguous overlapping binding sites".into());
+            }
         }
         let (byte, end, spelling) = match query {
             Query::At(byte) => (byte, None, None),
             Query::Boundaries(start, end) => (start, Some(end), None),
             Query::Uses(name, start, end) => (start, Some(end), Some(name)),
-            Query::Excerpt(start, end) => {
-                if sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
-                    return Err("ambiguous overlapping binding sites".into());
+            Query::Excerpts(a, b, c, d) => {
+                println!(
+                    "{display} first [{a}, {b}) second [{c}, {d}) (exact original bytes, no proof checked)"
+                );
+                let excerpts = [(a, b), (c, d)];
+                let side = |r: TextRange| {
+                    excerpts
+                        .iter()
+                        .position(|&(start, end)| start <= r.start && r.end <= end)
+                };
+                let mut required = vec![[false; 2]; checked.bindings().count()];
+                for &(r, id, name, role, _) in &sites {
+                    if role != "written use" {
+                        continue;
+                    }
+                    if let Some(i) = side(r) {
+                        required[id][i] = true;
+                        println!(
+                            "{} written use {} -> #{id} {name}",
+                            ["first", "second"][i],
+                            span(&r)
+                        );
+                    } else if excerpts
+                        .iter()
+                        .any(|&(start, end)| start < r.end && r.start < end)
+                    {
+                        println!("excluded partial #{id} {name} written use {}", span(&r));
+                    }
                 }
+                let (mut included, mut missing) = (0, 0);
+                for (r, id, name, role, _) in sites {
+                    if role != "declaration" {
+                        continue;
+                    }
+                    let need = match required[id] {
+                        [true, true] => "shared",
+                        [true, false] => "first only",
+                        [false, true] => "second only",
+                        [false, false] => continue,
+                    };
+                    let coverage = if let Some(i) = side(r) {
+                        included += 1;
+                        ["included in first", "included in second"][i]
+                    } else {
+                        missing += 1;
+                        "missing from both, add"
+                    };
+                    println!("{need} #{id} {name} declaration {coverage} {}", span(&r));
+                }
+                println!(
+                    "{} required declarations, {included} included, {missing} to add",
+                    included + missing
+                );
+                return Ok(());
+            }
+            Query::Excerpt(start, end) => {
                 println!("{display} [{start}, {end}) (exact original bytes, no proof checked)");
                 let inside = |r: TextRange| start <= r.start && r.end <= end;
                 let mut required = vec![false; checked.bindings().count()];
@@ -238,9 +315,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                 return Ok(());
             }
             Query::Switches(name, start, end) => {
-                if sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
-                    return Err("ambiguous overlapping sites for this spelling".into());
-                }
                 println!("{display} [{start}, {end}) (exact original bytes, no proof checked)");
                 let mut previous: Option<usize> = None;
                 let mut switched = false;
