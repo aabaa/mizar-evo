@@ -222,3 +222,25 @@ also links `W.AgreeDef` (#4) inside that passage, but it cannot replace
 the call. Fixing #4 gives **[166..185)** (19 bytes), the passage that
 `span` chooses when either occurrence is eligible. Both end at `E.Stamp`.
 The same rules for ties, containment, builtins and current inputs apply.
+
+## Which occurrence needs the longest passage to its nearest partner?
+
+Use `directed FILE BYTE FILE BYTE` with the same declaration positions as
+`span`. The first declaration is A and the second is B. For each checked
+use of A, the query measures the shortest original byte interval containing
+that entire use and a complete use of B. It lists each minimum, then shows
+every starting use with the largest minimum and all its nearest partners.
+The query repeats the calculation from B to A in the same snapshot.
+Occurrence numbers stay distinct even when intervals coincide. An empty
+side has no minimum. As with `span`, both positions must select referenced
+source declarations with different `SymbolId` values.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages directed src/west.miz 40 src/east.miz 40
+```
+
+In the CRLF `folio` example, reaching `E.Stamp` (#5) requires **102 bytes**
+from `W.agrees(x,x)` (#0) and 19 from `W.AgreeDef` (#4). The maximum is
+[83..185). Starting at #5 gives **19 bytes** because #4 is its nearest
+partner at [166..176), so the reverse passage [166..185) misses the call.

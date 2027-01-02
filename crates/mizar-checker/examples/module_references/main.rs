@@ -22,12 +22,13 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | fixed START END FILE BYTE]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | directed FILE BYTE FILE BYTE | fixed START END FILE BYTE]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let root = Path::new(root).canonicalize()?;
     let files = matches!(query, [action, ..] if action == "files");
+    let directed = matches!(query, [action, ..] if action == "directed");
     let mut open_at = None;
     let mut span_at = Vec::new();
     let mut fixed = None;
@@ -54,7 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (None, None, vec![range], None)
         }
-        [action, a, b, c, d] if action == "span" => {
+        [action, a, b, c, d] if action == "span" || directed => {
             for (file, byte) in [(a, b), (c, d)] {
                 span_at.push((root.join(file).canonicalize()?, byte.parse::<usize>()?));
             }
@@ -333,7 +334,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             for (index, line, .., range) in uses {
                 let link = format!("{line} -> {name} {at}");
-                links.push((range.start, range.end, index, link));
+                links.push((range.start, range.end, index, i, link));
                 // Keep every contained link, but only the fixed occurrence can form a pair.
                 if !anchored || fixed.as_ref() == Some(&range) {
                     sites[i].push(range);
@@ -431,11 +432,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         writeln!(report, "{} candidate pairs", a.len() * b.len())?;
         links.sort();
-        for (start, end) in shortest_spans(a, b) {
-            writeln!(report, "Shortest [{start}..{end}) | {} bytes", end - start)?;
-            for (from, to, _, link) in &links {
-                if start <= *from && *to <= end {
-                    writeln!(report, "  {link}")?;
+        if directed {
+            let mut occurrences = [Vec::new(), Vec::new()];
+            for (start, end, id, side, link) in links {
+                occurrences[side].push((id, start..end));
+                writeln!(report, "{} {link}", ["A", "B"][side])?;
+            }
+            let [first, second] = &occurrences;
+            writeln!(report, "A -> B")?;
+            directed_spans(&mut report, first, second)?;
+            writeln!(report, "B -> A")?;
+            directed_spans(&mut report, second, first)?;
+        } else {
+            for (start, end) in shortest_spans(a, b) {
+                writeln!(report, "Shortest [{start}..{end}) | {} bytes", end - start)?;
+                for (from, to, .., link) in &links {
+                    if start <= *from && *to <= end {
+                        writeln!(report, "  {link}")?;
+                    }
                 }
             }
         }
@@ -498,6 +512,38 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn directed_spans(
+    report: &mut String,
+    from: &[(usize, Range<usize>)],
+    to: &[(usize, Range<usize>)],
+) -> std::fmt::Result {
+    let span = |x: &Range<usize>, y: &Range<usize>| x.start.min(y.start)..x.end.max(y.end);
+    let mut minima = Vec::new();
+    for (id, x) in from {
+        if let Some(len) = to.iter().map(|(_, y)| span(x, y).len()).min() {
+            writeln!(report, "  nearest from #{id} | {len} bytes")?;
+            minima.push((id, x, len));
+        }
+    }
+    let Some(maximum) = minima.iter().map(|(_, _, len)| *len).max() else {
+        return writeln!(report, "  unknown");
+    };
+    writeln!(report, "  maximum | {maximum} bytes")?;
+    // Equal intervals can have different starting occurrences and partners.
+    for (id, x, len) in minima {
+        if len != maximum {
+            continue;
+        }
+        for (partner, y) in to {
+            let Range { start, end } = span(x, y);
+            if end - start == len {
+                writeln!(report, "    #{id} -> #{partner} [{start}..{end})")?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn shortest_spans(a: &[Range<usize>], b: &[Range<usize>]) -> BTreeSet<(usize, usize)> {
     let mut best = usize::MAX;
     let mut spans = BTreeSet::new();
@@ -516,6 +562,54 @@ fn shortest_spans(a: &[Range<usize>], b: &[Range<usize>]) -> BTreeSet<(usize, us
         }
     }
     spans
+}
+
+#[test]
+fn directed_takes_the_maximum_after_each_minimum_in_both_directions() {
+    let a = [(2, 1..4), (7, 12..15)];
+    let b = [(9, 17..21)];
+    let mut report = String::new();
+    directed_spans(&mut report, &a, &b).unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "  nearest from #2 | 20 bytes\n  nearest from #7 | 9 bytes\n",
+            "  maximum | 20 bytes\n    #2 -> #9 [1..21)\n",
+        )
+    );
+    report.clear();
+    directed_spans(&mut report, &b, &a).unwrap();
+    assert_eq!(
+        report,
+        "  nearest from #9 | 9 bytes\n  maximum | 9 bytes\n    #9 -> #7 [12..21)\n"
+    );
+}
+
+#[test]
+fn directed_preserves_tied_rows_and_nested_partners() {
+    let a = [(1, 10..14), (3, 30..41), (4, 30..41)];
+    let b = [(0, 3..5), (2, 17..21), (5, 32..35), (6, 35..36)];
+    let mut report = String::new();
+    directed_spans(&mut report, &a, &b).unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "  nearest from #1 | 11 bytes\n  nearest from #3 | 11 bytes\n",
+            "  nearest from #4 | 11 bytes\n  maximum | 11 bytes\n",
+            "    #1 -> #0 [3..14)\n    #1 -> #2 [10..21)\n",
+            "    #3 -> #5 [30..41)\n    #3 -> #6 [30..41)\n",
+            "    #4 -> #5 [30..41)\n    #4 -> #6 [30..41)\n",
+        )
+    );
+}
+
+#[test]
+fn directed_empty_side_has_no_distance() {
+    let site = [(1, 5..8)];
+    let mut report = String::new();
+    directed_spans(&mut report, &[], &site).unwrap();
+    directed_spans(&mut report, &site, &[]).unwrap();
+    assert_eq!(report, "  unknown\n  unknown\n");
 }
 
 #[test]
