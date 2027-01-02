@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         At(usize),
         Boundaries(usize, usize),
         Excerpt(usize, usize),
-        Excerpts(usize, usize, usize, usize, &'a str),
+        Excerpts(usize, usize, usize, usize, &'a str, Vec<(usize, usize)>),
         Uses(&'a str, usize, usize),
         Switches(&'a str, usize, usize),
         Neighbors(usize, usize, usize),
@@ -32,15 +32,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         [root, flag, start, end] if flag == "--binding-excerpt" => {
             (root, Some(Query::Excerpt(start.parse()?, end.parse()?)))
         }
-        [root, flag, a, b, c, d]
-            if matches!(
-                flag.as_str(),
+        [root, flag, a, b, c, d, pairs @ ..]
+            if match flag.as_str() {
+                "--binding-budgets" => !pairs.is_empty(),
                 "--binding-excerpts"
-                    | "--binding-appendix"
-                    | "--binding-distribution"
-                    | "--binding-sequential"
-            ) =>
+                | "--binding-appendix"
+                | "--binding-distribution"
+                | "--binding-sequential" => pairs.is_empty(),
+                _ => false,
+            } =>
         {
+            let mut budgets = Vec::new();
+            for pair in pairs {
+                let (initial, follow_up) =
+                    pair.split_once('/').ok_or("expected INITIAL/FOLLOWUP")?;
+                budgets.push((initial.parse()?, follow_up.parse()?));
+            }
             (
                 root,
                 Some(Query::Excerpts(
@@ -49,6 +56,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     c.parse()?,
                     d.parse()?,
                     flag,
+                    budgets,
                 )),
             )
         }
@@ -77,6 +85,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         --binding-appendix START1 END1 START2 END2 | \
                         --binding-distribution START1 END1 START2 END2 | \
                         --binding-sequential START1 END1 START2 END2 | \
+                        --binding-budgets START1 END1 START2 END2 INITIAL/FOLLOWUP ... | \
                         --binding-uses NAME START END | --binding-neighbors BYTE START END | \
                         --binding-ranges BYTE START END | --binding-switches NAME START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
@@ -207,11 +216,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             let invalid = |a, b| b <= a || original.get(a..b).is_none();
             if invalid(start, end)
-                || matches!(query, Query::Excerpts(_, _, c, d, _) if invalid(c, d))
+                || matches!(query, Query::Excerpts(_, _, c, d, ..) if invalid(c, d))
             {
                 return Err("expected a nonempty original UTF-8 range".into());
             }
-            if matches!(query, Query::Excerpts(_, _, c, d, _) if start < d && c < end) {
+            if matches!(query, Query::Excerpts(_, _, c, d, ..) if start < d && c < end) {
                 return Err("expected disjoint original excerpts".into());
             }
             let count = checked.bindings().count();
@@ -238,7 +247,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Query::At(byte) => (byte, None, None),
             Query::Boundaries(start, end) => (start, Some(end), None),
             Query::Uses(name, start, end) => (start, Some(end), Some(name)),
-            Query::Excerpts(a, b, c, d, flag) => {
+            Query::Excerpts(a, b, c, d, flag, budgets) => {
                 let appendix = flag == "--binding-appendix";
                 let distribution = flag == "--binding-distribution";
                 println!(
@@ -271,10 +280,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                         println!("excluded partial #{id} {name} written use {}", span(&r));
                     }
                 }
-                if flag == "--binding-sequential" {
-                    for (prior, later, order) in
-                        [(0, 1, "first then second"), (1, 0, "second then first")]
-                    {
+                if flag == "--binding-sequential" || flag == "--binding-budgets" {
+                    let orders = [(0, 1, "first then second"), (1, 0, "second then first")];
+                    let costs = orders.map(|(prior, later, order)| {
                         println!("{order}");
                         let (mut initial, mut additional) = (0, 0);
                         for i in [prior, later] {
@@ -301,6 +309,33 @@ fn main() -> Result<(), Box<dyn Error>> {
                             "initial {initial} bytes, additional {additional} bytes, total {} bytes",
                             initial + additional
                         );
+                        (order, initial, additional)
+                    });
+                    for (initial_limit, follow_up_limit) in budgets {
+                        println!("appendix budgets {initial_limit}/{follow_up_limit} bytes");
+                        let mut feasible = Vec::new();
+                        for (order, initial, additional) in costs {
+                            let initial_gap = initial.saturating_sub(initial_limit);
+                            let follow_up_gap = additional.saturating_sub(follow_up_limit);
+                            let status = if initial_gap == 0 && follow_up_gap == 0 {
+                                feasible.push((order, initial + additional));
+                                "feasible"
+                            } else {
+                                "infeasible"
+                            };
+                            println!(
+                                "{order} {status}, initial deficit {initial_gap}, follow-up deficit {follow_up_gap}"
+                            );
+                        }
+                        if let Some(minimum) = feasible.iter().map(|&(_, total)| total).min() {
+                            for (order, total) in feasible {
+                                if total == minimum {
+                                    println!("minimum total {total} bytes ({order})");
+                                }
+                            }
+                        } else {
+                            println!("no feasible order");
+                        }
                     }
                     return Ok(());
                 }
