@@ -22,7 +22,7 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | directed FILE BYTE FILE BYTE | mutual FILE BYTE FILE BYTE | fixed START END FILE BYTE | exclude START END FILE BYTE]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | directed FILE BYTE FILE BYTE | width FILE BYTE FILE BYTE BUDGET | mutual FILE BYTE FILE BYTE | fixed START END FILE BYTE | exclude START END FILE BYTE]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
@@ -33,6 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let exclude = matches!(query, [action, ..] if action == "exclude");
     let mut open_at = None;
     let mut span_at = Vec::new();
+    let mut budget = None;
     let mut fixed = None;
     let (use_at, refs_at, ranges, pick) = match query {
         [] => (None, None, vec![], None),
@@ -57,7 +58,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (None, None, vec![range], None)
         }
-        [action, a, b, c, d] if action == "span" || directed || mutual => {
+        [action, a, b, c, d, rest @ ..]
+            if (rest.is_empty() && (action == "span" || directed || mutual))
+                || (action == "width" && rest.len() == 1) =>
+        {
+            if let [bytes] = rest {
+                budget = Some(bytes.parse::<usize>()?);
+            }
             for (file, byte) in [(a, b), (c, d)] {
                 span_at.push((root.join(file).canonicalize()?, byte.parse::<usize>()?));
             }
@@ -441,7 +448,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let stage = if exclude { " before exclusion" } else { "" };
         writeln!(report, "{} candidate pairs{stage}", a.len() * b.len())?;
         links.sort();
-        if directed || mutual || exclude {
+        if directed || mutual || exclude || budget.is_some() {
             let mut occurrences = [Vec::new(), Vec::new()];
             for (start, end, id, side, link) in links {
                 occurrences[side].push((id, start..end));
@@ -450,6 +457,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             let [first, second] = &occurrences;
             if let Some(partner) = excluded {
                 exclusion_changes(&mut report, first, second, partner)?;
+            } else if let Some(bytes) = budget {
+                search_width(&mut report, first, second, bytes)?;
             } else if mutual {
                 mutual_pairs(&mut report, first, second)?;
             } else {
@@ -525,6 +534,56 @@ fn main() -> Result<(), Box<dyn Error>> {
         print!("{report}");
     }
     Ok(())
+}
+
+fn search_width(
+    report: &mut String,
+    a: &[(usize, Range<usize>)],
+    b: &[(usize, Range<usize>)],
+    budget: usize,
+) -> std::fmt::Result {
+    writeln!(report, "budget {budget} bytes | partner reuse allowed")?;
+    let mut both = 0;
+    let mut limiting = "";
+    for (direction, from, to) in [("A -> B", a, b), ("B -> A", b, a)] {
+        let span = |x: &Range<usize>, y: &Range<usize>| x.start.min(y.start)..x.end.max(y.end);
+        let mut minima = Vec::new();
+        for (id, x) in from {
+            if let Some(len) = to.iter().map(|(_, y)| span(x, y).len()).min() {
+                minima.push((id, x, len));
+            }
+        }
+        let Some(width) = minima.iter().map(|(_, _, len)| *len).max() else {
+            return writeln!(report, "unknown");
+        };
+        // Reuse makes each origin independent. Both directions must fit the same bound.
+        if width > both {
+            both = width;
+            limiting = direction;
+        } else if width == both {
+            limiting = "both";
+        }
+        writeln!(report, "{direction} | minimum {width} bytes")?;
+        for (id, x, len) in minima {
+            let kind = if len == width { "limiting" } else { "nearest" };
+            for (partner, y) in to {
+                let Range { start, end } = span(x, y);
+                if end - start == len {
+                    writeln!(
+                        report,
+                        "  {kind} #{id} -> #{partner} [{start}..{end}) | {len} bytes"
+                    )?;
+                }
+            }
+            if len > budget {
+                writeln!(report, "  no partner within budget #{id}")?;
+            }
+        }
+    }
+    writeln!(
+        report,
+        "both directions | minimum {both} bytes | limited by {limiting}"
+    )
 }
 
 fn exclusion_changes(
@@ -668,6 +727,61 @@ fn shortest_spans(a: &[Range<usize>], b: &[Range<usize>]) -> BTreeSet<(usize, us
         }
     }
     spans
+}
+
+#[test]
+fn search_width_reuses_partners_and_includes_the_budget_boundary() {
+    let a = [(3, 2..5), (8, 11..16)];
+    let b = [(9, 18..20)];
+    let mut report = String::new();
+    search_width(&mut report, &a, &b, 9).unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "budget 9 bytes | partner reuse allowed\n",
+            "A -> B | minimum 18 bytes\n",
+            "  limiting #3 -> #9 [2..20) | 18 bytes\n",
+            "  no partner within budget #3\n",
+            "  nearest #8 -> #9 [11..20) | 9 bytes\n",
+            "B -> A | minimum 9 bytes\n",
+            "  limiting #9 -> #8 [11..20) | 9 bytes\n",
+            "both directions | minimum 18 bytes | limited by A -> B\n",
+        )
+    );
+    report.clear();
+    search_width(&mut report, &b, &a, 18).unwrap();
+    assert!(report.ends_with("both directions | minimum 18 bytes | limited by B -> A\n"));
+    assert!(!report.contains("no partner"));
+}
+
+#[test]
+fn search_width_keeps_tied_rows_and_reports_each_loss_once() {
+    let a = [(0, 2..12), (2, 2..12)];
+    let b = [(1, 3..5), (4, 8..11)];
+    let mut report = String::new();
+    search_width(&mut report, &a, &b, 9).unwrap();
+    assert!(report.ends_with("both directions | minimum 10 bytes | limited by both\n"));
+    assert_eq!(report.matches("  limiting ").count(), 8);
+    assert_eq!(report.matches("  no partner").count(), 4);
+    for (from, to) in [(&a, &b), (&b, &a)] {
+        for (i, _) in from {
+            assert!(report.contains(&format!("  no partner within budget #{i}\n")));
+            for (j, _) in to {
+                assert!(report.contains(&format!("  limiting #{i} -> #{j} [2..12) | 10 bytes\n")));
+            }
+        }
+    }
+}
+
+#[test]
+fn search_width_marks_nonlimiting_losses_and_skips_longer_choices() {
+    let mut report = String::new();
+    search_width(&mut report, &[(6, 1..4), (7, 8..10)], &[(8, 11..12)], 3).unwrap();
+    assert!(
+        report.contains("  nearest #7 -> #8 [8..12) | 4 bytes\n  no partner within budget #7\n")
+    );
+    assert!(!report.contains("#8 -> #6"));
+    assert_eq!(report.matches("  no partner").count(), 3);
 }
 
 #[test]
