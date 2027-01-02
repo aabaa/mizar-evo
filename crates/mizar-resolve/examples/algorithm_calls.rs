@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END...]]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END...]]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -25,6 +25,9 @@
 //! covering each original selection. Numbered fragments are in display order.
 //! Extra rows identify unselected source inside the span. Equal bytes can
 //! still come from reordered fragments. Range endpoints may lie on seams.
+//! Use --copy START..END... for the fewest preview intervals containing only
+//! the selected original bytes. Copy intervals in display order. To restore
+//! the original text, read the individual fragments in original read order.
 //! This only displays text, without editing, reparsing or checking meaning.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
@@ -56,6 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut swap = None;
     let mut swap_selections = Vec::new();
     let mut enclose = false;
+    let mut copy_segments = false;
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
         [root, byte]
@@ -72,8 +76,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                     swap_selections.push((option == "--original", parse_range(selection)?));
                     &[]
                 }
-                [option, ranges @ ..] if option == "--enclose" && !ranges.is_empty() => {
-                    enclose = true;
+                [option, ranges @ ..]
+                    if matches!(option.as_str(), "--enclose" | "--copy") && !ranges.is_empty() =>
+                {
+                    enclose = option == "--enclose";
+                    copy_segments = option == "--copy";
                     for range in ranges {
                         swap_selections.push((true, parse_range(range)?));
                     }
@@ -81,7 +88,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 _ => {
                     return Err(
-                        "expected --cursor BYTE..., --select START..END, --original START..END or --enclose START..END... after swap numbers"
+                        "expected --cursor BYTE..., --select START..END, --original START..END, --enclose START..END... or --copy START..END... after swap numbers"
                             .into(),
                     );
                 }
@@ -113,7 +120,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END...]]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END...]]".into(),
             );
         }
     };
@@ -270,6 +277,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             format!("expected a nonempty UTF-8 range within the {input_name}")
                         })?;
                     let mut fragments = Vec::new();
+                    let mut segments: Vec<std::ops::Range<usize>> = Vec::new();
                     let mut cover = preview.len()..0;
                     for (dest, source, actual) in &pieces {
                         let (input, output) = if from_original {
@@ -293,6 +301,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                             None => "gap".to_owned(),
                         };
                         let line = if from_original {
+                            if copy_segments {
+                                // Every break in display order skips unselected bytes.
+                                match segments.last_mut() {
+                                    Some(last) if last.end == from => last.end = to,
+                                    _ => segments.push(from..to),
+                                }
+                            }
                             cover.start = cover.start.min(from);
                             cover.end = to;
                             let number = fragments.len() + 1;
@@ -329,6 +344,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                         println!("  original read order {order:?}");
                     }
                     println!("  {output_name} bytes in {input_name} order {restored:?}");
+                    if copy_segments {
+                        println!(
+                            "  minimum copy intervals in display order: {}",
+                            segments.len()
+                        );
+                        let mut display = String::with_capacity(selection.len());
+                        for segment in segments {
+                            let text = &preview[segment.clone()];
+                            println!("    copy preview {segment:?} {text:?}");
+                            display.push_str(text);
+                        }
+                        println!("  preview bytes in display order {display:?}");
+                    }
                     if enclose {
                         let copy = &preview[cover.clone()];
                         let extra = copy.len() - selection.len();
