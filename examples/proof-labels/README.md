@@ -149,3 +149,23 @@ Each declaration appears once with all its original request numbers in
 brackets. Each move or insertion shows the first request that needed it
 and the direct citation. External `Seed` and unresolved `Missing` stay
 open. A local citation cycle withholds the plan.
+
+## Find steps you can read together
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-layers 6:3 3:26 6:3 4:3 5:3
+```
+
+The query repairs the same requests as above, then groups the steps by
+their earliest local reading layer. Steps with no local prerequisites
+start in layer 1. Each other step follows its latest prerequisite by one
+layer. Within a layer, the display keeps the repaired order.
+
+1. Read `Base`.
+2. Read `Left` and `Right` together. Both cite `Base` and neither cites the other.
+3. Read `Join` once both branches are available.
+
+One longest chain is `Base` → `Left` → `Join`. The first citation breaks
+the tie with `Right`. A partial plan that omits the target has no chain
+to it. External `Seed` and unresolved `Missing` stay open and separate
+from the layers. The layers predict neither elapsed time nor proof success.
