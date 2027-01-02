@@ -4,6 +4,9 @@
 //! cursor). The innermost case/suppose containing the whole selection wins.
 //! Use FILE --siblings POSITION to start at a branch and follow previous
 //! and next introductions and bodies within its own per cases group.
+//! Use FILE --diff LEFT RIGHT to jump to two sibling introductions and
+//! the differing body ranges. Strip matching lines (characters for two
+//! single-line bodies), prefix first. Only original source is compared.
 //! Use FILE --compare LEFT RIGHT with two original byte offsets in the
 //! same innermost proof to jump to their shared case/suppose path and
 //! first distinct introductions. This says nothing about proof success.
@@ -32,6 +35,39 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+fn differences(left: &str, right: &str) -> [Range<usize>; 2] {
+    fn common<T: Eq>(pairs: impl Iterator<Item = (T, T)>, bytes: fn(T) -> usize) -> usize {
+        pairs
+            .take_while(|(x, y)| x == y)
+            .map(|(x, _)| bytes(x))
+            .sum()
+    }
+
+    let (prefix, suffix) = if !left.contains('\n') && !right.contains('\n') {
+        let prefix = common(left.chars().zip(right.chars()), char::len_utf8);
+        let [a, b] = [left, right].map(|s| s[prefix..].chars().rev());
+        (prefix, common(a.zip(b), char::len_utf8))
+    } else {
+        // Keep terminators in the comparison, including the CR in CRLF.
+        let [a, b] = [left, right].map(|s| s.split_inclusive('\n'));
+        let prefix = common(a.zip(b), str::len);
+        let [a, b] = [left, right].map(|s| s[prefix..].split_inclusive('\n').rev());
+        (prefix, common(a.zip(b), str::len))
+    };
+    [left, right].map(|text| prefix..text.len() - suffix)
+}
+
+#[test]
+fn original_body_ranges() {
+    assert_eq!(differences("a\r\nx\r\nz", "a\r\ny\nz"), [3..6, 3..5]);
+    assert_eq!(differences("a\r\nz", "a\nz"), [0..3, 0..2]);
+    assert_eq!(differences("x\nx\nz", "x\nz"), [2..4, 2..2]);
+    assert_eq!(differences("αé;", "αê;"), [2..4, 2..4]);
+    assert_eq!(differences("aa", "aaa"), [2..2, 2..3]);
+    assert_eq!(differences("x\nz", "x\nz"), [3..3, 3..3]);
+    assert_eq!(differences("", "x"), [0..0, 0..1]);
+}
+
 struct View<'a> {
     source: &'a SourceUnit,
     original: &'a str,
@@ -54,7 +90,9 @@ impl<'a> View<'a> {
         // Close before opening. For shared boundaries open the outer span
         // first (compact statement and proposition) and close it last.
         self.jumps.insert((span.start, true, Reverse(span.end)));
-        self.jumps.insert((span.end, false, Reverse(span.start)));
+        if !span.is_empty() {
+            self.jumps.insert((span.end, false, Reverse(span.start)));
+        }
         format!(" <a href='#s{span:?}'>{label} {span:?}</a>")
     }
 
@@ -178,9 +216,8 @@ impl<'a> View<'a> {
         Ok(())
     }
 
-    fn branch_link(&mut self, branch: Node<'_>) -> Result<String, String> {
-        let span = self.span(branch)?;
-        let start = span.start;
+    fn branch_ranges(&self, branch: Node<'_>) -> Result<[Range<usize>; 2], String> {
+        let start = self.span(branch)?.start;
         // The first direct semicolon follows the proposition or condition list.
         let mut parts = branch.child_views();
         let delimiter = parts
@@ -188,19 +225,30 @@ impl<'a> View<'a> {
             .filter(|n| n.as_token().is_some_and(|t| t.text.as_ref() == ";"))
             .ok_or("missing branch introduction boundary")?;
         let end = self.span(delimiter)?.end;
-        let introduction = self.source_link("introduction", &(start..end));
-        let text = escape(&self.original[start..end]);
+        // Direct statements exclude the closing end and semicolon.
+        let mut body = parts.filter(|n| n.as_token().is_none());
+        let range = if let Some(first) = body.next() {
+            let last = body.last().unwrap_or(first);
+            self.span(first)?.start..self.span(last)?.end
+        } else {
+            end..end
+        };
+        Ok([start..end, range])
+    }
+
+    fn branch_link(&mut self, branch: Node<'_>) -> Result<String, String> {
+        let span = self.span(branch)?;
+        let start = span.start;
+        let [intro, body] = self.branch_ranges(branch)?;
+        let introduction = self.source_link("introduction", &intro);
+        let text = escape(&self.original[intro]);
         let mut links =
             format!("<a href='#b{start}'>branch {span:?}</a>{introduction} <code>{text}</code>");
         if self.sibling_position.is_some() {
-            // Direct statements exclude the closing end and semicolon.
-            let mut body = parts.filter(|n| n.as_token().is_none());
-            if let Some(first) = body.next() {
-                let last = body.last().unwrap_or(first);
-                let range = self.span(first)?.start..self.span(last)?.end;
-                links.push_str(&self.source_link("body", &range));
-            } else {
+            if body.is_empty() {
                 links.push_str(" (empty body)");
+            } else {
+                links.push_str(&self.source_link("body", &body));
             }
         }
         Ok(links)
@@ -438,6 +486,7 @@ impl<'a> View<'a> {
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut sibling_position = None;
+    let mut diff = false;
     let (file, range, positions) = match args.as_slice() {
         [file] => (file, None, None),
         [file, range] => (file, Some(range), None),
@@ -445,10 +494,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             sibling_position = Some(p.parse::<usize>()?);
             (file, None, None)
         }
-        [file, flag, a, b] if flag == "--compare" => {
+        [file, flag, a, b] if matches!(flag.as_str(), "--compare" | "--diff") => {
+            diff = flag == "--diff";
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -480,17 +530,50 @@ fn main() -> Result<(), Box<dyn Error>> {
         original: &original,
         selection,
         sibling_position,
-        contexts: positions.map(|pair| pair.map(|p| (p, Vec::new()))),
+        contexts: positions
+            .filter(|_| !diff)
+            .map(|pair| pair.map(|p| (p, Vec::new()))),
         current: None,
         path: String::new(),
         introductions: Vec::new(),
         jumps: BTreeSet::new(),
         tree: String::new(),
     };
+    let mut siblings = [None, None];
     for item in ast
         .node_views()
         .filter(|n| matches!(n.kind(), Kind::TheoremItem | Kind::LemmaItem))
     {
+        if let Some(pair) = positions.filter(|_| diff) {
+            // Only the innermost scope at each cursor can supply a branch.
+            for (position, selected) in pair.into_iter().zip(&mut siblings) {
+                let mut pending = vec![item];
+                while let Some(node) = pending.pop() {
+                    if !view.span(node)?.contains(&position) {
+                        continue;
+                    }
+                    if matches!(
+                        node.kind(),
+                        Kind::ProofBlock
+                            | Kind::NowStatement
+                            | Kind::HerebyStatement
+                            | Kind::CaseReasoningStatement
+                    ) {
+                        *selected = None;
+                    }
+                    for child in node.child_views().filter(|n| n.as_token().is_none()) {
+                        if node.as_case_reasoning_statement().is_some()
+                            && matches!(child.kind(), Kind::CaseItem | Kind::SupposeItem)
+                            && view.span(child)?.contains(&position)
+                        {
+                            *selected = Some((node.id(), child));
+                        }
+                        pending.push(child);
+                    }
+                }
+            }
+            continue;
+        }
         if item.child_views().any(|n| match n.kind() {
             Kind::ProofBlock => true,
             Kind::JustificationClause => n.child_views().any(|part| match part.kind() {
@@ -510,6 +593,35 @@ fn main() -> Result<(), Box<dyn Error>> {
             .current
             .ok_or("position outside a case or suppose branch")?;
         format!("<a href='#b{start}'>Current branch for position {p}</a>")
+    } else if let Some([a, b]) = positions.filter(|_| diff) {
+        let [Some((group, left)), Some((other, right))] = siblings else {
+            return Err("position outside a case or suppose branch".into());
+        };
+        if group != other || left.id() == right.id() {
+            return Err("expected distinct sibling branches of one per cases".into());
+        }
+        let [left_intro, left_body] = view.branch_ranges(left)?;
+        let [right_intro, right_body] = view.branch_ranges(right)?;
+        let changes = differences(&original[left_body.clone()], &original[right_body.clone()]);
+        for ((p, intro, body), change) in [(a, left_intro, left_body), (b, right_intro, right_body)]
+            .into_iter()
+            .zip(changes)
+        {
+            let delta = body.start + change.start..body.start + change.end;
+            let intro_link = view.source_link("introduction", &intro);
+            let body_link = view.source_link("body", &body);
+            let label = if delta.is_empty() {
+                "empty difference"
+            } else {
+                "difference"
+            };
+            let delta_link = view.source_link(label, &delta);
+            view.tree.push_str(&format!(
+                "<p>Position {p}{intro_link} <code>{}</code>{body_link}{delta_link} <code>{}</code></p>",
+                escape(&original[intro]), escape(&original[delta])
+            ));
+        }
+        "<h2>Sibling body differences</h2>".to_owned()
     } else {
         view.comparison()?
     };
@@ -523,6 +635,7 @@ details{{margin:.5rem 0 .5rem .6rem;padding-left:.7rem;border-left:2px solid #bd
 summary{{cursor:pointer;font-weight:bold}} a{{color:#066;margin-right:1em}}
 li code{{white-space:pre-wrap}} body>ol>li:last-child{{background:#ffe699}}
 nav ol{{margin:0 0 .5em}} nav :target>a,:target>summary,pre :target{{background:#ffe699}} pre{{padding:1em;background:#f3f6f8;white-space:pre-wrap}}
+pre :target:empty{{border-left:2px solid #066}}
 @media(max-width:52rem){{main{{display:block}}}}
 </style><h1>Proof navigation</h1>
 <p>{} · Surface syntax only · Original UTF-8 byte ranges</p>"#,
@@ -560,7 +673,9 @@ nav ol{{margin:0 0 .5em}} nav :target>a,:target>summary,pre :target{{background:
     let mut cursor = 0;
     for (offset, opens, Reverse(other)) in view.jumps {
         print!("{}", escape(&original[cursor..offset]));
-        if opens {
+        if offset == other {
+            print!("<span id='s{offset}..{other}'></span>");
+        } else if opens {
             print!("<span id='s{offset}..{other}'>");
         } else {
             print!("</span>");
