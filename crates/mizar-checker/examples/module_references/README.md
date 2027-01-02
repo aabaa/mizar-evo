@@ -199,3 +199,26 @@ Every distinct passage tied for shortest appears in byte order, with
 all complete uses of the selected symbols in it. Builtins cannot supply
 either declaration. Missing or ambiguous selections, inexact mappings
 and changed inputs prevent output. The query leaves the files unchanged.
+
+## Find the shortest passage from a fixed reference
+
+Use `fixed START END FILE BYTE` to keep one particular entry occurrence
+in every candidate. The original half-open range `[START..END)` must
+match exactly one complete checked source reference. Select a different
+`SymbolId` with an original declaration position as for `span`.
+
+With the same CRLF `folio` files, keep the call and then the citation
+while looking for a use of the east lemma.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages fixed 83 96 src/east.miz 40
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages fixed 166 176 src/east.miz 40
+```
+
+Fixing `W.agrees(x,x)` (#0) gives **[83..185)** (102 bytes). The report
+also links `W.AgreeDef` (#4) inside that passage, but it cannot replace
+the call. Fixing #4 gives **[166..185)** (19 bytes), the passage that
+`span` chooses when either occurrence is eligible. Both end at `E.Stamp`.
+The same rules for ties, containment, builtins and current inputs apply.
