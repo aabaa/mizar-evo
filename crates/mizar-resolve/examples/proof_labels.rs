@@ -386,9 +386,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let range = |id| declarations[&(id, LabelKind::ProofStep)].declaration_range();
                 let mut pending = vec![(root.origin_path(), start)];
                 let mut existing = Vec::new();
+                let mut prohibited = None;
                 if insert {
                     // A valid plan can include steps independent of the additional goal.
                     for mark in args.by_ref() {
+                        if preread && mark == "--prohibit" && prohibited.is_none() {
+                            prohibited = Some(BTreeSet::new());
+                            continue;
+                        }
                         let selected = selected_at(&mark)?;
                         let step = labels
                             .projections()
@@ -400,8 +405,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                             .ok_or_else(|| {
                                 format!("{mark} must select a local step in the same theorem")
                             })?;
+                        if let Some(ids) = &mut prohibited {
+                            ids.insert(step.origin_path());
+                            continue;
+                        }
                         existing.push(step.origin_path());
                         pending.push((step.origin_path(), key));
+                    }
+                    if prohibited.as_ref().is_some_and(BTreeSet::is_empty) {
+                        return Err("expected a declaration after --prohibit".into());
                     }
                 }
                 let mut remaining = BTreeMap::new();
@@ -656,6 +668,56 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 }
                                 println!();
                             }
+                        }
+                        if let Some(prohibited) = prohibited {
+                            let fixed = existing.len();
+                            existing.extend(additions);
+                            validate(&existing)?;
+                            // Dependencies come first. A skipped step stays unavailable
+                            // to its dependents, but never blocks its own prerequisites.
+                            let mut available = original;
+                            let mut prereads = Vec::new();
+                            existing.retain(|&id| {
+                                if available.contains(id)
+                                    || id == root.origin_path()
+                                    || prohibited.contains(id)
+                                    || prerequisites
+                                        .get(id)
+                                        .into_iter()
+                                        .flatten()
+                                        .any(|(_, dep)| !available.contains(dep))
+                                {
+                                    return true;
+                                }
+                                available.insert(id);
+                                prereads.push(id);
+                                false
+                            });
+                            println!(
+                                "Maximum prereads after {fixed} fixed steps: {}",
+                                prereads.len()
+                            );
+                            for id in prereads {
+                                println!("  preread {}", show(range(id)));
+                            }
+                            let earliest = existing
+                                .iter()
+                                .position(|&id| id == root.origin_path())
+                                .ok_or("missing goal")?
+                                + 1;
+                            for (i, id) in existing.into_iter().enumerate() {
+                                println!("  {} counted {}", i + 1, show(range(id)));
+                            }
+                            println!("Goal {}: earliest {earliest} (1-based)", show(declaration));
+                            for limit in deadlines {
+                                let verdict = if earliest <= limit {
+                                    "feasible"
+                                } else {
+                                    "infeasible"
+                                };
+                                println!("Deadline {limit} {verdict}");
+                            }
+                            return Ok(());
                         }
                         if insert {
                             // Only the goal was requested, so done is its whole local closure.
