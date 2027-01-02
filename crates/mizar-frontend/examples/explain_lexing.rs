@@ -224,9 +224,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         }
     }
-    let direct_parents = |i: usize| {
+    let direct_parents = |i: usize, reject_recovered: bool| {
         let ast = parsed.ast.as_ref()?;
         let leaf = ast.node_view(*ast.token_nodes().get(i)?)?;
+        if reject_recovered && leaf.is_recovered() {
+            return None;
+        }
         let token = &tokens[i];
         (leaf.range() == token.span && leaf.as_token()?.text == token.text)
             .then(|| &parents[leaf.id().index()])
@@ -282,7 +285,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             emit!("  AST unavailable");
             return Ok(());
         };
-        let Some(owners) = direct_parents(i) else {
+        let Some(owners) = direct_parents(i, false) else {
             emit!("  parser token unavailable");
             return Ok(());
         };
@@ -341,7 +344,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok(())
     };
     const QUERIES: &str = "*, #INDEX, START..END, ?SOURCE, =SPELLING, @START..END, \
-                           parents@START..END or outermost@START..END#INDEX,...";
+                           parents@START..END, outermost@START..END#INDEX,... or \
+                           slices@START..END#INDEX,...";
     let show = |q: &str| -> Result<(), Box<dyn Error>> {
         if q == "*" {
             for i in 0..tokens.len() {
@@ -374,8 +378,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             for i in hits {
                 explain(i)?;
             }
-        } else if let Some((mode @ ("" | "parents" | "outermost"), at)) = q.split_once('@') {
-            let (at, requested) = if mode == "outermost" {
+        } else if let Some((mode @ ("" | "parents" | "outermost" | "slices"), at)) =
+            q.split_once('@')
+        {
+            let slices = mode == "slices";
+            let (at, requested) = if mode == "outermost" || slices {
                 let (at, indices) = at.split_once('#').ok_or("expected #INDEX,...")?;
                 (at, Some(indices))
             } else {
@@ -429,8 +436,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 // Order by source, but keep distinct nodes even when their spans coincide.
                 let mut selections = BTreeMap::new();
                 for (i, _) in visible {
-                    let owners = direct_parents(i);
+                    let owners = direct_parents(i, slices);
                     if requested.is_some() && owners.is_none_or(|nodes| nodes.is_empty()) {
+                        if slices {
+                            return Err(format!("missing or recovered edge for #{i}").into());
+                        }
                         let reason = match owners {
                             Some(_) => "no direct grammar parent",
                             None if parsed.ast.is_none() => "AST unavailable",
@@ -452,6 +462,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     for (parent, indices) in selections.into_values() {
                         let r = parent.range();
                         if parent.is_recovered() {
+                            if slices {
+                                return Err("cannot slice a recovered parent".into());
+                            }
                             for i in indices {
                                 let at = location(tokens[i].span)?;
                                 let node = parent.id().index();
@@ -459,23 +472,45 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                             continue;
                         }
-                        candidates.push((original(r.start, r.end)?, parent, indices));
+                        let bytes = original(r.start, r.end)?;
+                        // Disk loading strips a leading BOM and contracts CRLF inside ranges.
+                        if slices
+                            && (bytes.is_empty()
+                                || bytes.len() != r.end - r.start
+                                || text.get(r.start..r.end).is_none())
+                        {
+                            return Err("exact original parent bytes unavailable".into());
+                        }
+                        candidates.push((bytes, parent, indices));
                     }
                     // Compare overlapping pairs in source order. Equal spans can be distinct nodes.
                     let mut retained = vec![true; candidates.len()];
                     for (p, (a, _, _)) in candidates.iter().enumerate() {
                         for (k, (b, _, _)) in candidates.iter().enumerate().skip(p + 1) {
-                            if a == b {
+                            let nested = if a == b {
+                                if slices {
+                                    return Err("cannot slice equal parent spans".into());
+                                }
                                 emit!("same-span p{p} p{k}");
+                                continue;
                             } else if b.start >= a.end {
                                 break;
                             } else if b.end <= a.end {
-                                retained[k] = false;
+                                k
                             } else if a.start == b.start {
-                                retained[p] = false;
+                                p
                             } else {
+                                if slices {
+                                    return Err("cannot slice crossing parents".into());
+                                }
                                 emit!("crossing p{p} p{k}");
+                                continue;
+                            };
+                            // A second container would put overlapping inner slices in one unit.
+                            if slices && !retained[nested] {
+                                return Err("overlapping inner slices".into());
                             }
+                            retained[nested] = false;
                         }
                     }
                     emit!("units={}", retained.iter().filter(|&&keep| keep).count());
@@ -486,7 +521,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                         let r = parent.range();
                         let at = location(r)?;
                         let kind = parent.syntax_kind();
-                        emit!("unit p{k} {at} {kind:?} loaded={:?}", &text[r.start..r.end]);
+                        let unit = &text[r.start..r.end];
+                        emit!("unit p{k} {at} {kind:?} loaded={unit:?}");
+                        let mut pieces = Vec::new();
+                        let mut cursor = outer.start;
                         let first = candidates.partition_point(|(r, _, _)| r.start < outer.start);
                         for (p, (inner, child, indices)) in
                             candidates.iter().enumerate().skip(first)
@@ -497,10 +535,33 @@ fn main() -> Result<(), Box<dyn Error>> {
                             if inner.end > outer.end || (inner == outer && p != k) {
                                 continue;
                             }
+                            if slices && p != k {
+                                if cursor < inner.start {
+                                    pieces.push(("outer-exclusive", k, cursor, inner.start));
+                                }
+                                pieces.push(("inner", p, inner.start, inner.end));
+                                cursor = inner.end;
+                            }
                             let from = location(child.range())?;
                             for &i in indices {
                                 let TextRange { start, end } = ranges[i];
                                 emit!("  #{i} {start}..{end} parent=p{p} {from} -> p{k} {at}");
+                            }
+                        }
+                        if slices {
+                            if pieces.is_empty() {
+                                pieces.push(("separate", k, cursor, outer.end));
+                            } else if cursor < outer.end {
+                                pieces.push(("outer-exclusive", k, cursor, outer.end));
+                            }
+                            let mut joined = String::new();
+                            for (role, p, start, end) in pieces {
+                                let part = &unit[start - outer.start..end - outer.start];
+                                joined.push_str(part);
+                                emit!("  {role} p{p} {start}..{end} original={part:?}");
+                            }
+                            if joined != unit {
+                                return Err("slices do not reconstruct original parent".into());
                             }
                         }
                     }

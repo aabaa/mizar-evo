@@ -99,6 +99,27 @@ class Lexing(unittest.TestCase):
             '  #119 408..410 parent=p2 406..411 -> p2 406..411',
         ])
 
+    def test_operator_slices(self):
+        report = self.inspect("slices@222..226#119,84,88,84")
+        header, selection = report.split(
+            'selected "++" at 222..226 Infix(Left) precedence=80 module=sample.demo boundary=238\n')
+        self.assertNotRegex(header, r"(?m)^(parse|lex|preprocess) ")
+        self.assertEqual(selection.splitlines(), [
+            'duplicate #84',
+            'units=2',
+            'unit p1 305..314 InfixExpression loaded="a++~b!++c"',
+            '  #84 306..308 parent=p0 305..311 -> p1 305..314',
+            '  #88 311..313 parent=p1 305..314 -> p1 305..314',
+            '  inner p0 305..311 original="a++~b!"',
+            '  outer-exclusive p1 311..314 original="++c"',
+            'unit p2 406..411 InfixExpression loaded="b!++c"',
+            '  #119 408..410 parent=p2 406..411 -> p2 406..411',
+            '  separate p2 406..411 original="b!++c"',
+        ])
+        inner, exclusive, separate = re.findall(r'original="(.*)"', selection)
+        self.assertEqual((inner + exclusive).encode(), DEMO[305:314])
+        self.assertEqual(separate.encode(), DEMO[406:411])
+
     def test_original_bytes_and_inverse_after_file_changes(self):
         raw = b"\xef\xbb\xbf" + DEMO.replace(b"\n", b"\r\n")
         self.path.write_bytes(raw)
