@@ -70,6 +70,20 @@ class Lexing(unittest.TestCase):
         self.assertNotIn(selected, hidden)
         self.assertIn(default, hidden)
 
+    def test_operator_parent_selections(self):
+        report = self.inspect("parents@222..226")
+        header, selections = report.split("\nparents=3\n")
+        self.assertTrue(header.endswith(
+            'selected "++" at 222..226 Infix(Left) precedence=80 module=sample.demo boundary=238'))
+        self.assertEqual(selections.splitlines(), [
+            'parent 305..311 InfixExpression recovered=false loaded="a++~b!"',
+            '  #84 306..308',
+            'parent 305..314 InfixExpression recovered=false loaded="a++~b!++c"',
+            '  #88 311..313',
+            'parent 406..411 InfixExpression recovered=false loaded="b!++c"',
+            '  #119 408..410',
+        ])
+
     def test_original_bytes_and_inverse_after_file_changes(self):
         raw = b"\xef\xbb\xbf" + DEMO.replace(b"\n", b"\r\n")
         self.path.write_bytes(raw)
