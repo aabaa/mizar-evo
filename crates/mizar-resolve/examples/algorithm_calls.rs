@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE...]]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END]]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -17,6 +17,8 @@
 //! Preview offsets count UTF-8 bytes from the start of the unescaped preview.
 //! Append --cursor to trace preview bytes to absolute original bytes and back.
 //! Only character boundaries strictly inside an actual or retained gap qualify.
+//! Append --select START..END instead to trace one nonempty preview range.
+//! Its endpoints may lie on seams. Concatenate original slices in preview order.
 //! This only displays text, without editing, reparsing or checking meaning.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
@@ -36,11 +38,17 @@ fn span(range: &LoadedToOriginalRange) -> String {
     format!("{start}..{end} ({:?})", range.kind)
 }
 
+fn parse_range(range: &str) -> Result<(usize, usize), Box<dyn Error>> {
+    let (start, end) = range.split_once("..").ok_or("expected START..END")?;
+    Ok((start.parse()?, end.parse()?))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let adjacent = args.get(1).is_some_and(|flag| flag == "--adjacent");
     let mut selections = Vec::new();
     let mut swap = None;
+    let mut preview_selection = None;
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
         [root, byte]
@@ -50,20 +58,27 @@ fn main() -> Result<(), Box<dyn Error>> {
             (root, Some(byte.parse::<usize>()?), vec![], None)
         }
         [root, flag, range, i, j, rest @ ..] if flag == "--swap" => {
-            let cursors = match rest {
+            let cursors: &[String] = match rest {
                 [] => rest,
                 [option, bytes @ ..] if option == "--cursor" && !bytes.is_empty() => bytes,
-                _ => return Err("expected --cursor BYTE... after swap numbers".into()),
+                [option, selection] if option == "--select" => {
+                    preview_selection = Some(parse_range(selection)?);
+                    &[]
+                }
+                _ => {
+                    return Err(
+                        "expected --cursor BYTE... or --select START..END after swap numbers"
+                            .into(),
+                    );
+                }
             };
-            let (start, end) = range.split_once("..").ok_or("expected START..END")?;
-            selections.push((start.parse::<usize>()?, end.parse::<usize>()?));
+            selections.push(parse_range(range)?);
             swap = Some((i.parse::<usize>()?, j.parse::<usize>()?, cursors));
             (root, None, vec![], None)
         }
         [root, flag, ranges @ ..] if flag == "--select" && !ranges.is_empty() => {
             for range in ranges {
-                let (start, end) = range.split_once("..").ok_or("expected START..END")?;
-                selections.push((start.parse::<usize>()?, end.parse::<usize>()?));
+                selections.push(parse_range(range)?);
             }
             (root, None, vec![], None)
         }
@@ -84,7 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE...]]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END]]".into(),
             );
         }
     };
@@ -193,13 +208,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut append = |preview: &mut String, range: std::ops::Range<usize>, actual| {
                     let offset = preview.len();
                     preview.push_str(&original[range.clone()]);
-                    if !cursors.is_empty() {
+                    if !cursors.is_empty() || preview_selection.is_some() {
                         pieces.push((offset..preview.len(), range, actual));
                     }
                     offset
                 };
                 let mut cursor = callee.original.end;
-                preview.push_str(&original[start..cursor]);
+                if preview_selection.is_some() {
+                    append(&mut preview, start..cursor, None);
+                } else {
+                    preview.push_str(&original[start..cursor]);
+                }
                 for (slot, (from, arg)) in sources.into_iter().enumerate() {
                     let dest = actuals[slot].original;
                     append(&mut preview, cursor..dest.start, None);
@@ -219,6 +238,43 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 append(&mut preview, cursor..end, None);
                 println!("  preview {preview:?}");
+                if let Some((left, right)) = preview_selection {
+                    let selection = preview
+                        .get(left..right)
+                        .filter(|s| !s.is_empty())
+                        .ok_or("expected a nonempty UTF-8 range within the preview")?;
+                    let mut restored = String::with_capacity(selection.len());
+                    let mut fragments = Vec::new();
+                    for (dest, source, actual) in &pieces {
+                        let lo = left.max(dest.start);
+                        let hi = right.min(dest.end);
+                        if lo >= hi {
+                            continue;
+                        }
+                        let from = source.start + (lo - dest.start);
+                        let to = source.start + (hi - dest.start);
+                        let text = original.get(from..to).ok_or("invalid original fragment")?;
+                        restored.push_str(text);
+                        let role = match actual {
+                            Some(number) => format!("actual {number}"),
+                            None if source.end == callee.original.end => "prefix".to_owned(),
+                            None => "gap".to_owned(),
+                        };
+                        fragments.push(format!(
+                            "    preview {lo}..{hi} -> original {role} {from}..{to} {text:?}"
+                        ));
+                    }
+                    if restored != selection {
+                        return Err(
+                            "original fragments do not reconstruct preview selection".into()
+                        );
+                    }
+                    println!("  preview selection {left}..{right} {selection:?}");
+                    for fragment in fragments {
+                        println!("{fragment}");
+                    }
+                    println!("  original bytes in preview order {restored:?}");
+                }
                 for position in cursors {
                     let byte = position.parse::<usize>()?;
                     let Some((dest, source, actual)) = pieces.iter().find(|(dest, ..)| {
