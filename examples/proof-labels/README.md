@@ -147,3 +147,22 @@ For `Join`, start with `Base` and `Right`. Allowing only `Seed` at 4:24
 adds `Left`, but `Missing` at 6:31 still blocks `Join`. Allowing only
 `Missing` adds nothing. `Seed` still blocks `Left`, which in turn blocks
 `Join` through the citation at 6:18.
+
+## Find the minimum set of open citations for several goals
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --minimum-sites 4:3 6:3 5:3
+```
+
+Select local goals as for `--closed-subset`. Both `Left` and `Join` need
+the same external citation of `Seed` at 4:24 because `Join` cites `Left`
+at 6:18. Only `Join` needs unresolved `Missing` at 6:31. `Right` needs
+neither site.
+
+Keep the local citation graph fixed and allow each external or unresolved
+occurrence independently. Two citations with the same spelling still count
+separately. Withhold any listed site and its owner and all callers remain
+blocked, including the goals shown beside it. Allow them all and every
+reachable citation is local or allowed. This gives the unique minimum for
+closure. The query refuses other open sites, including ambiguous references.
+It leaves resolution unchanged and determines neither order nor provability.
