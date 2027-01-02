@@ -14,6 +14,9 @@
 //! Use --disjoint SHELL (e.g. --disjoint 8) to follow diagnostics sharing candidates
 //! from one conflict shell. Only selected declarations participate. Gaps show the extra
 //! original bytes a single continuous selection would include.
+//! Use --hide SHELL MARKER (e.g. --hide 8 Facet) to preview that selection in memory.
+//! Each marker has a byte range in the hidden source. Restore in original order, even
+//! when the marker also occurs in untouched text. Overlapping declarations are refused.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -76,19 +79,21 @@ enum Query {
     Split(TextRange),
     Closure(TextRange),
     Disjoint(usize),
+    Hide(usize, String),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL)"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER)"
                 .into(),
         );
     };
     let query = match offsets {
         [mode] if mode == "--queue" => Query::Queue,
         [mode, shell] if mode == "--disjoint" => Query::Disjoint(shell.parse()?),
+        [mode, shell, marker] if mode == "--hide" => Query::Hide(shell.parse()?, marker.clone()),
         [mode, rest @ ..] if mode == "--split" || mode == "--closure" => {
             let [start, end] = rest else {
                 return Err(format!("expected {mode} START END").into());
@@ -365,7 +370,10 @@ fn inspect(
                 }
                 continue;
             }
-            if matches!(query, Query::Others(_) | Query::Disjoint(_)) {
+            if matches!(
+                query,
+                Query::Others(_) | Query::Disjoint(_) | Query::Hide(..)
+            ) {
                 for id in candidates {
                     memberships.entry(id).or_default().push(diagnostic);
                 }
@@ -436,7 +444,7 @@ fn inspect(
                 range = next;
             }
         }
-        if let Query::Disjoint(shell) = query {
+        if let Query::Disjoint(shell) | Query::Hide(shell, _) = query {
             let mut seeds = memberships
                 .keys()
                 .copied()
@@ -470,6 +478,14 @@ fn inspect(
             }
             let mut selected = distinct.into_iter().collect::<Vec<_>>();
             selected.sort_by_key(|id| (rows[id].1.start, rows[id].1.end));
+            if let Query::Hide(_, marker) = query {
+                let ranges = selected.into_iter().map(|id| {
+                    let (p, bytes, _) = &rows[id];
+                    (p.shell().index(), *bytes)
+                });
+                report.push_str(&marker_preview(original, ranges, &marker)?);
+                return Ok(report);
+            }
             let mut end = rows[selected[0]].1.start;
             for id in selected {
                 let bytes = rows[id].1;
@@ -599,6 +615,77 @@ fn inspect(
         }
     }
     Ok(report)
+}
+
+fn marker_preview(
+    original: &str,
+    selected: impl Iterator<Item = (usize, TextRange)>,
+    marker: &str,
+) -> Result<String, Box<dyn Error>> {
+    if marker.is_empty() {
+        return Err("expected a nonempty marker".into());
+    }
+    let mut preview = String::new();
+    let mut positions = Vec::new();
+    let mut end = 0;
+    for (shell, bytes) in selected {
+        if bytes.start < end || bytes.is_empty() {
+            return Err("overlapping or empty declarations".into());
+        }
+        preview.push_str(&original[end..bytes.start]);
+        positions.push((shell, bytes, preview.len()));
+        preview.push_str(marker);
+        end = bytes.end;
+    }
+    preview.push_str(&original[end..]);
+    let mut report = format!("hidden={preview:?}\n");
+    let hidden_len = preview.len();
+    for (shell, bytes, pos) in positions {
+        // Earlier restorations shift this marker but leave its distance from EOF intact.
+        let start = preview.len() - (hidden_len - pos);
+        let text = &original[bytes.start..bytes.end];
+        preview.replace_range(start..start + marker.len(), text);
+        writeln!(
+            report,
+            "restore shell={shell} hidden={pos}..{} original={}..{} source={text:?}",
+            pos + marker.len(),
+            bytes.start,
+            bytes.end
+        )?;
+    }
+    if preview != original {
+        return Err("restored source differs from original".into());
+    }
+    writeln!(report, "restored={preview:?}")?;
+    Ok(report)
+}
+
+#[test]
+fn restores_by_position_across_identical_markers_and_untouched_text() {
+    let ranges = [
+        (1, TextRange::new(3, 4)),
+        (2, TextRange::new(7, 8)),
+        (3, TextRange::new(8, 9)),
+    ];
+    let report = marker_preview("◆a◆bc", ranges.into_iter(), "◆").unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "hidden=\"◆◆◆◆◆\"\n",
+            "restore shell=1 hidden=3..6 original=3..4 source=\"a\"\n",
+            "restore shell=2 hidden=9..12 original=7..8 source=\"b\"\n",
+            "restore shell=3 hidden=12..15 original=8..9 source=\"c\"\n",
+            "restored=\"◆a◆bc\"\n",
+        )
+    );
+}
+
+#[test]
+fn refuses_crossing_contained_or_equal_declarations() {
+    for (start, end) in [(2, 5), (1, 2), (0, 3)] {
+        let ranges = [(1, TextRange::new(0, 3)), (2, TextRange::new(start, end))];
+        assert!(marker_preview("abcde", ranges.into_iter(), "...").is_err());
+    }
 }
 
 #[test]
