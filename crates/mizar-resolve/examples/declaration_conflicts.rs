@@ -30,6 +30,9 @@
 //! for one plan (e.g. --budget 8 Facet 296 269 320 42 43 46 89). Take the most whole
 //! targets, cheapest first, breaking equal costs in source order. Ties list the entire
 //! group split by the cutoff. Deficits measure extra bytes needed for one more or all.
+//! Insert --mandatory ID before the budgets to reserve one target first (e.g.
+//! --budget 8 Facet 296 269 320 --mandatory 6 45 46 89). If it fits, maximize
+//! the number of extra targets as above. Otherwise report the missing bytes.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -100,14 +103,14 @@ enum Preview {
     Expand(usize),
     Extract(usize, TextRange),
     Plan(usize, Vec<TextRange>),
-    Budget(usize, TextRange, Vec<usize>),
+    Budget(usize, TextRange, Option<usize>, Vec<usize>),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...] | --budget SHELL MARKER BYTE START END BUDGET ...)"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...] | --budget SHELL MARKER BYTE START END [--mandatory ID] BUDGET ...)"
                 .into(),
         );
     };
@@ -148,12 +151,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             )
         }
         [mode, shell, marker, byte, start, end, budgets @ ..] if mode == "--budget" => {
+            let (mandatory, budgets) = match budgets {
+                [flag, id, rest @ ..] if flag == "--mandatory" => (Some(id.parse()?), rest),
+                _ => (None, budgets),
+            };
             Query::Preview(
                 shell.parse()?,
                 marker.clone(),
                 Preview::Budget(
                     byte.parse()?,
                     selection(start, end)?,
+                    mandatory,
                     budgets
                         .iter()
                         .map(|s| s.parse())
@@ -729,10 +737,10 @@ fn marker_preview(
                 return Err("expected at least one selection".into());
             }
             Preview::Plan(_, ranges) => (ranges, true),
-            Preview::Budget(_, _, budgets) if budgets.is_empty() => {
+            Preview::Budget(_, _, _, budgets) if budgets.is_empty() => {
                 return Err("expected at least one byte budget".into());
             }
-            Preview::Budget(_, range, _) => (std::slice::from_ref(range), true),
+            Preview::Budget(_, range, ..) => (std::slice::from_ref(range), true),
             _ => (&[], false),
         };
         for range in selections {
@@ -741,6 +749,7 @@ fn marker_preview(
             }
             let mut targets = Vec::new();
             let mut by_cost = BTreeMap::<usize, Vec<usize>>::new();
+            let mut mandatory_cost = 0;
             let (mut additional, mut included, mut gaps) = (0, 0, 0);
             if plan {
                 writeln!(report, "selection={}..{}", range.start, range.end)?;
@@ -788,8 +797,15 @@ fn marker_preview(
                     if start < end && plan {
                         targets.push(id);
                         additional += span.len();
-                        if matches!(mode, Preview::Budget(..)) {
-                            by_cost.entry(span.len()).or_default().push(id);
+                        if let Preview::Budget(_, _, mandatory, _) = &mode {
+                            if *mandatory == Some(id) {
+                                if mandatory_cost != 0 {
+                                    return Err("ambiguous mandatory target".into());
+                                }
+                                mandatory_cost = span.len();
+                            } else {
+                                by_cost.entry(span.len()).or_default().push(id);
+                            }
                         }
                         writeln!(
                             report,
@@ -820,11 +836,27 @@ fn marker_preview(
                     "targets={targets:?} additional={additional} included={included} gaps={gaps}"
                 )?;
             }
-            if let Preview::Budget(_, _, budgets) = &mode {
-                // Every target is worth one, so each cheapest prefix minimizes its byte cost.
+            if let Preview::Budget(_, _, mandatory, budgets) = &mode {
+                if let Some(id) = mandatory {
+                    if mandatory_cost == 0 {
+                        return Err("expected a mandatory target in the selection".into());
+                    }
+                    writeln!(report, "mandatory={id} cost={mandatory_cost}")?;
+                }
+                // After reserving the mandatory target, each cheapest prefix minimizes extra cost.
                 for &budget in budgets {
+                    let total_deficit = additional.saturating_sub(budget);
+                    if budget < mandatory_cost {
+                        writeln!(
+                            report,
+                            "budget={budget} infeasible mandatory_deficit={} total_deficit={total_deficit}",
+                            mandatory_cost - budget
+                        )?;
+                        continue;
+                    }
                     let mut selected = Vec::new();
-                    let mut added = 0;
+                    selected.extend(mandatory);
+                    let mut added = mandatory_cost;
                     let mut ties: &[usize] = &[];
                     let mut next_deficit = 0;
                     for (&cost, group) in &by_cost {
@@ -839,11 +871,14 @@ fn marker_preview(
                             break;
                         }
                     }
+                    write!(report, "budget={budget}")?;
+                    if mandatory.is_some() {
+                        write!(report, " extra_count={}", selected.len() - 1)?;
+                    }
                     writeln!(
                         report,
-                        "budget={budget} selected={selected:?} count={} added={added} ties={ties:?} next_deficit={next_deficit} total_deficit={}",
-                        selected.len(),
-                        additional.saturating_sub(budget)
+                        " selected={selected:?} count={} added={added} ties={ties:?} next_deficit={next_deficit} total_deficit={total_deficit}",
+                        selected.len()
                     )?;
                 }
             }
@@ -1016,7 +1051,7 @@ fn budgets_whole_targets_and_reports_cutoff_ties() {
         (3, TextRange::new(11, 13)),
     ];
     let compare = |start, end, budgets| {
-        let mode = Preview::Budget(4, TextRange::new(start, end), budgets);
+        let mode = Preview::Budget(4, TextRange::new(start, end), None, budgets);
         marker_preview("λλab◆éxy!", ranges.into_iter(), "◆", mode)
     };
     // In ◆ab◆◆◆! the second diamond is literal. Cut both outer markers.
@@ -1040,6 +1075,37 @@ fn budgets_whole_targets_and_reports_cutoff_ties() {
     ));
     assert!(compare(1, 13, vec![]).is_err());
     assert!(compare(6, 13, vec![8]).is_err());
+}
+
+#[test]
+fn reserves_mandatory_target_before_budgeting_extras() {
+    let ranges = [
+        (1, TextRange::new(0, 4)),
+        (2, TextRange::new(4, 6)),
+        (4, TextRange::new(9, 11)),
+        (3, TextRange::new(11, 13)),
+        (5, TextRange::new(13, 15)),
+    ];
+    let compare = |id, end, budgets| {
+        let mode = Preview::Budget(4, TextRange::new(1, end), Some(id), budgets);
+        marker_preview("λλab◆éxyzz!", ranges.into_iter(), "◆", mode)
+    };
+    // Clip the outer markers in ◆ab◆◆◆◆! and leave the literal diamond free.
+    let report = compare(1, 16, vec![3, 4, 9, 10]).unwrap();
+    assert!(report.ends_with(concat!(
+        "targets=[1, 4, 3, 5] additional=10 included=2 gaps=3\n",
+        "mandatory=1 cost=4\n",
+        "budget=3 infeasible mandatory_deficit=1 total_deficit=7\n",
+        "budget=4 extra_count=0 selected=[1] count=1 added=4 ties=[] next_deficit=2 total_deficit=6\n",
+        "budget=9 extra_count=2 selected=[1, 4, 3] count=3 added=8 ties=[4, 3, 5] next_deficit=1 total_deficit=1\n",
+        "budget=10 extra_count=3 selected=[1, 4, 3, 5] count=4 added=10 ties=[] next_deficit=0 total_deficit=0\n"
+    )));
+    assert!(compare(3, 16, vec![4]).unwrap().ends_with(
+        "budget=4 extra_count=1 selected=[3, 4] count=2 added=4 ties=[4, 5] next_deficit=2 total_deficit=6\n"
+    ));
+    assert!(compare(2, 16, vec![10]).is_err()); // already open
+    assert!(compare(5, 14, vec![10]).is_err()); // outside selection
+    assert!(compare(99, 16, vec![10]).is_err());
 }
 
 #[test]
