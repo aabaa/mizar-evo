@@ -174,3 +174,29 @@ Byte 40 in `west.miz` selects [34..73) and returns to `W.agrees(x,x)`
 [83..96) and `W.AgreeDef` [166..176) in `pages.miz`. The same byte in
 `east.miz` lies inside its `Stamp` [9..50). That lemma and the other
 `Stamp` in `west.miz` [81..122) have separate rows and occurrence numbers.
+
+## Review references from one declaration file
+
+Use `origin FILE` with a workspace-relative path to select every recorded
+site in the entry whose original declaration is in that file. Each line
+group gives the individual half-open disk ranges to select in the entry.
+Sites are grouped by their starting line. Rows marked `other file` give
+context on the same line and stay outside the selection. Builtins have
+no declaration file and are omitted.
+
+With the unchanged CRLF `folio` files above, run
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages origin src/west.miz
+```
+
+| Line in `pages.miz` | Select | Other file |
+| --- | --- | --- |
+| 3 | `W.agrees(x,x)` [83..96), `W.Stamp` [100..107), `W.Margin` [109..117) | |
+| 4 | `W.AgreeDef` [166..176) | `E.Stamp` [178..185) |
+
+Each `S` number identifies one resolved `SymbolId` in this run. The call
+and citation share one ID. The two recorded declarations named `Stamp`
+have distinct IDs. The report uses the current checked table only. It
+does not remove a file, resolve names again or assess possible replacements.
