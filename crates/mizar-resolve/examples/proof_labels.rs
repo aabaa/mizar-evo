@@ -60,12 +60,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-ready"
                 | "--reading-check"
                 | "--reading-repair"
+                | "--reading-layers"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let check = mode.as_deref() == Some("--reading-check");
-    let repair = mode.as_deref() == Some("--reading-repair");
+    let layers = mode.as_deref() == Some("--reading-layers");
+    let repair = layers || mode.as_deref() == Some("--reading-repair");
     if let Some(flag) = &mode
         && (check || repair)
         && args.len() < 2
@@ -557,6 +559,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             sites.sort_by_key(|(site, _)| site.start);
                         }
                         println!("Repaired reading plan for {}", show(declaration));
+                        let mut repaired = Vec::new();
                         for (index, step) in plan.into_iter().enumerate() {
                             let request = index + 1;
                             let mut stack = vec![(step, None, false)];
@@ -573,6 +576,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     continue;
                                 }
                                 done.insert(id);
+                                if layers {
+                                    repaired.push(id);
+                                }
                                 let label = show(range(id));
                                 if let Some(positions) = requested.get(&id) {
                                     let action = if reason.is_some() { "move" } else { "keep" };
@@ -588,6 +594,48 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     );
                                 }
                                 println!();
+                            }
+                        }
+                        if layers {
+                            let mut paths = BTreeMap::<_, (usize, Option<_>)>::new();
+                            let mut groups = BTreeMap::new();
+                            for id in repaired {
+                                // Repair emitted every prerequisite first. Keep the first tie.
+                                let mut layer = 1;
+                                let mut previous = None;
+                                for &(_, dep) in prerequisites.get(&id).into_iter().flatten() {
+                                    let candidate = paths[dep].0 + 1;
+                                    if candidate > layer {
+                                        layer = candidate;
+                                        previous = Some(dep);
+                                    }
+                                }
+                                paths.insert(id, (layer, previous));
+                                groups
+                                    .entry(layer)
+                                    .or_insert_with(Vec::new)
+                                    .push(show(range(id)));
+                            }
+                            println!("Earliest local reading layers");
+                            for (layer, steps) in groups {
+                                let note = if steps.len() > 1 {
+                                    " (read together)"
+                                } else {
+                                    ""
+                                };
+                                println!("  layer {layer}{note}: {}", steps.join(", "));
+                            }
+                            if done.contains(root.origin_path()) {
+                                let mut chain = Vec::new();
+                                let mut next = Some(root.origin_path());
+                                while let Some(id) = next {
+                                    chain.push(show(range(id)));
+                                    next = paths[id].1;
+                                }
+                                chain.reverse();
+                                println!("One longest local chain: {}", chain.join(" -> "));
+                            } else {
+                                println!("Target absent from repaired plan, no chain to target");
                             }
                         }
                         return Ok(());
