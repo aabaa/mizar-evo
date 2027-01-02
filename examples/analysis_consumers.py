@@ -84,6 +84,19 @@ single omission on the same shortest DAG. Dropping the cedar preference
 breaks the tie in favor of heath. One route remains optimal and heath
 becomes mandatory.
 
+Use --other-through or --other-avoid to compare a second preference setting.
+
+    python3 examples/analysis_consumers.py --shortest-preferred graph.json "$root" "$target" --through "$cedar" --other-through "$heath"
+
+Keys may recur across settings. At least one of the two preference sets
+must differ. The comparison object gives the second optimum and counts all
+routes optimal for both settings. shared_path is the first canonical such
+route, or null. If none exists, divergence follows the first common
+optimal step at each fork until the two sets of optimal next keys are
+disjoint. In the diamond the prefix has no edges and the choices at alder
+are cedar versus heath. --points and --removals still apply to the first
+setting.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -419,8 +432,19 @@ def shortest_via(filename, root, target, via):
     }
 
 
-def shortest_preferred(filename, root, target, through, avoid, *, points=False, removals=False):
+def shortest_preferred(filename, root, target, through, avoid, *, points=False, removals=False,
+                       other_through=(), other_avoid=()):
     keys = [root, target, *through, *avoid]
+    desired, avoided = set(through), set(avoid)
+    second = None
+    if other_through or other_avoid:
+        other_keys = [root, target, *other_through, *other_avoid]
+        if len(set(other_keys)) != len(other_keys):
+            raise ValueError("duplicate entry in second setting")
+        second = set(other_through), set(other_avoid)
+        if second == (desired, avoided):
+            raise ValueError("expected two distinct preference settings")
+        keys.extend(set(other_keys) - set(keys))
     report, _, order, _ = read_layer_graph(filename, keys)
     distance, steps = shortest_steps(report, order, target)
     if root not in distance:
@@ -432,16 +456,18 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
             active.update(steps[source])
 
     dag = {n: children for n, children in steps.items() if n in active and n != target}
-    totals = {target: 1}
-    for source, children in dag.items():
-        totals[source] = sum(totals[n] for n in children)
 
-    desired, avoided = set(through), set(avoid)
+    def suffix_counts(transitions, intersect=None):
+        counts = {target: 1}
+        for source, children in transitions.items():
+            if intersect is not None:
+                children = set(children).intersection(intersect[source])
+            counts[source] = sum(counts[n] for n in children)
+        return counts
 
-    def optimal(removed=None):
+    def optimal(desired, avoided, removed=None):
         # Minimize (violations, -hits) including the suffix's starting module.
         scores = {target: (0, 0)}
-        counts = {target: 1}
         onward = {}
         for source, children in dag.items():
             best = min(scores[n] for n in children)
@@ -451,8 +477,8 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
                 violations += source in avoided
                 negative_hits -= source in desired
             scores[source] = violations, negative_hits
-            counts[source] = sum(counts[n] for n in onward[source])
 
+        counts = suffix_counts(onward)
         path = []
         source = root
         while source != target:
@@ -471,7 +497,8 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
             visits = {n: prefixes[n] * counts[n] for n in active - {root, target}}
         return scores[root], counts[root], onward, path, visits
 
-    score, optimal_count, original, path, visits = optimal()
+    totals = suffix_counts(dag)
+    score, optimal_count, original, path, visits = optimal(desired, avoided)
     visited = {edge["to"] for edge in path}
     result = {
         "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
@@ -490,13 +517,9 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
         mandatory = {n for n in visits if visits[n] == optimal_count}
         result["removals"] = {}
         for key in sorted(desired | avoided):
-            _, count, onward, new_path, new_visits = optimal(key)
+            _, count, onward, new_path, new_visits = optimal(desired, avoided, key)
             new_mandatory = {n for n in new_visits if new_visits[n] == count}
-            # A shared route must follow a tied best transition in both DAGs at every step.
-            shared = {target: 1}
-            for source in dag:
-                common = set(original[source]).intersection(onward[source])
-                shared[source] = sum(shared[n] for n in common)
+            shared = suffix_counts(original, onward)
             result["removals"][key] = {
                 "condition": "through" if key in desired else "avoid",
                 "optimal_count": str(count), "shared_optimal_count": str(shared[root]),
@@ -504,6 +527,34 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
                 "became_mandatory": sorted(new_mandatory - mandatory),
                 "no_longer_mandatory": sorted(mandatory - new_mandatory),
             }
+    if second is not None:
+        score, count, other, other_path, _ = optimal(*second)
+        shared = suffix_counts(original, other)
+        compatible = shared[root] > 0
+        prefix = []
+        source = root
+        while source != target:
+            # A common step may lead to a later split with no shared completion.
+            allowed = set(other[source])
+            child = next(
+                (n for n in original[source] if n in allowed and (not compatible or shared[n])),
+                None,
+            )
+            if child is None:
+                break
+            prefix.append({"from": source, "to": child, "kinds": report["edges"][source][child]})
+            source = child
+        result["comparison"] = {
+            "through": sorted(second[0]), "avoid": sorted(second[1]),
+            "avoid_violations": score[0], "desired_hits": -score[1],
+            "optimal_count": str(count), "path": other_path,
+            "compatible": compatible, "shared_optimal_count": str(shared[root]),
+            "shared_path": prefix if compatible else None,
+            "divergence": None if compatible else {
+                "prefix": prefix, "at": source,
+                "first_next": original[source], "second_next": other[source],
+            },
+        }
     return result
 
 
@@ -801,6 +852,8 @@ if __name__ == "__main__":
             parser.add_argument("target")
             parser.add_argument("--through", nargs="+", action="extend", default=[])
             parser.add_argument("--avoid", nargs="+", action="extend", default=[])
+            parser.add_argument("--other-through", nargs="+", action="extend", default=[])
+            parser.add_argument("--other-avoid", nargs="+", action="extend", default=[])
             parser.add_argument(
                 "--points", action="store_true", help="count optimal routes per intermediate module"
             )
@@ -811,6 +864,7 @@ if __name__ == "__main__":
             result = shortest_preferred(
                 opts.report, opts.root, opts.target, opts.through, opts.avoid,
                 points=opts.points, removals=opts.removals,
+                other_through=opts.other_through, other_avoid=opts.other_avoid,
             )
             print(json.dumps(result, sort_keys=True, indent=2))
             sys.exit(0)
@@ -847,7 +901,8 @@ if __name__ == "__main__":
                      "--shortest-via REPORT ROOT TARGET VIA | "
                      "--shortest-waypoints REPORT ROOT TARGET FIRST SECOND | "
                      "--shortest-preferred REPORT ROOT TARGET [--through KEY ...] "
-                     "[--avoid KEY ...] [--points] [--removals] | "
+                     "[--avoid KEY ...] [--points] [--removals] "
+                     "[--other-through KEY ...] [--other-avoid KEY ...] | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
