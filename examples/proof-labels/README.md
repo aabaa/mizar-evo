@@ -112,3 +112,21 @@ The query checks the read set first, then removes that step and only
 its already-read dependents. Each dependent shows one shortest chain of
 explicit local citation sites back to the selection. This keeps the largest
 subset whose local prerequisites are still read. The file stays unchanged.
+
+## Check a proposed reading sequence
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-check 6:3 3:26 4:3 6:3
+```
+
+Select the goal first, then give one or more declaration positions in the
+order you plan to read them. The goal here is `Join`. In `Base` → `Left` →
+`Join`, the first break is step 3. The citation at 6:24 points to unread
+`Right` (5:3). Insert only `Right` before `Join`. Its prerequisite `Base`
+is already read. External `Seed` and unresolved `Missing` stay open.
+
+Partial plans are allowed. Each step must be the goal or one of its local
+prerequisites and may appear only once in the plan. A cycle prevents the
+check. At the first break, the query shows every direct citation to an
+unread step and suggests all missing local prerequisites once each, in
+dependency order. The query leaves the source and read state unchanged.
