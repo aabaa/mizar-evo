@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         At(usize),
         Boundaries(usize, usize),
         Excerpt(usize, usize),
-        Excerpts(usize, usize, usize, usize),
+        Excerpts(usize, usize, usize, usize, bool),
         Uses(&'a str, usize, usize),
         Switches(&'a str, usize, usize),
         Neighbors(usize, usize, usize),
@@ -32,15 +32,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         [root, flag, start, end] if flag == "--binding-excerpt" => {
             (root, Some(Query::Excerpt(start.parse()?, end.parse()?)))
         }
-        [root, flag, a, b, c, d] if flag == "--binding-excerpts" => (
-            root,
-            Some(Query::Excerpts(
-                a.parse()?,
-                b.parse()?,
-                c.parse()?,
-                d.parse()?,
-            )),
-        ),
+        [root, flag, a, b, c, d]
+            if flag == "--binding-excerpts" || flag == "--binding-appendix" =>
+        {
+            (
+                root,
+                Some(Query::Excerpts(
+                    a.parse()?,
+                    b.parse()?,
+                    c.parse()?,
+                    d.parse()?,
+                    flag == "--binding-appendix",
+                )),
+            )
+        }
         [root, flag, name, start, end] if flag == "--binding-uses" => {
             (root, Some(Query::Uses(name, start.parse()?, end.parse()?)))
         }
@@ -63,6 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
                         [--binding-at BYTE | --binding-boundaries START END | \
                         --binding-excerpt START END | --binding-excerpts START1 END1 START2 END2 | \
+                        --binding-appendix START1 END1 START2 END2 | \
                         --binding-uses NAME START END | --binding-neighbors BYTE START END | \
                         --binding-ranges BYTE START END | --binding-switches NAME START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
@@ -192,11 +198,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         | Query::Excerpts(start, end, ..) = query
         {
             let invalid = |a, b| b <= a || original.get(a..b).is_none();
-            if invalid(start, end) || matches!(query, Query::Excerpts(_, _, c, d) if invalid(c, d))
+            if invalid(start, end)
+                || matches!(query, Query::Excerpts(_, _, c, d, _) if invalid(c, d))
             {
                 return Err("expected a nonempty original UTF-8 range".into());
             }
-            if matches!(query, Query::Excerpts(_, _, c, d) if start < d && c < end) {
+            if matches!(query, Query::Excerpts(_, _, c, d, _) if start < d && c < end) {
                 return Err("expected disjoint original excerpts".into());
             }
             let count = checked.bindings().count();
@@ -223,7 +230,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Query::At(byte) => (byte, None, None),
             Query::Boundaries(start, end) => (start, Some(end), None),
             Query::Uses(name, start, end) => (start, Some(end), Some(name)),
-            Query::Excerpts(a, b, c, d) => {
+            Query::Excerpts(a, b, c, d, appendix) => {
                 println!(
                     "{display} first [{a}, {b}) second [{c}, {d}) (exact original bytes, no proof checked)"
                 );
@@ -234,20 +241,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .position(|&(start, end)| start <= r.start && r.end <= end)
                 };
                 let mut required = vec![[false; 2]; checked.bindings().count()];
-                for &(r, id, name, role, _) in &sites {
+                for &(r, id, name, role, origin) in &sites {
                     if role != "written use" {
                         continue;
                     }
                     if let Some(i) = side(r) {
                         required[id][i] = true;
-                        println!(
-                            "{} written use {} -> #{id} {name}",
-                            ["first", "second"][i],
-                            span(&r)
-                        );
-                    } else if excerpts
-                        .iter()
-                        .any(|&(start, end)| start < r.end && r.start < end)
+                        let label = ["first", "second"][i];
+                        if !appendix {
+                            println!("{label} written use {} -> #{id} {name}", span(&r));
+                        } else if side(origin).is_none() {
+                            println!("{label} written use {} -> appendix #{id}", span(&r));
+                        }
+                    } else if !appendix
+                        && excerpts
+                            .iter()
+                            .any(|&(start, end)| start < r.end && r.start < end)
                     {
                         println!("excluded partial #{id} {name} written use {}", span(&r));
                     }
@@ -263,17 +272,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                         [false, true] => "second only",
                         [false, false] => continue,
                     };
-                    let coverage = if let Some(i) = side(r) {
+                    let supplied = side(r);
+                    let coverage = if let Some(i) = supplied {
                         included += 1;
                         ["included in first", "included in second"][i]
                     } else {
                         missing += 1;
                         "missing from both, add"
                     };
-                    println!("{need} #{id} {name} declaration {coverage} {}", span(&r));
+                    if !appendix {
+                        println!("{need} #{id} {name} declaration {coverage} {}", span(&r));
+                    } else if supplied.is_none() {
+                        println!("appendix #{id} {} {}", span(&r), &original[r.start..r.end]);
+                    }
                 }
+                let action = if appendix { "in appendix" } else { "to add" };
                 println!(
-                    "{} required declarations, {included} included, {missing} to add",
+                    "{} required declarations, {included} included, {missing} {action}",
                     included + missing
                 );
                 return Ok(());

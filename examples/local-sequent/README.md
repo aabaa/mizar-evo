@@ -319,6 +319,32 @@ its declaration. If neither contains the whole declaration, add its exact
 range. Guards and partial uses contribute nothing. The query infers no
 scope, implicit references or semantic dependencies.
 
+## Share one declaration appendix
+
+Use `--binding-appendix` with the same two ranges to copy the missing
+declarations from [line 2](src/boxes.miz#L2). Each arrow links a whole
+written use to its appendix entry by binding ID.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-appendix 57 90 117 256
+```
+
+```text
+examples/local-sequent/src/boxes.miz first [57, 90) second [117, 256) (exact original bytes, no proof checked)
+first written use [57, 62) -> appendix #0
+first written use [66, 71) -> appendix #1
+second written use [135, 140) -> appendix #1
+appendix #0 [17, 22) Inner
+appendix #1 [24, 29) Outer
+6 required declarations, 4 included, 2 in appendix
+```
+
+Both excerpts point to the same `#1` entry. The appendix prints the original
+bytes of each missing identifier once in source order. A declaration fully
+contained in either excerpt stays out of the appendix, even when the other
+excerpt uses it. This view infers no implicit dependencies or scope and
+makes no claim that the excerpts compile.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
