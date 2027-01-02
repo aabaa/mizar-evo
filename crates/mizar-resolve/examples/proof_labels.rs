@@ -54,11 +54,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mode = args.next_if(|arg| {
         matches!(
             arg.as_str(),
-            "--shared" | "--reading-order" | "--reading-delta" | "--reading-ready"
+            "--shared"
+                | "--reading-order"
+                | "--reading-delta"
+                | "--reading-ready"
+                | "--reading-check"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
+    let check = mode.as_deref() == Some("--reading-check");
+    if check && args.len() < 2 {
+        return Err("expected --reading-check TARGET STEP [STEP ...]".into());
+    }
     if stages && args.len() == 0 {
         let usage = "--reading-ready TARGET [READ ...] [--then READ ...] [--undo READ]";
         return Err(format!("expected {usage}").into());
@@ -66,14 +74,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     if delta && args.len() != 2 {
         return Err("expected --reading-delta READ_LINE:COLUMN NEXT_LINE:COLUMN".into());
     }
+    let multi_step = delta || stages || check;
     if let Some(flag) = &mode
-        && !delta
-        && !stages
+        && !multi_step
         && args.len() != 1
     {
         return Err(format!("expected {flag} LINE:COLUMN").into());
     }
-    let reading_order = stages || delta || mode.as_deref() == Some("--reading-order");
+    let reading_order = multi_step || mode.as_deref() == Some("--reading-order");
     let path = Path::new(&file).canonicalize()?;
     let stem = path
         .file_stem()
@@ -274,7 +282,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let line = context(entry.site().range());
             println!("citation {}\n    {line}", citation(entry));
             let Some(label) = target(entry) else {
-                if delta || stages {
+                if multi_step {
                     return Err("select a resolved local proof step".into());
                 }
                 if reading_order {
@@ -290,7 +298,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             label
         } else {
-            if delta || stages {
+            if multi_step {
                 return Err(format!("{selection} outside collected labels and citations").into());
             }
             println!("{selection} outside collected labels and citations");
@@ -321,7 +329,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .then_some(key)
             };
             let Some(start) = unique_owner(root) else {
-                if reading_order && !delta && !stages {
+                if reading_order && !multi_step {
                     println!("  open {} (external or unknown owner)", show(declaration));
                     return Ok(());
                 }
@@ -508,6 +516,75 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 if order.len() != remaining.len() {
                     println!("  cycle in resolved citations, no reading order");
+                    return Ok(());
+                }
+                if check {
+                    let mut plan = Vec::new();
+                    let mut seen = BTreeSet::new();
+                    for mark in args {
+                        let selected = selected_at(&mark)?;
+                        let id = order
+                            .iter()
+                            .copied()
+                            .find(|&id| selected(range(id)))
+                            .ok_or_else(|| {
+                                format!("{mark} outside reachable local declarations")
+                            })?;
+                        if !seen.insert(id) {
+                            return Err(format!("duplicate step {}", show(range(id))).into());
+                        }
+                        plan.push(id);
+                    }
+                    let mut prerequisites = BTreeMap::new();
+                    for (&id, uses) in &cited_by {
+                        for &(caller, site) in uses {
+                            prerequisites
+                                .entry(caller)
+                                .or_insert_with(Vec::new)
+                                .push((site, id));
+                        }
+                    }
+                    let mut done = BTreeSet::new();
+                    for (index, step) in plan.into_iter().enumerate() {
+                        let mut unread = prerequisites
+                            .get(&step)
+                            .into_iter()
+                            .flatten()
+                            .filter(|(_, id)| !done.contains(id))
+                            .copied()
+                            .collect::<Vec<_>>();
+                        if unread.is_empty() {
+                            done.insert(step);
+                            continue;
+                        }
+                        println!("First break at step {}: {}", index + 1, show(range(step)));
+                        unread.sort_by_key(|(site, _)| site.start);
+                        let mut needed = BTreeSet::new();
+                        for (site, id) in unread {
+                            println!("  unread citation {} -> {}", show(site), show(range(id)));
+                            needed.insert(id);
+                        }
+                        // In reverse order each caller precedes all its prerequisites.
+                        for &id in order.iter().rev() {
+                            if needed.contains(&id) {
+                                for &(_, dep) in prerequisites.get(&id).into_iter().flatten() {
+                                    if !done.contains(&dep) {
+                                        needed.insert(dep);
+                                    }
+                                }
+                            }
+                        }
+                        for id in order {
+                            if needed.contains(&id) {
+                                println!("  insert {}", show(range(id)));
+                            }
+                        }
+                        return Ok(());
+                    }
+                    println!(
+                        "All {} proposed steps respect local citation order",
+                        done.len()
+                    );
                     return Ok(());
                 }
                 for uses in cited_by.values_mut() {
