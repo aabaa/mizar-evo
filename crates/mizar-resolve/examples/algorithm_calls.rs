@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END]]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END...]]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -21,7 +21,10 @@
 //! Concatenate original slices in preview order. With --original START..END,
 //! trace a nonempty absolute original range within the application instead.
 //! Read the numbered preview fragments in the reported original order.
-//! Both range forms allow endpoints on seams.
+//! Use --enclose START..END... to also show the smallest continuous preview
+//! covering each original selection. Numbered fragments are in display order.
+//! Extra rows identify unselected source inside the span. Equal bytes can
+//! still come from reordered fragments. Range endpoints may lie on seams.
 //! This only displays text, without editing, reparsing or checking meaning.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
@@ -51,7 +54,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let adjacent = args.get(1).is_some_and(|flag| flag == "--adjacent");
     let mut selections = Vec::new();
     let mut swap = None;
-    let mut swap_selection = None;
+    let mut swap_selections = Vec::new();
+    let mut enclose = false;
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
         [root, byte]
@@ -65,12 +69,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                 [] => rest,
                 [option, bytes @ ..] if option == "--cursor" && !bytes.is_empty() => bytes,
                 [option, selection] if matches!(option.as_str(), "--select" | "--original") => {
-                    swap_selection = Some((option == "--original", parse_range(selection)?));
+                    swap_selections.push((option == "--original", parse_range(selection)?));
+                    &[]
+                }
+                [option, ranges @ ..] if option == "--enclose" && !ranges.is_empty() => {
+                    enclose = true;
+                    for range in ranges {
+                        swap_selections.push((true, parse_range(range)?));
+                    }
                     &[]
                 }
                 _ => {
                     return Err(
-                        "expected --cursor BYTE..., --select START..END or --original START..END after swap numbers"
+                        "expected --cursor BYTE..., --select START..END, --original START..END or --enclose START..END... after swap numbers"
                             .into(),
                     );
                 }
@@ -102,7 +113,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END]]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END...]]".into(),
             );
         }
     };
@@ -211,13 +222,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut append = |preview: &mut String, range: std::ops::Range<usize>, actual| {
                     let offset = preview.len();
                     preview.push_str(&original[range.clone()]);
-                    if !cursors.is_empty() || swap_selection.is_some() {
+                    if !cursors.is_empty() || !swap_selections.is_empty() {
                         pieces.push((offset..preview.len(), range, actual));
                     }
                     offset
                 };
                 let mut cursor = callee.original.end;
-                if swap_selection.is_some() {
+                if !swap_selections.is_empty() {
                     append(&mut preview, start..cursor, None);
                 } else {
                     preview.push_str(&original[start..cursor]);
@@ -241,7 +252,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 append(&mut preview, cursor..end, None);
                 println!("  preview {preview:?}");
-                if let Some((from_original, (left, right))) = swap_selection {
+                for &(from_original, (left, right)) in &swap_selections {
                     let (input_name, input_text, output_name, output_text) = if from_original {
                         if left < start || right > end {
                             return Err(
@@ -259,6 +270,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             format!("expected a nonempty UTF-8 range within the {input_name}")
                         })?;
                     let mut fragments = Vec::new();
+                    let mut cover = preview.len()..0;
                     for (dest, source, actual) in &pieces {
                         let (input, output) = if from_original {
                             (source, dest)
@@ -281,6 +293,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                             None => "gap".to_owned(),
                         };
                         let line = if from_original {
+                            cover.start = cover.start.min(from);
+                            cover.end = to;
                             let number = fragments.len() + 1;
                             format!(
                                 "    #{number} preview {from}..{to} <- original {role} {lo}..{hi} {text:?}"
@@ -315,6 +329,50 @@ fn main() -> Result<(), Box<dyn Error>> {
                         println!("  original read order {order:?}");
                     }
                     println!("  {output_name} bytes in {input_name} order {restored:?}");
+                    if enclose {
+                        let copy = &preview[cover.clone()];
+                        let extra = copy.len() - selection.len();
+                        let status = if extra != 0 {
+                            "includes extra source"
+                        } else if order.is_sorted() {
+                            "exact in original order"
+                        } else {
+                            "reordered without extra source"
+                        };
+                        println!("  minimum preview {cover:?} {copy:?}");
+                        println!(
+                            "  continuous copy {status}, {extra} extra bytes, bytes match original = {}",
+                            copy == selection
+                        );
+                        if extra == 0 {
+                            continue;
+                        }
+                        // Clip each copied piece to the cover, then subtract the selection.
+                        for (dest, source, actual) in &pieces {
+                            let from = dest.start.max(cover.start);
+                            let to = dest.end.min(cover.end);
+                            if from >= to {
+                                continue;
+                            }
+                            let lo = source.start + (from - dest.start);
+                            let hi = source.start + (to - dest.start);
+                            for (first, last) in [(lo, hi.min(left)), (lo.max(right), hi)] {
+                                if first >= last {
+                                    continue;
+                                }
+                                let offset = from + (first - lo);
+                                let limit = from + (last - lo);
+                                let role = match actual {
+                                    Some(n) => format!("actual {n}"),
+                                    None => "gap".to_owned(),
+                                };
+                                println!(
+                                    "    extra preview {offset}..{limit} <- original {role} {first}..{last} {:?}",
+                                    &original[first..last]
+                                );
+                            }
+                        }
+                    }
                 }
                 for position in cursors {
                     let byte = position.parse::<usize>()?;
