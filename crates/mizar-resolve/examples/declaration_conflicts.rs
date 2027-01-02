@@ -11,6 +11,9 @@
 //! Use --closure START END (e.g. --closure 229 358) to grow the selection until every
 //! diagnostic with a fully enclosed candidate has all its candidates enclosed. Each step
 //! lists the triggering declarations, required peers and newly enclosed candidates.
+//! Use --disjoint SHELL (e.g. --disjoint 8) to follow diagnostics sharing candidates
+//! from one conflict shell. Only selected declarations participate. Gaps show the extra
+//! original bytes a single continuous selection would include.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -72,18 +75,20 @@ enum Query {
     Queue,
     Split(TextRange),
     Closure(TextRange),
+    Disjoint(usize),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END)"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL)"
                 .into(),
         );
     };
     let query = match offsets {
         [mode] if mode == "--queue" => Query::Queue,
+        [mode, shell] if mode == "--disjoint" => Query::Disjoint(shell.parse()?),
         [mode, rest @ ..] if mode == "--split" || mode == "--closure" => {
             let [start, end] = rest else {
                 return Err(format!("expected {mode} START END").into());
@@ -360,7 +365,7 @@ fn inspect(
                 }
                 continue;
             }
-            if matches!(query, Query::Others(_)) {
+            if matches!(query, Query::Others(_) | Query::Disjoint(_)) {
                 for id in candidates {
                     memberships.entry(id).or_default().push(diagnostic);
                 }
@@ -430,6 +435,56 @@ fn inspect(
                 }
                 range = next;
             }
+        }
+        if let Query::Disjoint(shell) = query {
+            let mut seeds = memberships
+                .keys()
+                .copied()
+                .filter(|id| rows[id].0.shell().index() == shell);
+            let (Some(seed), None) = (seeds.next(), seeds.next()) else {
+                return Err("expected one conflict candidate for SHELL".into());
+            };
+            // Traverse symbol memberships before considering any source intervals.
+            let mut pending = vec![seed];
+            while let Some(id) = pending.pop() {
+                if !distinct.insert(id) {
+                    continue;
+                }
+                for diagnostic in &memberships[id] {
+                    if !diagnostics.remove(&diagnostic.id()) {
+                        continue;
+                    }
+                    write!(
+                        report,
+                        "diagnostic={} {:?} via shell={} candidates=",
+                        diagnostic.id().index(),
+                        diagnostic.class(),
+                        rows[id].0.shell().index()
+                    )?;
+                    for peer in diagnostic.candidates() {
+                        write!(report, " {}", rows[peer].0.shell().index())?;
+                        pending.push(peer);
+                    }
+                    writeln!(report)?;
+                }
+            }
+            let mut selected = distinct.into_iter().collect::<Vec<_>>();
+            selected.sort_by_key(|id| (rows[id].1.start, rows[id].1.end));
+            let mut end = rows[selected[0]].1.start;
+            for id in selected {
+                let bytes = rows[id].1;
+                if end < bytes.start {
+                    writeln!(
+                        report,
+                        "  gap bytes={end}..{} source={:?}",
+                        bytes.start,
+                        &original[end..bytes.start]
+                    )?;
+                }
+                write_shell(&mut report, "selected", id)?;
+                end = end.max(bytes.end);
+            }
+            return Ok(report);
         }
         if let Query::Others(offsets) = &query {
             for offset in offsets {
