@@ -61,13 +61,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-check"
                 | "--reading-repair"
                 | "--reading-insert"
+                | "--reading-deadline"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let check = mode.as_deref() == Some("--reading-check");
     let repair = mode.as_deref() == Some("--reading-repair");
-    let insert = mode.as_deref() == Some("--reading-insert");
+    let mut deadlines = Vec::new();
+    if mode.as_deref() == Some("--reading-deadline") {
+        let usage = "expected --reading-deadline LIMIT[,LIMIT...] GOAL STEP [STEP ...]";
+        if args.len() < 3 {
+            return Err(usage.into());
+        }
+        for limit in args.next().ok_or(usage)?.split(',') {
+            deadlines.push(limit.parse::<std::num::NonZeroUsize>()?.get());
+        }
+    }
+    let insert = !deadlines.is_empty() || mode.as_deref() == Some("--reading-insert");
     if let Some(flag) = &mode
         && (check || repair || insert)
         && args.len() < 2
@@ -672,6 +683,32 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     "insert"
                                 };
                                 println!("  {} {action} {}", i + 1, show(range(id)));
+                            }
+                            if !deadlines.is_empty() {
+                                if earliest > gap {
+                                    println!("Earliest contiguous insertion starts at {}", gap + 1);
+                                }
+                                if let Some(sites) = prerequisites.get(root.origin_path()) {
+                                    for &(site, _) in sites {
+                                        println!("  goal cites {}", show(site));
+                                    }
+                                }
+                                let required = done.len();
+                                println!(
+                                    "{required} required local steps including the goal, {} extra from existing order",
+                                    earliest - required
+                                );
+                                for limit in deadlines {
+                                    let verdict = if earliest <= limit {
+                                        "feasible, no existing step needs to move"
+                                    } else if limit < required {
+                                        "infeasible, required steps alone exceed the deadline even with moves"
+                                    } else {
+                                        "infeasible in existing order, would require moving existing steps"
+                                    };
+                                    let excess = earliest.saturating_sub(limit);
+                                    println!("Deadline {limit} {verdict} (excess {excess})");
+                                }
                             }
                         }
                         return Ok(());

@@ -171,3 +171,24 @@ All steps must belong to the same theorem. The query checks local citation
 order and uniqueness before and after insertion. It preserves the order of
 existing steps and refuses a broken plan. Use `--reading-repair` to reorder
 requests. A local citation cycle withholds the plan.
+
+## Check a reading deadline
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-deadline 3,4 6:3 3:26 4:3
+```
+
+Give one or more comma-separated deadlines before the goal and existing
+steps. Each deadline is the last acceptable position of the goal, counting
+from 1 in the extended plan. The query keeps the existing relative order
+and checks all deadlines against the same insertion.
+
+Here the earliest single insertion of `Right` → `Join` starts at step 3,
+after `Base` → `Left`. Step 3 is one step too early for `Join`. It cites
+`Left` at 6:18 and `Right` at 6:24, and both cite `Base`. Even placing
+`Right` before `Left` leaves `Join` fourth. Step 4 is feasible without
+moving either existing step.
+
+If the required local steps fit but the existing order puts other steps
+ahead of the goal, the report flags when meeting the deadline would require
+reordering. It leaves the plan in order and makes no estimate of reading time.
