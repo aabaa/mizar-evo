@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         At(usize),
         Boundaries(usize, usize),
         Uses(&'a str, usize, usize),
+        Switches(&'a str, usize, usize),
         Neighbors(usize, usize, usize),
         Ranges(usize, usize, usize),
         Selection(&'a str, &'a [String]),
@@ -29,6 +30,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         [root, flag, name, start, end] if flag == "--binding-uses" => {
             (root, Some(Query::Uses(name, start.parse()?, end.parse()?)))
         }
+        [root, flag, name, start, end] if flag == "--binding-switches" => (
+            root,
+            Some(Query::Switches(name, start.parse()?, end.parse()?)),
+        ),
         [root, flag, byte, start, end] if flag == "--binding-neighbors" => {
             let query = Query::Neighbors(byte.parse()?, start.parse()?, end.parse()?);
             (root, Some(query))
@@ -44,7 +49,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
                         [--binding-at BYTE | --binding-boundaries START END | \
                         --binding-uses NAME START END | --binding-neighbors BYTE START END | \
-                        --binding-ranges BYTE START END | \
+                        --binding-ranges BYTE START END | --binding-switches NAME START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
                 .into());
         }
@@ -141,7 +146,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut sites = Vec::new();
         let mut guards = Vec::new();
         let ranges = matches!(query, Query::Ranges(..));
-        if ranges || matches!(query, Query::Selection(..) | Query::Neighbors(..)) {
+        if ranges
+            || matches!(
+                query,
+                Query::Selection(..) | Query::Neighbors(..) | Query::Switches(..)
+            )
+        {
             for (id, name, _, binder) in checked.bindings() {
                 let origin = project(binder)?;
                 sites.push((origin, id, name, "declaration", origin));
@@ -162,6 +172,71 @@ fn main() -> Result<(), Box<dyn Error>> {
             Query::At(byte) => (byte, None, None),
             Query::Boundaries(start, end) => (start, Some(end), None),
             Query::Uses(name, start, end) => (start, Some(end), Some(name)),
+            Query::Switches(name, start, end) => {
+                if end <= start || original.get(start..end).is_none() {
+                    return Err("expected a nonempty original UTF-8 range".into());
+                }
+                let count = checked.bindings().count();
+                if checked.terms().any(|(_, _, id)| id >= count) {
+                    return Err("missing declaration for recorded term".into());
+                }
+                sites.retain(|&(_, _, spelling, ..)| spelling == name);
+                if sites
+                    .iter()
+                    .any(|(r, ..)| r.start == r.end || &original[r.start..r.end] != name)
+                {
+                    return Err("missing exact spelling at recorded site".into());
+                }
+                if sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
+                    return Err("ambiguous overlapping sites for this spelling".into());
+                }
+                println!("{display} [{start}, {end}) (exact original bytes, no proof checked)");
+                let mut previous: Option<usize> = None;
+                let mut switched = false;
+                for (i, &(r, id, _, role, origin)) in sites.iter().enumerate() {
+                    if r.end <= start || end <= r.start {
+                        continue;
+                    }
+                    if r.start < start || end < r.end {
+                        println!("excluded partial #{id} {name} {role} {}", span(&r));
+                        previous = None;
+                        continue;
+                    }
+                    if role != "written use" {
+                        continue;
+                    }
+                    println!(
+                        "written use {} -> #{id} {name} declared at {}",
+                        span(&r),
+                        span(&origin)
+                    );
+                    // Advance even on the same ID so the next pair is consecutive.
+                    let Some(j) = previous.replace(i) else {
+                        continue;
+                    };
+                    let (left, from, ..) = sites[j];
+                    if from == id {
+                        continue;
+                    }
+                    switched = true;
+                    println!("switch #{from} {} -> #{id} {}", span(&left), span(&r));
+                    for (between, binding, ..) in &sites[j + 1..i] {
+                        println!(
+                            "  intervening declaration #{binding} {name} {}",
+                            span(between)
+                        );
+                    }
+                }
+                for (id, spelling, r) in guards {
+                    if spelling == name && r.start < end && start < r.end {
+                        println!("excluded guard #{id} {name} {}", span(&r));
+                    }
+                }
+                if !switched {
+                    println!("no recorded binding switch for {name} in selection");
+                }
+                return Ok(());
+            }
             Query::Neighbors(byte, start, end) | Query::Ranges(byte, start, end) => {
                 if byte >= original.len() || !original.is_char_boundary(byte) {
                     return Err("expected a UTF-8 character start in the original file".into());
