@@ -411,6 +411,41 @@ The use at `[115, 120)` belongs to the definition's `#0 Inner`, so the
 reader still needs that declaration. Sending the second excerpt first costs
 four bytes for `item` because its declaration arrives in the later body.
 
+## Which order fits both delivery budgets?
+
+Give `--binding-budgets` the same two ranges and one or more
+`INITIAL/FOLLOWUP` pairs in bytes. Each limit applies to the appendix
+for that delivery. Unused bytes do not carry over.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-budgets 60 90 107 256 5/5 14/0 5/0
+```
+
+The query prints the delivery details above, then compares both orders
+for each pair. A deficit is the number of extra bytes that delivery needs.
+Only orders with two zero deficits compete for the lowest total. Ties
+show both orders.
+
+```text
+appendix budgets 5/5 bytes
+first then second feasible, initial deficit 0, follow-up deficit 0
+second then first infeasible, initial deficit 9, follow-up deficit 0
+minimum total 10 bytes (first then second)
+appendix budgets 14/0 bytes
+first then second infeasible, initial deficit 0, follow-up deficit 5
+second then first feasible, initial deficit 0, follow-up deficit 0
+minimum total 14 bytes (second then first)
+appendix budgets 5/0 bytes
+first then second infeasible, initial deficit 0, follow-up deficit 5
+second then first infeasible, initial deficit 9, follow-up deficit 0
+no feasible order
+```
+
+With `14/0`, sending the first excerpt first would reuse the complete
+`#2 item` declaration at `[86, 90)` from [line 4](src/boxes.miz#L4).
+It still needs five follow-up bytes for `#0 Inner`. Only the reverse
+order sends everything needed up front.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
