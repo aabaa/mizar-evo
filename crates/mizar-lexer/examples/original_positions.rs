@@ -24,6 +24,10 @@
 //! selection. Even 54 and 55 split #13. Cuts 57 through 61 separate it
 //! from #14. Separator anchors or missing projections prevent a decision.
 //! This check makes no claim about edit safety.
+//! Use `--expand-tokens 54 55` to move each endpoint outward to the nearest
+//! UTF-8 boundary that keeps every raw token together. Even this hole
+//! expands to 52..57 because #13 has a CRLF on each side. With `54 63`,
+//! #13 forces the left end to 52 and #14 forces the right end to 65.
 //!
 //! With `--at`, the cursor selects a single point.
 //! Both sides of a seam qualify. A hit shows the entire projection, including
@@ -46,9 +50,10 @@ use std::{
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --close-disjoint START END START END | --interference START END START END]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --expand-tokens START END | --close-disjoint START END START END | --interference START END START END]";
     let interference = args.get(1).is_some_and(|flag| flag == "--interference");
     let split = args.get(1).is_some_and(|flag| flag == "--split-tokens");
+    let expand = args.get(1).is_some_and(|flag| flag == "--expand-tokens");
     let offset = |byte: &std::ffi::OsString| {
         byte.to_str()
             .and_then(|s| s.parse::<usize>().ok())
@@ -63,7 +68,9 @@ fn main() -> Result<(), String> {
             bytes.iter().map(offset).collect::<Result<Vec<_>, _>>()?,
             None,
         ),
-        [path, flag, start, end] if flag == "--select" || flag == "--close-tokens" || split => {
+        [path, flag, start, end]
+            if flag == "--select" || flag == "--close-tokens" || split || expand =>
+        {
             let (start, end) = (offset(start)?, offset(end)?);
             if start >= end {
                 return Err("selection requires START < END".into());
@@ -73,7 +80,7 @@ fn main() -> Result<(), String> {
                 path,
                 None,
                 vec![],
-                Some((range, flag == "--close-tokens" || split, None)),
+                Some((range, flag == "--close-tokens" || split || expand, None)),
             )
         }
         [path, flag, a, b, c, d] if flag == "--close-disjoint" || interference => {
@@ -130,7 +137,7 @@ fn main() -> Result<(), String> {
                     if loaded.text[anchor.start..anchor.end]
                         != pre.lexical_text[lexical.start..lexical.end]
                     {
-                        if (interference || split)
+                        if (interference || split || expand)
                             && let Some((left, _, right)) = selection
                         {
                             let span = project(anchor).ok_or("unprojectable anchor")?;
@@ -192,6 +199,9 @@ fn main() -> Result<(), String> {
             }
         };
         if let Some((requested, close, second)) = selection {
+            if expand && original.get(requested.start..requested.end).is_none() {
+                return Err("selection endpoints must be UTF-8 boundaries".into());
+            }
             println!("selection original={}", location(requested));
             let mut selection = requested;
             let mut triggers = BTreeMap::new();
@@ -199,13 +209,23 @@ fn main() -> Result<(), String> {
                 loop {
                     let before = selection;
                     for parts in fragments.chunk_by(|a, b| a.token == b.token) {
-                        let Some(hit) = parts.iter().find(|p| {
-                            overlaps(p.original, before)
-                                || second.is_some_and(|r| overlaps(p.original, r))
-                        }) else {
+                        // A cut can split a token even between its direct pieces.
+                        // Only endpoint expansion treats the whole span as a hit.
+                        let hit = if expand {
+                            let span = SourceRange::new(
+                                parts[0].original.start,
+                                parts[parts.len() - 1].original.end,
+                            );
+                            overlaps(span, before).then_some(span)
+                        } else {
+                            parts.iter().map(|p| p.original).find(|&span| {
+                                overlaps(span, before) || second.is_some_and(|r| overlaps(span, r))
+                            })
+                        };
+                        let Some(hit) = hit else {
                             continue;
                         };
-                        let id = hit.token;
+                        let id = parts[0].token;
                         // The producer partitions lexical bytes. An omitted separator
                         // has no direct spelling and cannot complete a touched token.
                         let direct_len: usize = parts.iter().map(|p| p.lexical.len()).sum();
@@ -214,7 +234,7 @@ fn main() -> Result<(), String> {
                         {
                             return Err(format!("incomplete direct projection for token #{id}"));
                         }
-                        triggers.entry(id).or_insert((hit.original, parts));
+                        triggers.entry(id).or_insert((hit, parts));
                         // Direct pieces partition the surviving original bytes.
                         // Adding siblings cannot touch another token unless we
                         // also fill the gaps, as the continuous mode does.
@@ -226,9 +246,28 @@ fn main() -> Result<(), String> {
                             selection.end = selection.end.max(part.original.end);
                         }
                     }
-                    if selection == before {
+                    // Ordered token spans cannot interleave, so their outer
+                    // edges are already valid cuts after one expansion pass.
+                    if expand || selection == before {
                         break;
                     }
+                }
+                if expand {
+                    println!("expanded original={}", location(selection));
+                    for (side, cut, added) in [
+                        ("left", requested.start, requested.start - selection.start),
+                        ("right", requested.end, selection.end - requested.end),
+                    ] {
+                        let reason = triggers
+                            .iter()
+                            .find(|(_, (span, _))| span.start < cut && cut < span.end);
+                        if let Some((id, _)) = reason {
+                            println!("{side} added-bytes={added} token=#{id}");
+                        } else {
+                            println!("{side} added-bytes={added} token=none");
+                        }
+                    }
+                    return Ok(());
                 }
                 if split {
                     let text = original
