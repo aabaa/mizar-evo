@@ -234,6 +234,47 @@ A partial site breaks the sequence. Overlapping same-name sites or missing
 declaration or projection data stop the query. The switch identifies a
 change in the recorded binding ID without inferring where either scope ends.
 
+## How far back must an excerpt start to include its declarations?
+
+Select original bytes from the second `Inner` use in the definition through
+part of the final `Inner` in the theorem. Each complete use points to its
+own declaration, even when two declarations share a spelling.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-excerpt 115 256
+```
+
+```text
+examples/local-sequent/src/boxes.miz [115, 256) (exact original bytes, no proof checked)
+written use [115, 120) -> #0 Inner declaration [17, 22) outside
+written use [127, 131) -> #2 item declaration [86, 90) outside
+written use [135, 140) -> #1 Outer declaration [24, 29) outside
+written use [211, 217) -> #4 Middle declaration [182, 188) inside
+written use [221, 226) -> #5 Outer declaration [190, 195) inside
+written use [229, 234) -> #3 Inner declaration [175, 180) inside
+written use [238, 244) -> #4 Middle declaration [182, 188) inside
+excluded partial #3 Inner written use [253, 258)
+minimal extension [17, 256)
+added declaration [17, 22) of required binding #0 Inner
+added declaration [24, 29) of required binding #1 Outer
+added written use [57, 62) of required binding #0 Inner
+added written use [66, 71) of required binding #1 Outer
+added declaration [86, 90) of required binding #2 item
+added written use [107, 111) of required binding #2 item
+```
+
+Starting at byte 17 brings in `#0 Inner` and also covers `#1 Outer` and
+`#2 item`. All three are required here. For just the use at `[115, 120)`,
+the same start would bring in `#1` and `#2` as other bindings.
+
+`--binding-excerpt START END` keeps the whole nonempty UTF-8 byte range
+and extends it only as far as needed to cover each required declaration
+in full. A cut declaration counts as outside. Added rows show newly
+covered whole sites in source order. Only complete written uses in the
+original excerpt determine which IDs are required. Guards and implicit
+references are excluded. The reader rejects missing or overlapping site
+data and makes no inference about scope.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.

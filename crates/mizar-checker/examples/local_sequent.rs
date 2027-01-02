@@ -13,6 +13,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     enum Query<'a> {
         At(usize),
         Boundaries(usize, usize),
+        Excerpt(usize, usize),
         Uses(&'a str, usize, usize),
         Switches(&'a str, usize, usize),
         Neighbors(usize, usize, usize),
@@ -26,6 +27,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         [root, flag, byte] if flag == "--binding-at" => (root, Some(Query::At(byte.parse()?))),
         [root, flag, start, end] if flag == "--binding-boundaries" => {
             (root, Some(Query::Boundaries(start.parse()?, end.parse()?)))
+        }
+        [root, flag, start, end] if flag == "--binding-excerpt" => {
+            (root, Some(Query::Excerpt(start.parse()?, end.parse()?)))
         }
         [root, flag, name, start, end] if flag == "--binding-uses" => {
             (root, Some(Query::Uses(name, start.parse()?, end.parse()?)))
@@ -48,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
                         [--binding-at BYTE | --binding-boundaries START END | \
+                        --binding-excerpt START END | \
                         --binding-uses NAME START END | --binding-neighbors BYTE START END | \
                         --binding-ranges BYTE START END | --binding-switches NAME START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
@@ -149,7 +154,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         if ranges
             || matches!(
                 query,
-                Query::Selection(..) | Query::Neighbors(..) | Query::Switches(..)
+                Query::Selection(..)
+                    | Query::Neighbors(..)
+                    | Query::Switches(..)
+                    | Query::Excerpt(..)
             )
         {
             for (id, name, _, binder) in checked.bindings() {
@@ -168,25 +176,68 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             sites.sort_by_key(|(r, ..)| (r.start, r.end));
         }
+        if let Query::Switches(_, start, end) | Query::Excerpt(start, end) = query {
+            if end <= start || original.get(start..end).is_none() {
+                return Err("expected a nonempty original UTF-8 range".into());
+            }
+            let count = checked.bindings().count();
+            if checked.terms().any(|(_, _, id)| id >= count) {
+                return Err("missing declaration for recorded term".into());
+            }
+            if let Query::Switches(name, ..) = query {
+                sites.retain(|&(_, _, spelling, ..)| spelling == name);
+            }
+            if sites
+                .iter()
+                .any(|&(r, _, name, ..)| r.start == r.end || &original[r.start..r.end] != name)
+            {
+                return Err("missing exact spelling at recorded site".into());
+            }
+        }
         let (byte, end, spelling) = match query {
             Query::At(byte) => (byte, None, None),
             Query::Boundaries(start, end) => (start, Some(end), None),
             Query::Uses(name, start, end) => (start, Some(end), Some(name)),
+            Query::Excerpt(start, end) => {
+                if sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
+                    return Err("ambiguous overlapping binding sites".into());
+                }
+                println!("{display} [{start}, {end}) (exact original bytes, no proof checked)");
+                let inside = |r: TextRange| start <= r.start && r.end <= end;
+                let mut required = vec![false; checked.bindings().count()];
+                let (mut left, mut right) = (start, end);
+                for &(r, id, name, role, origin) in &sites {
+                    if role != "written use" || r.end <= start || end <= r.start {
+                        continue;
+                    }
+                    if !inside(r) {
+                        println!("excluded partial #{id} {name} written use {}", span(&r));
+                        continue;
+                    }
+                    let side = if inside(origin) { "inside" } else { "outside" };
+                    println!(
+                        "written use {} -> #{id} {name} declaration {} {side}",
+                        span(&r),
+                        span(&origin)
+                    );
+                    required[id] = true;
+                    left = left.min(origin.start);
+                    right = right.max(origin.end);
+                }
+                if !required.contains(&true) {
+                    println!("no complete written uses in excerpt");
+                }
+                println!("minimal extension [{left}, {right})");
+                // Newly covered uses do not create requirements for the original excerpt.
+                for (r, id, name, role, _) in sites {
+                    if left <= r.start && r.end <= right && !inside(r) {
+                        let kind = if required[id] { "required" } else { "other" };
+                        println!("added {role} {} of {kind} binding #{id} {name}", span(&r));
+                    }
+                }
+                return Ok(());
+            }
             Query::Switches(name, start, end) => {
-                if end <= start || original.get(start..end).is_none() {
-                    return Err("expected a nonempty original UTF-8 range".into());
-                }
-                let count = checked.bindings().count();
-                if checked.terms().any(|(_, _, id)| id >= count) {
-                    return Err("missing declaration for recorded term".into());
-                }
-                sites.retain(|&(_, _, spelling, ..)| spelling == name);
-                if sites
-                    .iter()
-                    .any(|(r, ..)| r.start == r.end || &original[r.start..r.end] != name)
-                {
-                    return Err("missing exact spelling at recorded site".into());
-                }
                 if sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
                     return Err("ambiguous overlapping sites for this spelling".into());
                 }
