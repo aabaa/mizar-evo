@@ -22,13 +22,14 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | directed FILE BYTE FILE BYTE | fixed START END FILE BYTE]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | directed FILE BYTE FILE BYTE | mutual FILE BYTE FILE BYTE | fixed START END FILE BYTE]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let root = Path::new(root).canonicalize()?;
     let files = matches!(query, [action, ..] if action == "files");
     let directed = matches!(query, [action, ..] if action == "directed");
+    let mutual = matches!(query, [action, ..] if action == "mutual");
     let mut open_at = None;
     let mut span_at = Vec::new();
     let mut fixed = None;
@@ -55,7 +56,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (None, None, vec![range], None)
         }
-        [action, a, b, c, d] if action == "span" || directed => {
+        [action, a, b, c, d] if action == "span" || directed || mutual => {
             for (file, byte) in [(a, b), (c, d)] {
                 span_at.push((root.join(file).canonicalize()?, byte.parse::<usize>()?));
             }
@@ -432,17 +433,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         writeln!(report, "{} candidate pairs", a.len() * b.len())?;
         links.sort();
-        if directed {
+        if directed || mutual {
             let mut occurrences = [Vec::new(), Vec::new()];
             for (start, end, id, side, link) in links {
                 occurrences[side].push((id, start..end));
                 writeln!(report, "{} {link}", ["A", "B"][side])?;
             }
             let [first, second] = &occurrences;
-            writeln!(report, "A -> B")?;
-            directed_spans(&mut report, first, second)?;
-            writeln!(report, "B -> A")?;
-            directed_spans(&mut report, second, first)?;
+            if mutual {
+                mutual_pairs(&mut report, first, second)?;
+            } else {
+                writeln!(report, "A -> B")?;
+                directed_spans(&mut report, first, second)?;
+                writeln!(report, "B -> A")?;
+                directed_spans(&mut report, second, first)?;
+            }
         } else {
             for (start, end) in shortest_spans(a, b) {
                 writeln!(report, "Shortest [{start}..{end}) | {} bytes", end - start)?;
@@ -512,6 +517,47 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn mutual_pairs(
+    report: &mut String,
+    a: &[(usize, Range<usize>)],
+    b: &[(usize, Range<usize>)],
+) -> std::fmt::Result {
+    let span = |x: &Range<usize>, y: &Range<usize>| x.start.min(y.start)..x.end.max(y.end);
+    let mut left = vec![(usize::MAX, false); a.len()];
+    let mut right = vec![(usize::MAX, false); b.len()];
+    // Finish both sets of minima before deciding whether a choice is reciprocal.
+    for ((_, x), (mx, _)) in a.iter().zip(&mut left) {
+        for ((_, y), (my, _)) in b.iter().zip(&mut right) {
+            let len = span(x, y).len();
+            *mx = len.min(*mx);
+            *my = len.min(*my);
+        }
+    }
+    for ((i, x), (mx, paired_x)) in a.iter().zip(&mut left) {
+        for ((j, y), (my, paired_y)) in b.iter().zip(&mut right) {
+            let Range { start, end } = span(x, y);
+            let len = end - start;
+            match (len == *mx, len == *my) {
+                (true, true) => {
+                    *paired_x = true;
+                    *paired_y = true;
+                    write!(report, "mutual #{i} <-> #{j}")?;
+                }
+                (true, false) => write!(report, "one-way #{i} -> #{j}")?,
+                (false, true) => write!(report, "one-way #{j} -> #{i}")?,
+                (false, false) => continue,
+            }
+            writeln!(report, " [{start}..{end}) | {len} bytes")?;
+        }
+    }
+    for ((id, _), (_, paired)) in a.iter().zip(left).chain(b.iter().zip(right)) {
+        if !paired {
+            writeln!(report, "no mutual partner #{id}")?;
+        }
+    }
+    Ok(())
+}
+
 fn directed_spans(
     report: &mut String,
     from: &[(usize, Range<usize>)],
@@ -562,6 +608,44 @@ fn shortest_spans(a: &[Range<usize>], b: &[Range<usize>]) -> BTreeSet<(usize, us
         }
     }
     spans
+}
+
+#[test]
+fn mutual_classifies_both_directions_and_local_minima() {
+    let a = [(1, 0..1), (3, 10..11), (6, 30..32)];
+    let b = [(4, 12..13), (5, 28..29), (9, 44..45)];
+    let mut report = String::new();
+    mutual_pairs(&mut report, &a, &b).unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "one-way #1 -> #4 [0..13) | 13 bytes\n",
+            "mutual #3 <-> #4 [10..13) | 3 bytes\n",
+            "mutual #6 <-> #5 [28..32) | 4 bytes\n",
+            "one-way #9 -> #6 [30..45) | 15 bytes\n",
+            "no mutual partner #1\nno mutual partner #9\n",
+        )
+    );
+}
+
+#[test]
+fn mutual_keeps_mixed_ties_and_distinct_rows_with_the_same_span() {
+    let a = [(1, 10..11), (2, 15..16), (5, 30..40), (6, 30..40)];
+    let b = [(3, 6..7), (4, 14..15), (7, 31..32), (8, 35..36)];
+    let mut report = String::new();
+    mutual_pairs(&mut report, &a, &b).unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "mutual #1 <-> #3 [6..11) | 5 bytes\n",
+            "one-way #1 -> #4 [10..15) | 5 bytes\n",
+            "mutual #2 <-> #4 [14..16) | 2 bytes\n",
+            "mutual #5 <-> #7 [30..40) | 10 bytes\n",
+            "mutual #5 <-> #8 [30..40) | 10 bytes\n",
+            "mutual #6 <-> #7 [30..40) | 10 bytes\n",
+            "mutual #6 <-> #8 [30..40) | 10 bytes\n",
+        )
+    );
 }
 
 #[test]
