@@ -111,6 +111,18 @@ additional violations and lost_hits counts forgone hits (negative for hits
 gained at the cost of more violations). In the diamond, taking cedar loses
 one heath hit and taking heath loses one cedar hit.
 
+Repeat --loss V H OTHER_V OTHER_H to compare inclusive loss limits.
+
+    python3 examples/analysis_consumers.py --shortest-preferred graph.json "$root" "$target" --through "$cedar" --other-through "$heath" --loss 0 0 0 0 --loss 0 1 0 0 --loss 0 1 0 1
+
+Each pair caps extra violations and lost hits relative to that setting's
+own optimum. All four limits must be nonnegative integers. In request
+order, comparison.bounded gives the limits, decimal count of all
+qualifying shortest routes (including dominated ones), and first canonical
+path or null. In this example zero loss admits neither route, allowing the
+first setting to lose one hit admits heath, and relaxing both admits both
+routes with cedar first.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -447,7 +459,7 @@ def shortest_via(filename, root, target, via):
 
 
 def shortest_preferred(filename, root, target, through, avoid, *, points=False, removals=False,
-                       other_through=(), other_avoid=(), pareto=False):
+                       other_through=(), other_avoid=(), pareto=False, losses=()):
     keys = [root, target, *through, *avoid]
     desired, avoided = set(through), set(avoid)
     second = None
@@ -461,6 +473,11 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
         keys.extend(set(other_keys) - set(keys))
     elif pareto:
         raise ValueError("--pareto requires --other-through or --other-avoid")
+    elif losses:
+        raise ValueError("--loss requires --other-through or --other-avoid")
+    for limits in losses:
+        if len(limits) != 4 or any(type(n) is not int or n < 0 for n in limits):
+            raise ValueError("--loss requires four nonnegative integers")
     report, _, order, _ = read_layer_graph(filename, keys)
     distance, steps = shortest_steps(report, order, target)
     if root not in distance:
@@ -570,47 +587,73 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
                 "first_next": original[source], "second_next": other[source],
             },
         }
-        if pareto and not compatible:
-            # Equal suffix scores share a count and the first canonical next step.
-            fronts = {target: {((0, 0), (0, 0)): (1, None, None)}}
+        show_pareto = pareto and not compatible
+        if losses or show_pareto:
+            # With loss limits, keep pairs in order of their first canonical route.
+            states = {target: {((0, 0), (0, 0)): (1, None, None)}}
             for source, children in dag.items():
                 counts = Counter()
                 first_child = {}
                 for child in children:
-                    for pair, (ways, _, _) in fronts[child].items():
+                    for pair, (ways, _, _) in states[child].items():
                         counts[pair] += ways
                         first_child.setdefault(pair, child)
 
-                # Adding this source preserves both orders. In first-score order
-                # only strict improvements to the second score survive.
-                fronts[source] = {}
-                best_second = None
-                for pair in sorted(counts):
+                states[source] = {}
+                for pair, ways in counts.items():
                     left, right = pair
-                    if best_second is None or right < best_second:
-                        best_second = right
-                        key = (
-                            include(source, left, desired, avoided),
-                            include(source, right, *second),
-                        )
-                        fronts[source][key] = counts[pair], first_child[pair], pair
+                    key = include(source, left, desired, avoided), include(source, right, *second)
+                    states[source][key] = ways, first_child[pair], pair
 
-            result["comparison"]["pareto"] = []
-            for pair, (ways, _, _) in fronts[root].items():
-                path = []
+                # Loss limits need every score pair, even when also showing Pareto.
+                if show_pareto and (not losses or source == root):
+                    frontier = {}
+                    best_second = None
+                    for pair in sorted(states[source]):
+                        if best_second is None or pair[1] < best_second:
+                            best_second = pair[1]
+                            frontier[pair] = states[source][pair]
+                    if not losses:
+                        states[source] = frontier
+
+            witnesses = []
+            if losses:
+                bounded = result["comparison"]["bounded"] = []
+                for limits in losses:
+                    count = 0
+                    row = {"limits": limits, "path": None}
+                    # Both scores store negative hits, so subtraction gives lost hits.
+                    for pair, (ways, _, _) in states[root].items():
+                        left, right = pair
+                        if (
+                            left[0] - score[0] <= limits[0] and left[1] - score[1] <= limits[1]
+                            and right[0] - other_score[0] <= limits[2]
+                            and right[1] - other_score[1] <= limits[3]
+                        ):
+                            if not count:
+                                witnesses.append((row, pair))
+                            count += ways
+                    row["count"] = str(count)
+                    bounded.append(row)
+            if show_pareto:
+                result["comparison"]["pareto"] = []
+                for pair, (ways, _, _) in frontier.items():
+                    row = {"count": str(ways)}
+                    for name, value, best in zip(("first", "second"), pair, (score, other_score)):
+                        row[name] = {
+                            "avoid_violations": value[0], "desired_hits": -value[1],
+                            "extra_violations": value[0] - best[0], "lost_hits": value[1] - best[1],
+                        }
+                    result["comparison"]["pareto"].append(row)
+                    witnesses.append((row, pair))
+            for row, pair in witnesses:
+                row["path"] = []
                 source, remaining = root, pair
                 while source != target:
-                    _, child, remaining = fronts[source][remaining]
+                    _, child, remaining = states[source][remaining]
                     kinds = report["edges"][source][child]
-                    path.append({"from": source, "to": child, "kinds": kinds})
+                    row["path"].append({"from": source, "to": child, "kinds": kinds})
                     source = child
-                row = {"count": str(ways), "path": path}
-                for name, value, best in zip(("first", "second"), pair, (score, other_score)):
-                    row[name] = {
-                        "avoid_violations": value[0], "desired_hits": -value[1],
-                        "extra_violations": value[0] - best[0], "lost_hits": value[1] - best[1],
-                    }
-                result["comparison"]["pareto"].append(row)
     return result
 
 
@@ -914,6 +957,11 @@ if __name__ == "__main__":
                 "--pareto", action="store_true", help="show trade-offs for incompatible settings"
             )
             parser.add_argument(
+                "--loss", nargs=4, type=int, action="append", default=[],
+                metavar=("V", "H", "OTHER_V", "OTHER_H"),
+                help="cap extra violations and lost hits for each setting (repeatable)",
+            )
+            parser.add_argument(
                 "--points", action="store_true", help="count optimal routes per intermediate module"
             )
             parser.add_argument(
@@ -923,7 +971,7 @@ if __name__ == "__main__":
             result = shortest_preferred(
                 opts.report, opts.root, opts.target, opts.through, opts.avoid,
                 points=opts.points, removals=opts.removals, pareto=opts.pareto,
-                other_through=opts.other_through, other_avoid=opts.other_avoid,
+                other_through=opts.other_through, other_avoid=opts.other_avoid, losses=opts.loss,
             )
             print(json.dumps(result, sort_keys=True, indent=2))
             sys.exit(0)
@@ -961,7 +1009,8 @@ if __name__ == "__main__":
                      "--shortest-waypoints REPORT ROOT TARGET FIRST SECOND | "
                      "--shortest-preferred REPORT ROOT TARGET [--through KEY ...] "
                      "[--avoid KEY ...] [--points] [--removals] "
-                     "[--other-through KEY ...] [--other-avoid KEY ...] [--pareto] | "
+                     "[--other-through KEY ...] [--other-avoid KEY ...] [--pareto] "
+                     "[--loss V H OTHER_V OTHER_H]... | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
