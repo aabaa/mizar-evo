@@ -26,6 +26,10 @@
 //! independently (e.g. --plan 8 Facet 296 269 317 272 320 269 320). Each touched
 //! marker requires its entire declaration. Additional bytes count original text only.
 //! Included bytes belong to the open declaration. Gaps are other selected source.
+//! Use --budget SHELL MARKER BYTE START END BUDGET ... to compare original byte limits
+//! for one plan (e.g. --budget 8 Facet 296 269 320 42 43 46 89). Take the most whole
+//! targets, cheapest first, breaking equal costs in source order. Ties list the entire
+//! group split by the cutoff. Deficits measure extra bytes needed for one more or all.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -96,13 +100,14 @@ enum Preview {
     Expand(usize),
     Extract(usize, TextRange),
     Plan(usize, Vec<TextRange>),
+    Budget(usize, TextRange, Vec<usize>),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...])"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...] | --budget SHELL MARKER BYTE START END BUDGET ...)"
                 .into(),
         );
     };
@@ -140,6 +145,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                 shell.parse()?,
                 marker.clone(),
                 Preview::Plan(byte.parse()?, ranges),
+            )
+        }
+        [mode, shell, marker, byte, start, end, budgets @ ..] if mode == "--budget" => {
+            Query::Preview(
+                shell.parse()?,
+                marker.clone(),
+                Preview::Budget(
+                    byte.parse()?,
+                    selection(start, end)?,
+                    budgets
+                        .iter()
+                        .map(|s| s.parse())
+                        .collect::<Result<_, _>>()?,
+                ),
             )
         }
         [mode, rest @ ..] if mode == "--split" || mode == "--closure" => {
@@ -689,7 +708,11 @@ fn marker_preview(
     if matches!(mode, Preview::Hide | Preview::Expand(_)) {
         writeln!(report, "hidden={preview:?}")?;
     }
-    if let Preview::Expand(byte) | Preview::Extract(byte, _) | Preview::Plan(byte, _) = mode {
+    if let Preview::Expand(byte)
+    | Preview::Extract(byte, _)
+    | Preview::Plan(byte, _)
+    | Preview::Budget(byte, ..) = mode
+    {
         let index = positions
             .iter()
             .position(|&(_, _, pos)| (pos..pos + marker.len()).contains(&byte))
@@ -706,6 +729,10 @@ fn marker_preview(
                 return Err("expected at least one selection".into());
             }
             Preview::Plan(_, ranges) => (ranges, true),
+            Preview::Budget(_, _, budgets) if budgets.is_empty() => {
+                return Err("expected at least one byte budget".into());
+            }
+            Preview::Budget(_, range, _) => (std::slice::from_ref(range), true),
             _ => (&[], false),
         };
         for range in selections {
@@ -713,6 +740,7 @@ fn marker_preview(
                 return Err("expected a nonempty selection inside the expanded preview".into());
             }
             let mut targets = Vec::new();
+            let mut by_cost = BTreeMap::<usize, Vec<usize>>::new();
             let (mut additional, mut included, mut gaps) = (0, 0, 0);
             if plan {
                 writeln!(report, "selection={}..{}", range.start, range.end)?;
@@ -760,6 +788,9 @@ fn marker_preview(
                     if start < end && plan {
                         targets.push(id);
                         additional += span.len();
+                        if matches!(mode, Preview::Budget(..)) {
+                            by_cost.entry(span.len()).or_default().push(id);
+                        }
                         writeln!(
                             report,
                             "target expanded={start}..{end} shell={id} original={}..{} additional={}",
@@ -788,6 +819,33 @@ fn marker_preview(
                     report,
                     "targets={targets:?} additional={additional} included={included} gaps={gaps}"
                 )?;
+            }
+            if let Preview::Budget(_, _, budgets) = &mode {
+                // Every target is worth one, so each cheapest prefix minimizes its byte cost.
+                for &budget in budgets {
+                    let mut selected = Vec::new();
+                    let mut added = 0;
+                    let mut ties: &[usize] = &[];
+                    let mut next_deficit = 0;
+                    for (&cost, group) in &by_cost {
+                        let take = group.len().min((budget - added) / cost);
+                        selected.extend_from_slice(&group[..take]);
+                        added += take * cost;
+                        if take < group.len() {
+                            if take > 0 {
+                                ties = group;
+                            }
+                            next_deficit = cost - (budget - added);
+                            break;
+                        }
+                    }
+                    writeln!(
+                        report,
+                        "budget={budget} selected={selected:?} count={} added={added} ties={ties:?} next_deficit={next_deficit} total_deficit={}",
+                        selected.len(),
+                        additional.saturating_sub(budget)
+                    )?;
+                }
             }
         }
         if !selections.is_empty() {
@@ -947,6 +1005,41 @@ fn plans_only_intersected_markers_and_counts_whole_originals() {
     assert!(plan(2, vec![range(6, 6)]).is_err());
     assert!(plan(2, vec![range(0, 15)]).is_err());
     assert!(plan(4, vec![range(0, 1)]).is_err());
+}
+
+#[test]
+fn budgets_whole_targets_and_reports_cutoff_ties() {
+    let ranges = [
+        (1, TextRange::new(0, 4)),
+        (2, TextRange::new(4, 6)),
+        (4, TextRange::new(9, 11)),
+        (3, TextRange::new(11, 13)),
+    ];
+    let compare = |start, end, budgets| {
+        let mode = Preview::Budget(4, TextRange::new(start, end), budgets);
+        marker_preview("λλab◆éxy!", ranges.into_iter(), "◆", mode)
+    };
+    // In ◆ab◆◆◆! the second diamond is literal. Cut both outer markers.
+    let report = compare(1, 13, vec![4, 3, 0, 7, usize::MAX]).unwrap();
+    assert_eq!(
+        report.split_once("targets=").unwrap().1,
+        format!(
+            concat!(
+                "[1, 4, 3] additional=8 included=2 gaps=3\n",
+                "budget=4 selected=[4, 3] count=2 added=4 ties=[] next_deficit=4 total_deficit=4\n",
+                "budget=3 selected=[4] count=1 added=2 ties=[4, 3] next_deficit=1 total_deficit=5\n",
+                "budget=0 selected=[] count=0 added=0 ties=[] next_deficit=2 total_deficit=8\n",
+                "budget=7 selected=[4, 3] count=2 added=4 ties=[] next_deficit=1 total_deficit=1\n",
+                "budget={} selected=[4, 3, 1] count=3 added=8 ties=[] next_deficit=0 total_deficit=0\n"
+            ),
+            usize::MAX
+        )
+    );
+    assert!(compare(3, 8, vec![8]).unwrap().ends_with(
+        "budget=8 selected=[] count=0 added=0 ties=[] next_deficit=0 total_deficit=0\n"
+    ));
+    assert!(compare(1, 13, vec![]).is_err());
+    assert!(compare(6, 13, vec![8]).is_err());
 }
 
 #[test]
