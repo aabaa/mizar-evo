@@ -22,7 +22,7 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | fixed START END FILE BYTE]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
@@ -30,6 +30,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let files = matches!(query, [action, ..] if action == "files");
     let mut open_at = None;
     let mut span_at = Vec::new();
+    let mut fixed = None;
     let (use_at, refs_at, ranges, pick) = match query {
         [] => (None, None, vec![], None),
         [action, byte] if action == "use" => (Some(byte.parse::<usize>()?), None, vec![], None),
@@ -57,6 +58,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             for (file, byte) in [(a, b), (c, d)] {
                 span_at.push((root.join(file).canonicalize()?, byte.parse::<usize>()?));
             }
+            (None, None, vec![], None)
+        }
+        [action, start, end, file, byte] if action == "fixed" => {
+            fixed = Some(start.parse::<usize>()?..end.parse()?);
+            span_at.push((root.join(file).canonicalize()?, byte.parse::<usize>()?));
             (None, None, vec![], None)
         }
         [action, a, b, c, d] if action == "compare" => (
@@ -192,9 +198,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     // A call and a citation can have different spellings and the same SymbolId.
     let mut owners = BTreeMap::new();
+    let mut fixed_owner = None;
     for (id, row) in checked.iter() {
         let site = row.site();
         let (at, bytes) = location(&root, source, site.range(), exact)?;
+        if fixed.as_ref() == Some(&bytes) {
+            let NameResolution::Resolved(target) = row.resolution() else {
+                return Err("expected a source reference at the fixed site".into());
+            };
+            if fixed_owner.replace(target.symbol()).is_some() {
+                return Err("ambiguous fixed reference".into());
+            }
+            writeln!(report, "Fixed #{} {at}", id.index())?;
+        }
         if use_at.is_some_and(|offset| !bytes.contains(&offset)) {
             continue;
         }
@@ -244,6 +260,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             NameResolution::ResolvedBuiltin(_) => {}
             _ => return Err("unsupported reference result".into()),
         }
+    }
+    if fixed.is_some() && fixed_owner.is_none() {
+        return Err("expected a complete checked reference at the fixed range".into());
     }
     let mut groups = 0;
     let mut selected = false;
@@ -296,11 +315,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             info.primary_spelling()
         );
         if !span_at.is_empty() {
+            let anchored = fixed_owner == Some(symbol);
             let mut hits = span_at
                 .iter()
                 .enumerate()
-                .filter(|(_, (file, byte))| owner.file_path == *file && bytes.contains(byte));
-            let Some((i, _)) = hits.next() else {
+                .filter(|(_, (file, byte))| owner.file_path == *file && bytes.contains(byte))
+                .map(|(i, _)| i)
+                .chain(anchored.then_some(1));
+            let Some(i) = hits.next() else {
                 continue;
             };
             if hits.next().is_some() {
@@ -312,7 +334,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             for (index, line, .., range) in uses {
                 let link = format!("{line} -> {name} {at}");
                 links.push((range.start, range.end, index, link));
-                sites[i].push(range);
+                // Keep every contained link, but only the fixed occurrence can form a pair.
+                if !anchored || fixed.as_ref() == Some(&range) {
+                    sites[i].push(range);
+                }
             }
             continue;
         }
@@ -491,6 +516,26 @@ fn shortest_spans(a: &[Range<usize>], b: &[Range<usize>]) -> BTreeSet<(usize, us
         }
     }
     spans
+}
+
+#[test]
+fn fixed_site_keeps_equal_minima_on_either_side() {
+    let fixed = 10..14;
+    let others = [3..5, 17..21, 22..23];
+    assert_eq!(
+        shortest_spans(std::slice::from_ref(&fixed), &others),
+        BTreeSet::from([(3, 14), (10, 21)])
+    );
+}
+
+#[test]
+fn fixed_site_can_contain_or_be_inside_the_other_use() {
+    let fixed = 10..14;
+    let site = std::slice::from_ref(&fixed);
+    let inside = shortest_spans(site, &[10..11, 12..14]);
+    let outside = shortest_spans(site, &[8..15, 9..17]);
+    assert_eq!(inside, BTreeSet::from([(10, 14)]));
+    assert_eq!(outside, BTreeSet::from([(8, 15)]));
 }
 
 #[test]
