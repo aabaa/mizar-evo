@@ -137,6 +137,26 @@ class Lexing(unittest.TestCase):
         self.assertEqual(json.loads(reopened).encode(), DEMO[:305] + b"<p0>" + DEMO[311:314] + tail)
         self.assertEqual(json.loads(expanded).encode(), DEMO)
 
+    def test_operator_fold_clicks(self):
+        report = self.inspect("click@222..226#119,84,88,84/p1/"
+                              "4,304,305,306,307,308,309,310,311,312,403,404,405,406,407,408,409")
+        self.assertEqual(self.path.read_bytes(), DEMO)
+        header, views = report.split("\nreopened p1=")
+        self.assertNotRegex(header, r"(?m)^(parse|lex|preprocess) ")
+        reopened, rest = views.split("\nexpanded=")
+        expanded, *clicks = rest.splitlines()
+        self.assertEqual(json.loads(reopened).encode(),
+                         DEMO[:305] + b"<p0>" + DEMO[311:406] + b"<p2>" + DEMO[411:])
+        self.assertEqual(json.loads(expanded).encode(), DEMO)
+        self.assertEqual(clicks, [
+            "click 4 original=4", "click 304 original=304",
+            *(f"click {i} marker=p0 305..311 tokens={{84}} inner=[]" for i in range(305, 309)),
+            "click 309 original=311", "click 310 original=312", "click 311 original=313",
+            "click 312 original=314", "click 403 original=405",
+            *(f"click {i} marker=p2 406..411 tokens={{119}} inner=[]" for i in range(404, 408)),
+            "click 408 original=411", "click 409 original=412",
+        ])
+
     def test_original_bytes_and_inverse_after_file_changes(self):
         raw = b"\xef\xbb\xbf" + DEMO.replace(b"\n", b"\r\n")
         self.path.write_bytes(raw)

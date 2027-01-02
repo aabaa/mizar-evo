@@ -16,6 +16,7 @@ parents@222..226
 outermost@222..226#119,84,88,84
 slices@222..226#119,84,88,84
 fold@222..226#119,84,88,84/p1
+click@222..226#119,84,88,84/p1/4,304,305,306,307,308,309,310,311,312,403,404,405,406,407,408,409
 ?inspect
 EOF_QUERIES
 ```
@@ -32,6 +33,7 @@ EOF_QUERIES
 | `outermost@222..226#119,84,88,84` | Keep `305..314` and `406..411`. Follow `#84` from its direct parent `305..311` to `305..314`. The repeated `#84` contributes once. |
 | `slices@222..226#119,84,88,84` | Join the inner `a++~b!` at `305..311` and the outer-exclusive `++c` at `311..314` to recover `305..314`. Keep `b!++c` at `406..411` separate. |
 | `fold@222..226#119,84,88,84/p1` | Reopen `<p1>` at `305..314` to see `<p0>++c`. The child at `305..311` stays folded, `311..314` is original text and `<p2>` at `406..411` stays folded independently. |
+| `click@…/p1/…` | In `<p0>++c`, bytes `305..309` select parent `p0` at `305..311` for `#84`. Bytes `309..312` map to `311..314`. Farther along, `404..408` selects `p2` at `406..411` for `#119`. |
 | `?inspect` | The text exists in a comment and has no final token. A missing literal reports `no source match`. |
 
 Pass the package name and an import-free UTF-8 file under its `src/` directory.
@@ -87,6 +89,11 @@ preprocessed text, where removing comments can shift offsets.
   fully expanded. Each fold keeps its inner IDs. The example uses byte
   ranges without searching for marker text and checks the final bytes
   against the original snapshot in memory. It never edits the file.
+- `click@START..END#INDEX,.../pN/BYTE,...` takes zero-based byte offsets in
+  the decoded `reopened` string. Each visible byte gives its original offset.
+  Every byte of a recorded marker gives the same direct parent range, selected
+  token indices (`tokens`) and nested parent numbers (`inner`). No point inside
+  the hidden text is inferred. An offset at or beyond the end rejects the query.
 - Grammar parents and ordered children come from the parser's surface tree.
   A dangling operator can survive as a token without a direct grammar parent.
   Read diagnostics alongside the tree, including recovery children. These
