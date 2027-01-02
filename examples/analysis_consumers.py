@@ -123,6 +123,15 @@ path or null. In this example zero loss admits neither route, allowing the
 first setting to lose one hit admits heath, and relaxing both admits both
 routes with cedar first.
 
+Add --relax-one to try increasing each limit independently. Each bounded
+row gains four relaxations in --loss order. Each gives the smallest
+positive increase that admits new shortest routes, their decimal count and
+their first canonical path. Ties keep all newly admitted routes. If no
+increase can help, increase and path are null and count is "0". For
+example, if each setting also avoids the other's wish, --loss 1 0 0 1
+admits neither route. Allowing one more lost hit for the first setting
+recovers heath. Allowing one more violation for the second recovers cedar.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -459,7 +468,7 @@ def shortest_via(filename, root, target, via):
 
 
 def shortest_preferred(filename, root, target, through, avoid, *, points=False, removals=False,
-                       other_through=(), other_avoid=(), pareto=False, losses=()):
+                       other_through=(), other_avoid=(), pareto=False, losses=(), relax_one=False):
     keys = [root, target, *through, *avoid]
     desired, avoided = set(through), set(avoid)
     second = None
@@ -475,6 +484,8 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
         raise ValueError("--pareto requires --other-through or --other-avoid")
     elif losses:
         raise ValueError("--loss requires --other-through or --other-avoid")
+    if relax_one and not losses:
+        raise ValueError("--relax-one requires --loss")
     for limits in losses:
         if len(limits) != 4 or any(type(n) is not int or n < 0 for n in limits):
             raise ValueError("--loss requires four nonnegative integers")
@@ -619,21 +630,42 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
             witnesses = []
             if losses:
                 bounded = result["comparison"]["bounded"] = []
+                optima = (*score, *other_score)
+                names = ("first.extra_violations", "first.lost_hits",
+                         "second.extra_violations", "second.lost_hits")
                 for limits in losses:
                     count = 0
                     row = {"limits": limits, "path": None}
-                    # Both scores store negative hits, so subtraction gives lost hits.
+                    recoveries = [(None, 0, None)] * 4
+                    # Scores store negative hits, so a lost hit raises the score by one.
+                    caps = [best + limit for best, limit in zip(optima, limits)]
                     for pair, (ways, _, _) in states[root].items():
                         left, right = pair
-                        if (
-                            left[0] - score[0] <= limits[0] and left[1] - score[1] <= limits[1]
-                            and right[0] - other_score[0] <= limits[2]
-                            and right[1] - other_score[1] <= limits[3]
-                        ):
+                        excess = [
+                            (i, value - caps[i]) for i, value in enumerate((*left, *right))
+                            if value > caps[i]
+                        ]
+                        if not excess:
                             if not count:
                                 witnesses.append((row, pair))
                             count += ways
+                        elif relax_one and len(excess) == 1:
+                            i, increase = excess[0]
+                            minimum, total, first = recoveries[i]
+                            if minimum is None or increase < minimum:
+                                recoveries[i] = increase, ways, pair
+                            elif increase == minimum:
+                                recoveries[i] = increase, total + ways, first
                     row["count"] = str(count)
+                    if relax_one:
+                        row["relaxations"] = []
+                        for name, (increase, total, first) in zip(names, recoveries):
+                            option = {
+                                "limit": name, "increase": increase, "count": str(total), "path": None,
+                            }
+                            row["relaxations"].append(option)
+                            if first is not None:
+                                witnesses.append((option, first))
                     bounded.append(row)
             if show_pareto:
                 result["comparison"]["pareto"] = []
@@ -962,6 +994,9 @@ if __name__ == "__main__":
                 help="cap extra violations and lost hits for each setting (repeatable)",
             )
             parser.add_argument(
+                "--relax-one", action="store_true", help="recover routes by raising one --loss limit"
+            )
+            parser.add_argument(
                 "--points", action="store_true", help="count optimal routes per intermediate module"
             )
             parser.add_argument(
@@ -972,6 +1007,7 @@ if __name__ == "__main__":
                 opts.report, opts.root, opts.target, opts.through, opts.avoid,
                 points=opts.points, removals=opts.removals, pareto=opts.pareto,
                 other_through=opts.other_through, other_avoid=opts.other_avoid, losses=opts.loss,
+                relax_one=opts.relax_one,
             )
             print(json.dumps(result, sort_keys=True, indent=2))
             sys.exit(0)
@@ -1010,7 +1046,7 @@ if __name__ == "__main__":
                      "--shortest-preferred REPORT ROOT TARGET [--through KEY ...] "
                      "[--avoid KEY ...] [--points] [--removals] "
                      "[--other-through KEY ...] [--other-avoid KEY ...] [--pareto] "
-                     "[--loss V H OTHER_V OTHER_H]... | "
+                     "[--loss V H OTHER_V OTHER_H]... [--relax-one] | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
