@@ -62,14 +62,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--closed-subset"
                 | "--site-recovery"
                 | "--minimum-sites"
+                | "--site-budget"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let routes = mode.as_deref() == Some("--open-routes");
     let recovery = mode.as_deref() == Some("--site-recovery");
-    let minimum = mode.as_deref() == Some("--minimum-sites");
-    let subset = minimum || recovery || mode.as_deref() == Some("--closed-subset");
+    let budget = mode.as_deref() == Some("--site-budget");
+    let requirements = budget || mode.as_deref() == Some("--minimum-sites");
+    let subset = requirements || recovery || mode.as_deref() == Some("--closed-subset");
     let trace_open = routes || subset;
     if let Some(flag) = &mode
         && subset
@@ -378,8 +380,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let range = |id| declarations[&(id, LabelKind::ProofStep)].declaration_range();
                 pending.push((root.origin_path(), start));
                 if subset {
-                    if minimum {
-                        goals.insert((declaration.start, root.origin_path()), 0_usize);
+                    if requirements {
+                        goals.insert((declaration.start, root.origin_path()), Vec::new());
                     } else {
                         println!("Goal {}", show(declaration));
                     }
@@ -441,7 +443,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         excluded
                     };
-                    if minimum {
+                    if requirements {
                         for &(_, entry, reason) in &open {
                             if !can_allow(entry, reason) {
                                 return Err(
@@ -449,18 +451,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 );
                             }
                         }
-                        println!(
-                            "Minimum hypothetical set (size {}). Resolution is unchanged.",
-                            open.len()
-                        );
+                        if budget {
+                            println!("Hypothetical site budgets. Resolution is unchanged.");
+                        } else {
+                            println!(
+                                "Minimum hypothetical set (size {}). Resolution is unchanged.",
+                                open.len()
+                            );
+                        }
                         // With every other occurrence allowed, this one still blocks
                         // precisely the goals that reach its owner.
-                        for (owner, entry, reason) in open {
+                        for (i, &(owner, entry, reason)) in open.iter().enumerate() {
                             let blocked = blocked_by(BTreeSet::from([owner]));
                             let mut affected = Vec::new();
-                            for (&(_, id), count) in &mut goals {
+                            for (&(_, id), needed) in &mut goals {
                                 if blocked.contains(&id) {
-                                    *count += 1;
+                                    needed.push(i);
                                     affected.push(show(range(id)));
                                 }
                             }
@@ -476,8 +482,69 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 citation(entry)
                             );
                         }
-                        for ((_, id), count) in goals {
-                            println!("  {} | sites required = {count}", show(range(id)));
+                        if budget {
+                            // Each index names one original occurrence, even across goals.
+                            let site_list = |indices: &[usize]| {
+                                indices
+                                    .iter()
+                                    .map(|&i| show(open[i].1.site().range()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            };
+                            let sites = 0..open.len();
+                            let choices = std::iter::once(vec![])
+                                .chain(sites.clone().map(|i| vec![i]))
+                                .chain(
+                                    sites
+                                        .flat_map(|i| (i + 1..open.len()).map(move |j| vec![i, j])),
+                                );
+                            for limit in 0..=2 {
+                                let scored = choices
+                                    .clone()
+                                    .take_while(|allowed| allowed.len() <= limit)
+                                    .map(|allowed| {
+                                        let readable = goals
+                                            .values()
+                                            .filter(|needed| {
+                                                needed.iter().all(|i| allowed.contains(i))
+                                            })
+                                            .count();
+                                        (allowed, readable)
+                                    });
+                                let best = scored.clone().map(|(_, n)| n).max().unwrap_or(0);
+                                let shortfall = open.len().saturating_sub(limit);
+                                println!(
+                                    "Limit {limit} | maximum readable {best}/{} | extra sites for all goals = {shortfall}",
+                                    goals.len()
+                                );
+                                let mut ties = 0;
+                                for (allowed, _) in scored.filter(|&(_, n)| n == best) {
+                                    ties += 1;
+                                    println!("  Allow [{}]", site_list(&allowed));
+                                    for (&(_, id), needed) in &goals {
+                                        let goal = show(range(id));
+                                        let missing = needed
+                                            .iter()
+                                            .copied()
+                                            .filter(|i| !allowed.contains(i))
+                                            .collect::<Vec<_>>();
+                                        if missing.is_empty() {
+                                            println!("    readable {goal}");
+                                        } else {
+                                            println!(
+                                                "    blocked {goal} | needs {} [{}]",
+                                                missing.len(),
+                                                site_list(&missing)
+                                            );
+                                        }
+                                    }
+                                }
+                                println!("  Optimal sets = {ties}");
+                            }
+                            return Ok(());
+                        }
+                        for ((_, id), needed) in goals {
+                            println!("  {} | sites required = {}", show(range(id)), needed.len());
                         }
                         println!(
                             "Allowing all listed sites closes every selected goal under local citations."
