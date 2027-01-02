@@ -10,7 +10,8 @@ import sys
 COMMAND = ["cargo", "mizar", "watch", "--locked", "--offline", "--message-format", "json", "--count"]
 USAGE = ("watch.py record DIR COUNT (--workspace | --package NAME)  or  "
          "watch.py (read | failure-runs) DIR  or  watch.py failure-context DIR ORDINAL "
-         "(one-based watch.jsonl line of a failure)")
+         "(one-based watch.jsonl line of a failure)  or  "
+         "watch.py error-diff DIR LEFT RIGHT (distinct one-based watch.jsonl failure lines)")
 
 
 def selection(args):
@@ -86,7 +87,7 @@ def report_error(line, scope):
     return None
 
 
-def read(directory, *, failure_runs=False, failure=None):
+def read(directory, *, failure_runs=False, failure=None, compare_with=None):
     receipt = (directory / "run.json").read_bytes()
     run = json.loads(receipt.decode(), object_pairs_hook=unique)
     if (not receipt.endswith(b"\n") or not isinstance(run, dict)
@@ -106,10 +107,31 @@ def read(directory, *, failure_runs=False, failure=None):
     reports = [report_error(line, scope) for line in lines]
     if code != int(reports[-1] is not None):
         raise ValueError("watch exit disagrees with final report")
-    if failure is not None and (failure > count or reports[failure - 1] is None):
-        raise ValueError("ordinal must identify a failed watch.jsonl report")
+    for ordinal in (failure, compare_with):
+        if ordinal is not None and (ordinal > count or reports[ordinal - 1] is None):
+            raise ValueError("ordinal must identify a failed watch.jsonl report")
 
     print(*scope, f"(watch exit {code})")
+    if compare_with is not None:
+        left, right = reports[failure - 1], reports[compare_with - 1]
+        start, limit = 0, min(len(left), len(right))
+        while start < limit and left[start] == right[start]:
+            start += 1
+        # Give the prefix priority so the common ends never overlap.
+        suffix = 0
+        while suffix < limit - start and left[-1 - suffix] == right[-1 - suffix]:
+            suffix += 1
+        print("run sha256", run["sha256"])
+        if left == right:
+            print("same recorded error | first difference none")
+        else:
+            print("first difference at zero-based Unicode code point offset", start)
+        for ordinal, error in ((failure, left), (compare_with, right)):
+            end = len(error) - suffix
+            print(f"watch.jsonl:{ordinal} error[{start}:{end}]",
+                  json.dumps(error[start:end], ensure_ascii=False))
+        return code
+
     if failure is not None:
         # Expand the selected line to the zero-based failure interval [start, end).
         start, end = failure - 1, failure
@@ -181,6 +203,9 @@ try:
             sys.exit(read(Path(directory), failure_runs=True))
         case ["failure-context", directory, ordinal] if re.fullmatch(r"[1-9][0-9]*", ordinal):
             sys.exit(read(Path(directory), failure=int(ordinal)))
+        case ["error-diff", directory, left, right] if (
+                left != right and all(re.fullmatch(r"[1-9][0-9]*", n) for n in (left, right))):
+            sys.exit(read(Path(directory), failure=int(left), compare_with=int(right)))
         case _:
             raise ValueError(USAGE)
 except (OSError, ValueError, TypeError, RecursionError) as exc:
