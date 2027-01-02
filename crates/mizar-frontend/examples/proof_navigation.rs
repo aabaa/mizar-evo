@@ -10,6 +10,9 @@
 //! Use FILE --map POSITION OTHER to map a character position in one body
 //! to the sibling containing OTHER. Shared prefixes and suffixes give exact
 //! positions. A difference gives the whole candidate interval, possibly empty.
+//! Use FILE --map START..END OTHER for a nonempty selection in one body.
+//! Exact prefix and suffix links work in both directions. Any selected
+//! part of the difference points to the whole candidate interval.
 //! Use FILE --compare LEFT RIGHT with two original byte offsets in the
 //! same innermost proof to jump to their shared case/suppose path and
 //! first distinct introductions. This says nothing about proof success.
@@ -82,6 +85,61 @@ fn correspondence(offset: usize, [from, to]: &[Range<usize>; 2]) -> (&'static st
         return ("candidate interval", to.clone());
     };
     ("exact position", target..target)
+}
+
+fn selection_correspondence(
+    selection: Range<usize>,
+    [from, to]: &[Range<usize>; 2],
+) -> Vec<(Range<usize>, &'static str, Range<usize>)> {
+    let mut parts = Vec::new();
+    let prefix = selection.start..selection.end.min(from.start);
+    if !prefix.is_empty() {
+        parts.push((prefix.clone(), "exact prefix", prefix));
+    }
+    let changed = selection.start.max(from.start)..selection.end.min(from.end);
+    if !changed.is_empty() {
+        parts.push((changed, "candidate interval", to.clone()));
+    }
+    let suffix = selection.start.max(from.end)..selection.end;
+    if !suffix.is_empty() {
+        let start = to.end + (suffix.start - from.end);
+        let target = start..start + suffix.len();
+        parts.push((suffix, "exact suffix", target));
+    }
+    parts
+}
+
+#[test]
+fn sibling_selection() {
+    let changes = differences("aαXYβz", "aαê!xβz");
+    let parts = selection_correspondence(1..7, &changes);
+    assert_eq!(
+        parts,
+        [
+            (1..3, "exact prefix", 1..3),
+            (3..5, "candidate interval", 3..7),
+            (5..7, "exact suffix", 7..9),
+        ]
+    );
+    let reverse = differences("aαê!xβz", "aαXYβz");
+    for (source, label, target) in [&parts[0], &parts[2]] {
+        assert_eq!(
+            selection_correspondence(target.clone(), &reverse),
+            [(target.clone(), *label, source.clone())]
+        );
+    }
+    assert_eq!(
+        selection_correspondence(4..5, &changes),
+        [(4..5, "candidate interval", 3..7)]
+    );
+    assert_eq!(
+        selection_correspondence(1..3, &differences("aβz", "az")),
+        [(1..3, "candidate interval", 1..1)]
+    );
+    assert_eq!(
+        selection_correspondence(0..2, &differences("az", "aβz")),
+        [(0..1, "exact prefix", 0..1), (1..2, "exact suffix", 3..4)]
+    );
 }
 
 #[test]
@@ -523,6 +581,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut sibling_position = None;
     let mut diff = false;
     let mut map = false;
+    let mut map_end = None;
     let (file, range, positions) = match args.as_slice() {
         [file] => (file, None, None),
         [file, range] => (file, Some(range), None),
@@ -533,9 +592,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         [file, flag, a, b] if matches!(flag.as_str(), "--compare" | "--diff" | "--map") => {
             map = flag == "--map";
             diff = map || flag == "--diff";
+            let a = if let Some((start, end)) = a.split_once("..").filter(|_| map) {
+                map_end = Some(end.parse::<usize>()?);
+                start
+            } else {
+                a
+            };
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -640,7 +705,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         let [left_intro, left_body] = view.branch_ranges(left)?;
         let [right_intro, right_body] = view.branch_ranges(right)?;
         let changes = differences(&original[left_body.clone()], &original[right_body.clone()]);
-        if map {
+        if let Some(end) = map_end {
+            if a >= end || !original.is_char_boundary(end) {
+                return Err("expected a nonempty original UTF-8 byte range".into());
+            }
+            if a < left_body.start || end > left_body.end {
+                return Err("selection outside the source branch body".into());
+            }
+            let selection = a - left_body.start..end - left_body.start;
+            for (part, label, target) in selection_correspondence(selection, &changes) {
+                let source = left_body.start + part.start..left_body.start + part.end;
+                let span = right_body.start + target.start..right_body.start + target.end;
+                let source = view.source_link("source selection", &source);
+                let target = view.source_link(label, &span);
+                view.tree.push_str(&format!("<p>{source} →{target}</p>"));
+            }
+        } else if map {
             if !left_body.contains(&a) {
                 return Err("position outside the source branch body".into());
             }
