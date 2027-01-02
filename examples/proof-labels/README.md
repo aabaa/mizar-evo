@@ -95,3 +95,20 @@ citations at 6:18 and 6:24. After reading `Left`, only `Right` is ready
 and only 6:24 still blocks `Join`. External `Seed` at 4:24 and unresolved
 `Missing` at 6:31 stay open across stages. Cycles and steps that depend
 on them remain blocked. Reading every local step cannot establish a proof.
+
+## Undo a read step
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-ready 6:3 3:26 4:3 5:3 6:3 --undo 4:3
+```
+
+With all four local steps read, undo `Left` (4:3). Follow the citation
+at 6:18 from `Join` back to `Left` to see why `Join` also leaves the read
+set. `Base` and `Right` stay read. Only `Left` is ready, and `Join` waits
+on 6:18. External `Seed` and unresolved `Missing` stay open.
+
+End the command with one `--undo` and a marked declaration position.
+The query checks the read set first, then removes that step and only
+its already-read dependents. Each dependent shows one shortest chain of
+explicit local citation sites back to the selection. This keeps the largest
+subset whose local prerequisites are still read. The file stays unchanged.

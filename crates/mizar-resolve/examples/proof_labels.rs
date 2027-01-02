@@ -60,7 +60,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     if stages && args.len() == 0 {
-        return Err("expected --reading-ready TARGET [READ ...] [--then READ ...]".into());
+        let usage = "--reading-ready TARGET [READ ...] [--then READ ...] [--undo READ]";
+        return Err(format!("expected {usage}").into());
     }
     if delta && args.len() != 2 {
         return Err("expected --reading-delta READ_LINE:COLUMN NEXT_LINE:COLUMN".into());
@@ -402,15 +403,22 @@ fn main() -> Result<(), Box<dyn Error>> {
                     steps.sort_by_key(|&id| range(id).start);
                     let mut marked = BTreeSet::new();
                     let marks = args.collect::<Vec<_>>();
+                    let (marks, undo) = match marks.as_slice() {
+                        [before @ .., flag, mark] if flag == "--undo" => {
+                            (before, Some((true, std::slice::from_ref(mark))))
+                        }
+                        all => (all, None),
+                    };
+                    let batches = marks.split(|arg| arg == "--then").map(|set| (false, set));
                     println!(
                         "Local reading progress for {} (open references stay open)",
                         show(declaration)
                     );
-                    for (stage, additions) in marks.split(|arg| arg == "--then").enumerate() {
-                        if stage > 0 && additions.is_empty() {
+                    for (stage, (remove, batch)) in batches.chain(undo).enumerate() {
+                        if stage > 0 && batch.is_empty() {
                             return Err("expected read positions after --then".into());
                         }
-                        for mark in additions {
+                        for mark in batch {
                             let selected = selected_at(mark)?;
                             let id = steps
                                 .iter()
@@ -423,7 +431,33 @@ fn main() -> Result<(), Box<dyn Error>> {
                             if remaining[&id] != 0 {
                                 return Err(format!("{mark} depends on a citation cycle").into());
                             }
-                            marked.insert(id);
+                            if !remove {
+                                marked.insert(id);
+                                continue;
+                            }
+                            if !marked.remove(&id) {
+                                return Err(format!("{mark} is not marked read").into());
+                            }
+                            // Follow only read callers. First discovery gives each removed
+                            // step one shortest chain of citation sites back to the selection.
+                            let mut queue = VecDeque::from([id]);
+                            let mut reason = BTreeMap::new();
+                            println!("Undo {}", show(range(id)));
+                            while let Some(step) = queue.pop_front() {
+                                print!("  removed {}", show(range(step)));
+                                let mut current = step;
+                                while let Some(&(site, next)) = reason.get(&current) {
+                                    print!(" via {} -> {}", show(site), show(range(next)));
+                                    current = next;
+                                }
+                                println!();
+                                for &(caller, site) in cited_by.get(&step).into_iter().flatten() {
+                                    if marked.remove(&caller) {
+                                        reason.insert(caller, (site, step));
+                                        queue.push_back(caller);
+                                    }
+                                }
+                            }
                         }
                         let mut blocked = BTreeSet::new();
                         let mut blockers = Vec::new();
