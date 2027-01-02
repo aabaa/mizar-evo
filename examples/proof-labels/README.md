@@ -210,3 +210,26 @@ selected goals, including the mandatory ones, and lists all ties.
 An infeasible limit shows how many more sites the group needs. The union
 counts the shared occurrence of `Seed` once. Allowances are hypothetical.
 `Seed` still resolves to the theorem and `Missing` stays unresolved.
+
+## Plan around unavailable citations
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --site-budget 4:3 5:3 6:3 --forbid 4:24 --forbid 6:31 --forbid 4:24 6:31
+```
+
+Each `--forbid` starts a separate comparison. Give one or more positions
+in reachable external or unresolved citations. The exclusion applies only
+to those occurrences. Use `--require` in a separate query.
+
+| Forbidden sites | Permanently blocked under this exclusion | Readable at 0 | Readable at 1 | Readable at 2 |
+| --- | --- | --- | --- | --- |
+| Seed at 4:24 | Left, Join | Right | Right | Right |
+| Missing at 6:31 | Join | Right | Left, Right | Left, Right |
+| Seed at 4:24 and Missing at 6:31 | Left, Join | Right | Right | Right |
+
+No budget can recover a goal that depends on a forbidden site while the
+exclusion holds. The query scores the remaining goals and lists every
+optimal allowance set. With `Seed` forbidden, allowing `Missing` ties with
+allowing nothing because `Join` still needs `Left`. With `Missing` forbidden,
+only the budget blocks `Left` at zero. One allowance for `Seed` recovers it.
+The actual resolutions stay unchanged.
