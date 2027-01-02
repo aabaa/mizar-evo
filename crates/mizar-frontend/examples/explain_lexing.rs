@@ -15,9 +15,9 @@ use mizar_lexer::{
     module_source_name_from_path,
 };
 use mizar_session::{
-    DiskSourceLoader, Edition, InMemorySessionIdAllocator, ModulePath, PackageId,
-    SessionIdAllocator, SnapshotRegistry, SourceInput, SourceOriginInput, SourceRange, TextRange,
-    ToolchainInfo, WorkspaceRoot, hash_text, normalize_path,
+    DiskSourceLoader, Edition, InMemorySessionIdAllocator, LoadingMapSegment, ModulePath,
+    PackageId, SessionIdAllocator, SnapshotRegistry, SourceInput, SourceOriginInput, SourceRange,
+    TextRange, ToolchainInfo, WorkspaceRoot, hash_text, normalize_path,
 };
 use mizar_syntax::SurfaceNodeKind;
 use std::{
@@ -344,8 +344,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok(())
     };
     const QUERIES: &str = "*, #INDEX, START..END, ?SOURCE, =SPELLING, @START..END, \
-                           parents@START..END, outermost@START..END#INDEX,... or \
-                           slices@START..END#INDEX,...";
+                           parents@START..END, outermost@START..END#INDEX,..., \
+                           slices@START..END#INDEX,... or fold@START..END#INDEX,.../pN";
     let show = |q: &str| -> Result<(), Box<dyn Error>> {
         if q == "*" {
             for i in 0..tokens.len() {
@@ -378,10 +378,16 @@ fn main() -> Result<(), Box<dyn Error>> {
             for i in hits {
                 explain(i)?;
             }
-        } else if let Some((mode @ ("" | "parents" | "outermost" | "slices"), at)) =
+        } else if let Some((mode @ ("" | "parents" | "outermost" | "slices" | "fold"), at)) =
             q.split_once('@')
         {
-            let slices = mode == "slices";
+            let (at, reopen) = if mode == "fold" {
+                let (at, id) = at.split_once("/p").ok_or("expected /pN to reopen")?;
+                (at, Some(id.parse::<usize>()?))
+            } else {
+                (at, None)
+            };
+            let slices = mode == "slices" || reopen.is_some();
             let (at, requested) = if mode == "outermost" || slices {
                 let (at, indices) = at.split_once('#').ok_or("expected #INDEX,...")?;
                 (at, Some(indices))
@@ -513,6 +519,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             retained[nested] = false;
                         }
                     }
+                    if reopen.is_some_and(|k| retained.get(k) != Some(&true)) {
+                        return Err("expected an outermost parent to reopen".into());
+                    }
+                    let mut folds = BTreeMap::new();
                     emit!("units={}", retained.iter().filter(|&&keep| keep).count());
                     for (k, (outer, parent, _)) in candidates.iter().enumerate() {
                         if !retained[k] {
@@ -554,8 +564,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                             } else if cursor < outer.end {
                                 pieces.push(("outer-exclusive", k, cursor, outer.end));
                             }
+                            let mut children = Vec::new();
                             let mut joined = String::new();
                             for (role, p, start, end) in pieces {
+                                if reopen.is_some() && p != k {
+                                    children.push(p);
+                                }
                                 let part = &unit[start - outer.start..end - outer.start];
                                 joined.push_str(part);
                                 emit!("  {role} p{p} {start}..{end} original={part:?}");
@@ -563,7 +577,58 @@ fn main() -> Result<(), Box<dyn Error>> {
                             if joined != unit {
                                 return Err("slices do not reconstruct original parent".into());
                             }
+                            if reopen.is_some() {
+                                folds.insert(k, children);
+                            }
                         }
+                    }
+                    if let Some(k) = reopen {
+                        // Recover the entire disk snapshot, including gaps outside selected units.
+                        let mut disk = String::with_capacity(len);
+                        if let Some(map) = &source.loading_map {
+                            for segment in &map.segments {
+                                disk.push_str(match segment {
+                                    LoadingMapSegment::Original { loaded, .. } => {
+                                        &text[loaded.start..loaded.end]
+                                    }
+                                    LoadingMapSegment::RemovedLeadingBom { .. } => "\u{feff}",
+                                    LoadingMapSegment::NormalizedNewline { .. } => "\r\n",
+                                    _ => return Err("unknown disk loading segment".into()),
+                                });
+                            }
+                        } else {
+                            disk.push_str(text);
+                        }
+                        let render = |folded: &[usize], expand: bool| {
+                            let mut preview = String::with_capacity(len);
+                            let mut cursor = 0;
+                            for &p in folded {
+                                let (bytes, parent, _) = &candidates[p];
+                                preview.push_str(&disk[cursor..bytes.start]);
+                                if expand {
+                                    let r = parent.range();
+                                    preview.push_str(&text[r.start..r.end]);
+                                } else {
+                                    preview.push_str(&format!("<p{p}>"));
+                                }
+                                cursor = bytes.end;
+                            }
+                            preview.push_str(&disk[cursor..]);
+                            preview
+                        };
+                        let mut folded: Vec<_> = folds.keys().copied().collect();
+                        emit!("folded={}", serde_json::to_string(&render(&folded, false))?);
+                        let slot = folded.iter().position(|&p| p == k).ok_or("missing fold")?;
+                        folded.splice(slot..=slot, folds[&k].iter().copied());
+                        emit!(
+                            "reopened p{k}={}",
+                            serde_json::to_string(&render(&folded, false))?
+                        );
+                        let expanded = render(&folded, true);
+                        if expanded != disk {
+                            return Err("expanded preview differs from original".into());
+                        }
+                        emit!("expanded={}", serde_json::to_string(&expanded)?);
                     }
                     return Ok(());
                 }

@@ -1,4 +1,5 @@
 """Exercise a built explain_lexing binary on fresh disk sources."""
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -119,6 +120,22 @@ class Lexing(unittest.TestCase):
         inner, exclusive, separate = re.findall(r'original="(.*)"', selection)
         self.assertEqual((inner + exclusive).encode(), DEMO[305:314])
         self.assertEqual(separate.encode(), DEMO[406:411])
+
+    def test_operator_folds(self):
+        report = self.inspect("fold@222..226#119,84,88,84/p1")
+        self.assertEqual(self.path.read_bytes(), DEMO)
+        header, views = report.split("\nfolded=")
+        self.assertNotRegex(header, r"(?m)^(parse|lex|preprocess) ")
+        self.assertIn("duplicate #84\nunits=2\nunit p1 305..314 ", header)
+        self.assertIn("  #84 306..308 parent=p0 305..311 -> p1 305..314\n", header)
+        self.assertIn("  #88 311..313 parent=p1 305..314 -> p1 305..314\n", header)
+        self.assertIn("  #119 408..410 parent=p2 406..411 -> p2 406..411\n", header)
+        folded, rest = views.split("\nreopened p1=")
+        reopened, expanded = rest.split("\nexpanded=")
+        tail = DEMO[314:406] + b"<p2>" + DEMO[411:]
+        self.assertEqual(json.loads(folded).encode(), DEMO[:305] + b"<p1>" + tail)
+        self.assertEqual(json.loads(reopened).encode(), DEMO[:305] + b"<p0>" + DEMO[311:314] + tail)
+        self.assertEqual(json.loads(expanded).encode(), DEMO)
 
     def test_original_bytes_and_inverse_after_file_changes(self):
         raw = b"\xef\xbb\xbf" + DEMO.replace(b"\n", b"\r\n")
