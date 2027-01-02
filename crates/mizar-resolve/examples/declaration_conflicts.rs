@@ -33,6 +33,11 @@
 //! Insert --mandatory ID before the budgets to reserve one target first (e.g.
 //! --budget 8 Facet 296 269 320 --mandatory 6 45 46 89). If it fits, maximize
 //! the number of extra targets as above. Otherwise report the missing bytes.
+//! Use --switch SHELL MARKER BYTE START END IDS BUDGET ... to change budgets in order.
+//! IDS lists displayed targets separated by commas, or - for none. At each step keep
+//! as many as possible, then show as many whole targets as possible at minimum cost.
+//! Equal costs follow source order. Use --from IDS to start another sequence, e.g.
+//! --switch 8 Facet 296 269 320 - 89 46 43 --from 6 46 43 --from - 46.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -104,13 +109,14 @@ enum Preview {
     Extract(usize, TextRange),
     Plan(usize, Vec<TextRange>),
     Budget(usize, TextRange, Option<usize>, Vec<usize>),
+    Switch(usize, TextRange, Vec<(Vec<usize>, Vec<usize>)>),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...] | --budget SHELL MARKER BYTE START END [--mandatory ID] BUDGET ...)"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...] | --budget SHELL MARKER BYTE START END [--mandatory ID] BUDGET ... | --switch SHELL MARKER BYTE START END IDS BUDGET ... [--from IDS BUDGET ...])"
                 .into(),
         );
     };
@@ -167,6 +173,31 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .map(|s| s.parse())
                         .collect::<Result<_, _>>()?,
                 ),
+            )
+        }
+        [mode, shell, marker, byte, start, end, steps @ ..] if mode == "--switch" => {
+            let mut sequences = Vec::new();
+            for sequence in steps.split(|s| s == "--from") {
+                let [ids, budgets @ ..] = sequence else {
+                    return Err("expected displayed target IDs or -".into());
+                };
+                let displayed = if ids == "-" {
+                    Vec::new()
+                } else {
+                    ids.split(',').map(str::parse).collect::<Result<_, _>>()?
+                };
+                sequences.push((
+                    displayed,
+                    budgets
+                        .iter()
+                        .map(|s| s.parse())
+                        .collect::<Result<_, _>>()?,
+                ));
+            }
+            Query::Preview(
+                shell.parse()?,
+                marker.clone(),
+                Preview::Switch(byte.parse()?, selection(start, end)?, sequences),
             )
         }
         [mode, rest @ ..] if mode == "--split" || mode == "--closure" => {
@@ -719,7 +750,8 @@ fn marker_preview(
     if let Preview::Expand(byte)
     | Preview::Extract(byte, _)
     | Preview::Plan(byte, _)
-    | Preview::Budget(byte, ..) = mode
+    | Preview::Budget(byte, ..)
+    | Preview::Switch(byte, ..) = mode
     {
         let index = positions
             .iter()
@@ -740,7 +772,9 @@ fn marker_preview(
             Preview::Budget(_, _, _, budgets) if budgets.is_empty() => {
                 return Err("expected at least one byte budget".into());
             }
-            Preview::Budget(_, range, ..) => (std::slice::from_ref(range), true),
+            Preview::Budget(_, range, ..) | Preview::Switch(_, range, _) => {
+                (std::slice::from_ref(range), true)
+            }
             _ => (&[], false),
         };
         for range in selections {
@@ -797,15 +831,17 @@ fn marker_preview(
                     if start < end && plan {
                         targets.push(id);
                         additional += span.len();
-                        if let Preview::Budget(_, _, mandatory, _) = &mode {
-                            if *mandatory == Some(id) {
+                        match &mode {
+                            Preview::Budget(_, _, Some(required), _) if *required == id => {
                                 if mandatory_cost != 0 {
                                     return Err("ambiguous mandatory target".into());
                                 }
                                 mandatory_cost = span.len();
-                            } else {
+                            }
+                            Preview::Budget(..) | Preview::Switch(..) => {
                                 by_cost.entry(span.len()).or_default().push(id);
                             }
+                            _ => {}
                         }
                         writeln!(
                             report,
@@ -835,6 +871,49 @@ fn marker_preview(
                     report,
                     "targets={targets:?} additional={additional} included={included} gaps={gaps}"
                 )?;
+            }
+            if let Preview::Switch(_, _, sequences) = &mode {
+                let candidates = targets.iter().copied().collect::<BTreeSet<_>>();
+                if candidates.len() != targets.len() {
+                    return Err("ambiguous switch target".into());
+                }
+                for (ids, budgets) in sequences {
+                    let mut displayed = ids.iter().copied().collect::<BTreeSet<_>>();
+                    if displayed.len() != ids.len() || !displayed.is_subset(&candidates) {
+                        return Err("expected distinct displayed targets in the selection".into());
+                    }
+                    if budgets.is_empty() {
+                        return Err("expected at least one byte budget".into());
+                    }
+                    writeln!(report, "displayed={ids:?}")?;
+                    for &budget in budgets {
+                        let (mut retained, mut hidden, mut new) =
+                            (Vec::new(), Vec::new(), Vec::new());
+                        let mut cost = 0;
+                        // The cheapest maximum retention leaves the most room for new targets.
+                        for (keep, chosen) in [(true, &mut retained), (false, &mut new)] {
+                            for (&price, group) in &by_cost {
+                                for &id in group {
+                                    if displayed.contains(&id) != keep {
+                                        continue;
+                                    }
+                                    if price <= budget - cost {
+                                        chosen.push(id);
+                                        cost += price;
+                                    } else if keep {
+                                        hidden.push(id);
+                                    }
+                                }
+                            }
+                        }
+                        displayed = retained.iter().chain(&new).copied().collect();
+                        writeln!(
+                            report,
+                            "budget={budget} retained={retained:?} hidden={hidden:?} new={new:?} count={} cost={cost}",
+                            displayed.len()
+                        )?;
+                    }
+                }
             }
             if let Preview::Budget(_, _, mandatory, budgets) = &mode {
                 if let Some(id) = mandatory {
@@ -1106,6 +1185,48 @@ fn reserves_mandatory_target_before_budgeting_extras() {
     assert!(compare(2, 16, vec![10]).is_err()); // already open
     assert!(compare(5, 14, vec![10]).is_err()); // outside selection
     assert!(compare(99, 16, vec![10]).is_err());
+}
+
+#[test]
+fn switches_budgets_by_retention_then_count_then_cost() {
+    let ranges = [
+        (1, TextRange::new(0, 4)),
+        (2, TextRange::new(4, 6)),
+        (4, TextRange::new(9, 11)),
+        (3, TextRange::new(11, 13)),
+        (5, TextRange::new(13, 15)),
+    ];
+    let switch = |end, sequences| {
+        let mode = Preview::Switch(4, TextRange::new(1, end), sequences);
+        marker_preview("λλab◆éxyzz!", ranges.into_iter(), "◆", mode)
+    };
+    // Keeping 1 beats two cheaper targets. At 8, three targets can cost either 6 or 8.
+    let report = switch(
+        16,
+        vec![
+            (vec![1], vec![4, 3, 6, 4, 0]),
+            (vec![1, 3], vec![4]),
+            (vec![], vec![8]),
+        ],
+    )
+    .unwrap();
+    assert!(report.ends_with(concat!(
+        "targets=[1, 4, 3, 5] additional=10 included=2 gaps=3\n",
+        "displayed=[1]\n",
+        "budget=4 retained=[1] hidden=[] new=[] count=1 cost=4\n",
+        "budget=3 retained=[] hidden=[1] new=[4] count=1 cost=2\n",
+        "budget=6 retained=[4] hidden=[] new=[3, 5] count=3 cost=6\n",
+        "budget=4 retained=[4, 3] hidden=[5] new=[] count=2 cost=4\n",
+        "budget=0 retained=[] hidden=[4, 3] new=[] count=0 cost=0\n",
+        "displayed=[1, 3]\n",
+        "budget=4 retained=[3] hidden=[1] new=[4] count=2 cost=4\n",
+        "displayed=[]\n",
+        "budget=8 retained=[] hidden=[] new=[4, 3, 5] count=3 cost=6\n"
+    )));
+    for ids in [vec![2], vec![5], vec![1, 1], vec![99]] {
+        assert!(switch(14, vec![(ids, vec![10])]).is_err());
+    }
+    assert!(switch(16, vec![(vec![], vec![])]).is_err());
 }
 
 #[test]
