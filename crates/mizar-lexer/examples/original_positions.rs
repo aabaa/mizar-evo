@@ -31,6 +31,9 @@
 //! Use `--shrink-tokens 54 63 54 55` to find the largest nonempty subrange
 //! of each pair without splitting a token. The first keeps 57..61. The
 //! second lies between pieces of #13, so it has no nonempty solution.
+//! Use `--nearest-tokens 54 63` to find all intact ranges with positive
+//! overlap that minimize total endpoint movement in original bytes.
+//! Both 52..61 and 52..65 move the endpoints by four bytes in total.
 //! Separator anchors and incomplete projections prevent a decision.
 //! These endpoint checks make no claim about edit safety.
 //!
@@ -55,16 +58,17 @@ use std::{
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --expand-tokens START END | --shrink-tokens START END [START END ...] | --close-disjoint START END START END | --interference START END START END]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --expand-tokens START END | --shrink-tokens START END [START END ...] | --nearest-tokens START END [START END ...] | --close-disjoint START END START END | --interference START END START END]";
     let interference = args.get(1).is_some_and(|flag| flag == "--interference");
     let split = args.get(1).is_some_and(|flag| flag == "--split-tokens");
     let expand = args.get(1).is_some_and(|flag| flag == "--expand-tokens");
+    let nearest = args.get(1).is_some_and(|flag| flag == "--nearest-tokens");
     let offset = |byte: &std::ffi::OsString| {
         byte.to_str()
             .and_then(|s| s.parse::<usize>().ok())
             .ok_or(usage)
     };
-    let mut shrink_ranges = Vec::new();
+    let mut ranges = Vec::new();
     let (path, at, neighbors, selection) = match args.as_slice() {
         [path] => (path, None, vec![], None),
         [path, flag, byte] if flag == "--at" => (path, Some(offset(byte)?), vec![], None),
@@ -74,7 +78,7 @@ fn main() -> Result<(), String> {
             bytes.iter().map(offset).collect::<Result<Vec<_>, _>>()?,
             None,
         ),
-        [path, flag, bytes @ ..] if flag == "--shrink-tokens" && !bytes.is_empty() => {
+        [path, flag, bytes @ ..] if (flag == "--shrink-tokens" || nearest) && !bytes.is_empty() => {
             let (pairs, []) = bytes.as_chunks::<2>() else {
                 return Err(usage.into());
             };
@@ -83,7 +87,7 @@ fn main() -> Result<(), String> {
                 if start >= end {
                     return Err("selection requires START < END".into());
                 }
-                shrink_ranges.push((SourceRange::new(start, end), true, None));
+                ranges.push((SourceRange::new(start, end), true, None));
             }
             (path, None, vec![], None)
         }
@@ -113,14 +117,12 @@ fn main() -> Result<(), String> {
         }
         _ => return Err(usage.into()),
     };
-    let shrink = !shrink_ranges.is_empty();
-    let endpoints = expand || shrink;
+    let batch = !ranges.is_empty();
+    let endpoints = expand || batch;
     let bytes = fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
     let loaded = load_source_text_from_bytes(&bytes).map_err(|e| format!("load {e:?}: {e}"))?;
     if at.iter().chain(&neighbors).any(|&byte| byte > bytes.len())
-        || shrink_ranges
-            .iter()
-            .any(|(range, _, _)| range.end > bytes.len())
+        || ranges.iter().any(|(range, _, _)| range.end > bytes.len())
         || selection.is_some_and(|(first, _, second)| second.unwrap_or(first).end > bytes.len())
     {
         return Err(format!("original byte outside 0..={}", bytes.len()));
@@ -141,7 +143,7 @@ fn main() -> Result<(), String> {
         )
     };
     println!("file={path:?} half-open bytes, zero-based line:byte:utf16");
-    if !neighbors.is_empty() || selection.is_some() || shrink {
+    if !neighbors.is_empty() || selection.is_some() || batch {
         struct Fragment {
             token: usize,
             lexical: SourceRange,
@@ -162,7 +164,7 @@ fn main() -> Result<(), String> {
                     if loaded.text[anchor.start..anchor.end]
                         != pre.lexical_text[lexical.start..lexical.end]
                     {
-                        if shrink {
+                        if batch {
                             separators.push(project(anchor).ok_or("unprojectable anchor")?);
                         }
                         if (interference || split || expand)
@@ -208,7 +210,7 @@ fn main() -> Result<(), String> {
             }
         }
         let location = |span| position(original, &file_lines, span);
-        if shrink {
+        if batch {
             // Every lexical byte must be projected or be an inserted single space.
             let direct: usize = fragments.iter().map(|p| p.lexical.len()).sum();
             if direct + separators.len() != pre.lexical_text.len()
@@ -235,7 +237,7 @@ fn main() -> Result<(), String> {
                 );
             }
         };
-        for (requested, close, second) in selection.into_iter().chain(shrink_ranges) {
+        for (requested, close, second) in selection.into_iter().chain(ranges) {
             if endpoints && original.get(requested.start..requested.end).is_none() {
                 return Err("selection endpoints must be UTF-8 boundaries".into());
             }
@@ -279,7 +281,7 @@ fn main() -> Result<(), String> {
                         // Direct pieces partition the surviving original bytes.
                         // Adding siblings cannot touch another token unless we
                         // also fill the gaps, as the continuous mode does.
-                        if second.is_some() || split || shrink {
+                        if second.is_some() || split || batch {
                             continue;
                         }
                         for part in parts {
@@ -293,20 +295,55 @@ fn main() -> Result<(), String> {
                         break;
                     }
                 }
-                if shrink {
+                if batch {
                     // Ordered spans cannot interleave. Moving inward past the
                     // token split at each end gives the two extreme legal cuts.
-                    let [left, right] = [requested.start, requested.end].map(|cut| {
+                    let [left_hit, right_hit] = [requested.start, requested.end].map(|cut| {
                         triggers.iter().find_map(|(&id, &(span, _))| {
                             (span.start < cut && cut < span.end).then_some((id, span))
                         })
                     });
-                    let start = left.map_or(requested.start, |(_, span)| span.end);
-                    let end = right.map_or(requested.end, |(_, span)| span.start);
-                    let [left, right] = [left, right].map(|cause| match cause {
+                    let start = left_hit.map_or(requested.start, |(_, span)| span.end);
+                    let end = right_hit.map_or(requested.end, |(_, span)| span.start);
+                    let [left, right] = [left_hit, right_hit].map(|cause| match cause {
                         Some((id, _)) => format!("#{id}"),
                         None => "none".to_owned(),
                     });
+                    if nearest {
+                        // Only the closest legal cut in each direction can win.
+                        // Moving a farther cut back preserves positive overlap.
+                        let starts = left_hit
+                            .map(|(_, span)| span.start)
+                            .into_iter()
+                            .chain([start]);
+                        let ends = [end].into_iter().chain(right_hit.map(|(_, span)| span.end));
+                        let mut choices = Vec::new();
+                        for a in starts {
+                            for b in ends.clone() {
+                                if let Some(range) = SourceRange::try_new(a, b)
+                                    && overlaps(range, requested)
+                                {
+                                    let cost =
+                                        a.abs_diff(requested.start) + b.abs_diff(requested.end);
+                                    choices.push((cost, range));
+                                }
+                            }
+                        }
+                        let minimum = choices
+                            .iter()
+                            .map(|&(cost, _)| cost)
+                            .min()
+                            .ok_or("no overlapping token interval")?;
+                        for (cost, range) in choices {
+                            if cost == minimum {
+                                println!(
+                                    "nearest original={} moved-bytes={cost} left-token={left} right-token={right}",
+                                    location(range)
+                                );
+                            }
+                        }
+                        continue;
+                    }
                     if start >= end {
                         // The same token can exclude both ends. Count those bytes once.
                         println!(
