@@ -16,6 +16,9 @@
 //! Use `--close-disjoint 53 54 62 63` for two separated byte ranges.
 //! Only the two CRLFs of #13 and the spelling of #14 are selected.
 //! Gaps between or within the requests stay outside the fragment set.
+//! Use `--interference 52 54 55 57` to close each range separately. Each
+//! CRLF brings in #13, so both closures contain both fragments. Neither
+//! contains the intervening byte or #14. This does not establish edit safety.
 //!
 //! With `--at`, the cursor selects a single point.
 //! Both sides of a seam qualify. A hit shows the entire projection, including
@@ -38,7 +41,8 @@ use std::{
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --close-disjoint START END START END]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --close-disjoint START END START END | --interference START END START END]";
+    let interference = args.get(1).is_some_and(|flag| flag == "--interference");
     let offset = |byte: &std::ffi::OsString| {
         byte.to_str()
             .and_then(|s| s.parse::<usize>().ok())
@@ -66,7 +70,7 @@ fn main() -> Result<(), String> {
                 Some((range, flag == "--close-tokens", None)),
             )
         }
-        [path, flag, a, b, c, d] if flag == "--close-disjoint" => {
+        [path, flag, a, b, c, d] if flag == "--close-disjoint" || interference => {
             let (a, b, c, d) = (offset(a)?, offset(b)?, offset(c)?, offset(d)?);
             if !(a < b && b < c && c < d) {
                 return Err("need two nonempty, separated ranges in source order".into());
@@ -109,6 +113,7 @@ fn main() -> Result<(), String> {
         let map = &pre.preprocess_map;
         let mut fragments = Vec::new();
         let mut removed = Vec::new();
+        let overlaps = |a: SourceRange, b: SourceRange| a.start.max(b.start) < a.end.min(b.end);
         // Project each piece separately. A whole-token projection can include
         // a removed comment that subsumes its preserved newline anchors.
         for segment in &map.segments {
@@ -119,6 +124,14 @@ fn main() -> Result<(), String> {
                     if loaded.text[anchor.start..anchor.end]
                         != pre.lexical_text[lexical.start..lexical.end]
                     {
+                        if interference && let Some((left, _, Some(right))) = selection {
+                            let span = project(anchor).ok_or("unprojectable anchor")?;
+                            if overlaps(span, left) || overlaps(span, right) {
+                                return Err(
+                                    "selection overlaps a synthetic separator anchor".into()
+                                );
+                            }
+                        }
                         continue;
                     }
                     lexical
@@ -179,10 +192,8 @@ fn main() -> Result<(), String> {
                     let before = selection;
                     for parts in fragments.chunk_by(|a, b| a.token == b.token) {
                         let Some(hit) = parts.iter().find(|p| {
-                            let overlaps = |r: SourceRange| {
-                                p.original.start.max(r.start) < p.original.end.min(r.end)
-                            };
-                            overlaps(before) || second.is_some_and(overlaps)
+                            overlaps(p.original, before)
+                                || second.is_some_and(|r| overlaps(p.original, r))
                         }) else {
                             continue;
                         };
@@ -195,7 +206,7 @@ fn main() -> Result<(), String> {
                         {
                             return Err(format!("incomplete direct projection for token #{id}"));
                         }
-                        triggers.entry(id).or_insert(hit.original);
+                        triggers.entry(id).or_insert((hit.original, parts));
                         // Direct pieces partition the surviving original bytes.
                         // Adding siblings cannot touch another token unless we
                         // also fill the gaps, as the continuous mode does.
@@ -214,8 +225,34 @@ fn main() -> Result<(), String> {
                 if let Some(other) = second {
                     println!("selection original={}", location(other));
                     println!("distinct tokens={}", triggers.len());
-                    for (&id, &trigger) in &triggers {
+                    for (&id, &(trigger, parts)) in &triggers {
                         let token = &raw.tokens[id];
+                        if interference {
+                            // Only the original requests can trigger a token. Each
+                            // matching side then owns every piece printed below.
+                            let [mut left, mut right] = [requested, other].map(|range| {
+                                parts
+                                    .iter()
+                                    .filter(move |p| overlaps(p.original, range))
+                                    .peekable()
+                            });
+                            let class = match (left.peek(), right.peek()) {
+                                (Some(_), Some(_)) => "shared",
+                                (Some(_), None) => "left-only",
+                                (None, Some(_)) => "right-only",
+                                (None, None) => unreachable!("selected token has a trigger"),
+                            };
+                            println!("{class} token=#{id} {:?} {:?}", token.kind, token.lexeme);
+                            for (side, hits) in [("left", left), ("right", right)] {
+                                for part in hits {
+                                    println!(
+                                        "  {side} token=#{id} triggered-by={}",
+                                        location(part.original)
+                                    );
+                                }
+                            }
+                            continue;
+                        }
                         println!(
                             "token=#{id} {:?} {:?} triggered-by={}",
                             token.kind,
@@ -283,7 +320,7 @@ fn main() -> Result<(), String> {
                         let part = &fragments[i];
                         if close {
                             let id = part.token;
-                            let trigger = triggers[&id];
+                            let (trigger, _) = triggers[&id];
                             let reason = if side.is_empty() {
                                 "requested"
                             } else if part.original == trigger {
