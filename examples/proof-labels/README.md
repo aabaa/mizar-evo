@@ -188,3 +188,25 @@ The overall shortfall counts shared sites once.
 Allowing only `Missing` leaves `Join` blocked through `Left`. Allowing
 `Seed` once covers that citation for both goals. The prerequisite `Base`
 doesn't count toward the score because it wasn't selected.
+
+## Keep selected goals mandatory
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --site-budget 4:3 5:3 6:3 --require 6:3 --require 4:3 --require 5:3 --require 4:3 6:3
+```
+
+Each `--require` starts a separate comparison. Give one or more positions
+for goals already selected. Every goal in that group must be readable.
+Among qualifying sets, the query maximizes the total number of readable
+selected goals, including the mandatory ones, and lists all ties.
+
+| Mandatory goals | Required sites | Limit 0 | Limit 1 | Limit 2 |
+| --- | --- | --- | --- | --- |
+| Join | Seed at 4:24 and Missing at 6:31 | Short 2 | Short 1 | 3 readable |
+| Left | Seed at 4:24 | Short 1 | 2 readable | 3 readable |
+| Right | None | 1 readable | 2 readable | 3 readable |
+| Left and Join | Seed at 4:24 and Missing at 6:31 | Short 2 | Short 1 | 3 readable |
+
+An infeasible limit shows how many more sites the group needs. The union
+counts the shared occurrence of `Seed` once. Allowances are hypothetical.
+`Seed` still resolves to the theorem and `Missing` stays unresolved.
