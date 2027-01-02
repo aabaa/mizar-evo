@@ -345,6 +345,37 @@ contained in either excerpt stays out of the appendix, even when the other
 excerpt uses it. This view infers no implicit dependencies or scope and
 makes no claim that the excerpts compile.
 
+## How many bytes does a common appendix save?
+
+Start the second excerpt at the first use of `item` on [line 4](src/boxes.miz#L4).
+It now includes a whole use of `#0 Inner` as well as `#1 Outer`.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-distribution 57 90 107 256
+```
+
+After the written uses, each row gives the original declaration span and
+identifier in source order. The numbers after `|` count identifier bytes.
+Each excerpt needs one copy per used binding ID it lacks. The common
+appendix needs one copy only when neither excerpt contains the declaration.
+
+```text
+#0 [17, 22) Inner (shared, common appendix) | first 5, second 5, common 5, duplicate 5, saved 5
+#1 [24, 29) Outer (shared, common appendix) | first 5, second 5, common 5, duplicate 5, saved 5
+#2 [86, 90) item (second only, included in first) | first 0, second 4, common 0, duplicate 0, saved 4
+#3 [175, 180) Inner (second only, included in second) | first 0, second 0, common 0, duplicate 0, saved 0
+#4 [182, 188) Middle (second only, included in second) | first 0, second 0, common 0, duplicate 0, saved 0
+#5 [190, 195) Outer (second only, included in second) | first 0, second 0, common 0, duplicate 0, saved 0
+first missing 2 declarations (10 bytes), second missing 3 (14 bytes)
+separate 5 copies (24 bytes), common appendix 2 (10 bytes), 10 duplicate bytes, 14 bytes saved
+```
+
+Separate additions repeat 10 bytes across the two excerpts, five each for
+`#0` and `#1`. Sharing saves another four because the first excerpt already
+contains `#2 item`. Both uses in the second excerpt need the same declaration.
+The theorem's `#3 Inner` and `#5 Outer` supply only their own IDs. As above,
+only whole written uses count. The comparison infers no implicit dependencies.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
