@@ -267,3 +267,30 @@ one-way #0 -> #5 [83..185) | 102 bytes
 mutual #4 <-> #5 [166..185) | 19 bytes
 no mutual partner #0
 ```
+
+## Which nearest partners change if one occurrence is unavailable?
+
+Use `exclude START END FILE BYTE` with the same selectors as `fixed`.
+The complete entry range identifies the partner to exclude (B). The
+declaration position selects the starting uses (A). All checked rows
+stay in the table. Only that one B occurrence becomes ineligible as
+a partner, even if it lies inside a replacement passage.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages exclude 166 176 src/east.miz 40
+```
+
+In `folio`, start at `E.Stamp` (#5) and exclude `W.AgreeDef` (#4).
+Reaching the other use of the west predicate, `W.agrees(x,x)` (#0),
+adds **83 original bytes**.
+
+```text
+before #5 -> #4 [166..185) | 19 bytes
+  substitute #5 -> #0 [83..185) | 102 bytes (+83)
+```
+
+The comparison lists only sources that lose a nearest partner. It shows
+every remaining minimum, including distinct rows with the same passage.
+A `surviving tie` adds zero bytes. With `no candidate`, there is no new
+passage or growth to measure.

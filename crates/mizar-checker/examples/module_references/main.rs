@@ -22,7 +22,7 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | directed FILE BYTE FILE BYTE | mutual FILE BYTE FILE BYTE | fixed START END FILE BYTE]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE | directed FILE BYTE FILE BYTE | mutual FILE BYTE FILE BYTE | fixed START END FILE BYTE | exclude START END FILE BYTE]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
@@ -30,6 +30,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let files = matches!(query, [action, ..] if action == "files");
     let directed = matches!(query, [action, ..] if action == "directed");
     let mutual = matches!(query, [action, ..] if action == "mutual");
+    let exclude = matches!(query, [action, ..] if action == "exclude");
     let mut open_at = None;
     let mut span_at = Vec::new();
     let mut fixed = None;
@@ -62,7 +63,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             (None, None, vec![], None)
         }
-        [action, start, end, file, byte] if action == "fixed" => {
+        [action, start, end, file, byte] if action == "fixed" || exclude => {
             fixed = Some(start.parse::<usize>()?..end.parse()?);
             span_at.push((root.join(file).canonicalize()?, byte.parse::<usize>()?));
             (None, None, vec![], None)
@@ -201,6 +202,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // A call and a citation can have different spellings and the same SymbolId.
     let mut owners = BTreeMap::new();
     let mut fixed_owner = None;
+    let mut excluded = None;
     for (id, row) in checked.iter() {
         let site = row.site();
         let (at, bytes) = location(&root, source, site.range(), exact)?;
@@ -211,7 +213,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             if fixed_owner.replace(target.symbol()).is_some() {
                 return Err("ambiguous fixed reference".into());
             }
-            writeln!(report, "Fixed #{} {at}", id.index())?;
+            if exclude {
+                excluded = Some((id.index(), bytes.clone()));
+                writeln!(report, "Excluded partner #{} {at}", id.index())?;
+            } else {
+                writeln!(report, "Fixed #{} {at}", id.index())?;
+            }
         }
         if use_at.is_some_and(|offset| !bytes.contains(&offset)) {
             continue;
@@ -336,8 +343,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             for (index, line, .., range) in uses {
                 let link = format!("{line} -> {name} {at}");
                 links.push((range.start, range.end, index, i, link));
-                // Keep every contained link, but only the fixed occurrence can form a pair.
-                if !anchored || fixed.as_ref() == Some(&range) {
+                // Exclusion needs all original pairs. Only fixed restricts the initial set.
+                if !anchored || exclude || fixed.as_ref() == Some(&range) {
                     sites[i].push(range);
                 }
             }
@@ -431,16 +438,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         if a.is_empty() || b.is_empty() {
             return Err("expected two referenced source declarations".into());
         }
-        writeln!(report, "{} candidate pairs", a.len() * b.len())?;
+        let stage = if exclude { " before exclusion" } else { "" };
+        writeln!(report, "{} candidate pairs{stage}", a.len() * b.len())?;
         links.sort();
-        if directed || mutual {
+        if directed || mutual || exclude {
             let mut occurrences = [Vec::new(), Vec::new()];
             for (start, end, id, side, link) in links {
                 occurrences[side].push((id, start..end));
                 writeln!(report, "{} {link}", ["A", "B"][side])?;
             }
             let [first, second] = &occurrences;
-            if mutual {
+            if let Some(partner) = excluded {
+                exclusion_changes(&mut report, first, second, partner)?;
+            } else if mutual {
                 mutual_pairs(&mut report, first, second)?;
             } else {
                 writeln!(report, "A -> B")?;
@@ -513,6 +523,56 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("No matching checked occurrence in this entry.");
     } else {
         print!("{report}");
+    }
+    Ok(())
+}
+
+fn exclusion_changes(
+    report: &mut String,
+    from: &[(usize, Range<usize>)],
+    to: &[(usize, Range<usize>)],
+    (excluded, site): (usize, Range<usize>),
+) -> std::fmt::Result {
+    let mut changed = false;
+    for (id, x) in from {
+        let span = |y: &Range<usize>| x.start.min(y.start)..x.end.max(y.end);
+        let old = span(&site);
+        let remaining = to.iter().filter(|(j, _)| *j != excluded);
+        let best = remaining.clone().map(|(_, y)| span(y).len()).min();
+        // Only sources that chose the excluded partner lose a nearest choice.
+        if best.is_some_and(|len| len < old.len()) {
+            continue;
+        }
+        changed = true;
+        writeln!(
+            report,
+            "before #{id} -> #{excluded} [{}..{}) | {} bytes",
+            old.start,
+            old.end,
+            old.len()
+        )?;
+        let Some(len) = best else {
+            writeln!(report, "  no candidate")?;
+            continue;
+        };
+        let kind = if len == old.len() {
+            "surviving tie"
+        } else {
+            "substitute"
+        };
+        for (j, y) in remaining {
+            let Range { start, end } = span(y);
+            if end - start == len {
+                writeln!(
+                    report,
+                    "  {kind} #{id} -> #{j} [{start}..{end}) | {len} bytes (+{})",
+                    len - old.len()
+                )?;
+            }
+        }
+    }
+    if !changed {
+        writeln!(report, "No nearest partners changed.")?;
     }
     Ok(())
 }
@@ -608,6 +668,56 @@ fn shortest_spans(a: &[Range<usize>], b: &[Range<usize>]) -> BTreeSet<(usize, us
         }
     }
     spans
+}
+
+#[test]
+fn exclusion_keeps_all_next_partners_only_for_affected_sources() {
+    let from = [(1, 10..12), (2, 15..16)];
+    let to = [(3, 6..8), (4, 9..10), (5, 14..16), (6, 30..31)];
+    let mut report = String::new();
+    exclusion_changes(&mut report, &from, &to, to[1].clone()).unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "before #1 -> #4 [9..12) | 3 bytes\n",
+            "  substitute #1 -> #3 [6..12) | 6 bytes (+3)\n",
+            "  substitute #1 -> #5 [10..16) | 6 bytes (+3)\n",
+        )
+    );
+    report.clear();
+    exclusion_changes(&mut report, &from, &to, to[3].clone()).unwrap();
+    assert_eq!(report, "No nearest partners changed.\n");
+}
+
+#[test]
+fn exclusion_preserves_surviving_ties_by_row_even_in_one_passage() {
+    let from = [(7, 10..20)];
+    let to = [(1, 11..12), (2, 13..14), (3, 15..16), (4, 19..21)];
+    let mut report = String::new();
+    exclusion_changes(&mut report, &from, &to, to[1].clone()).unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "before #7 -> #2 [10..20) | 10 bytes\n",
+            "  surviving tie #7 -> #1 [10..20) | 10 bytes (+0)\n",
+            "  surviving tie #7 -> #3 [10..20) | 10 bytes (+0)\n",
+        )
+    );
+}
+
+#[test]
+fn exclusion_of_only_partner_leaves_each_source_without_a_distance() {
+    let from = [(2, 1..4), (8, 10..11)];
+    let to = [(6, 6..7)];
+    let mut report = String::new();
+    exclusion_changes(&mut report, &from, &to, to[0].clone()).unwrap();
+    assert_eq!(
+        report,
+        concat!(
+            "before #2 -> #6 [1..7) | 6 bytes\n  no candidate\n",
+            "before #8 -> #6 [6..11) | 5 bytes\n  no candidate\n",
+        )
+    );
 }
 
 #[test]
