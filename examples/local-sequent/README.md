@@ -376,6 +376,41 @@ contains `#2 item`. Both uses in the second excerpt need the same declaration.
 The theorem's `#3 Inner` and `#5 Outer` supply only their own IDs. As above,
 only whole written uses count. The comparison infers no implicit dependencies.
 
+## What must I send with the next excerpt?
+
+`--binding-sequential` previews both delivery orders. The reader keeps the
+earlier excerpt and its appendix. Each appendix costs the original identifier
+bytes for each missing binding ID once. Excerpt bodies are excluded from
+the byte totals.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-sequential 60 90 107 256
+```
+
+Starting at byte 60 cuts through the first use of `#0 Inner`, so the
+first excerpt needs only `#1 Outer` in its own appendix.
+After the written uses, the query shows what to send and what to reuse.
+
+```text
+first then second
+initial #1 [24, 29) Outer
+additional #0 [17, 22) Inner
+reuse prior appendix #1 [24, 29) Outer
+reuse prior body #2 [86, 90) item
+initial 5 bytes, additional 5 bytes, total 10 bytes
+second then first
+initial #0 [17, 22) Inner
+initial #1 [24, 29) Outer
+initial #2 [86, 90) item
+reuse prior appendix #1 [24, 29) Outer
+initial 14 bytes, additional 0 bytes, total 14 bytes
+```
+
+The second excerpt contains the theorem's `#3 Inner` at `[175, 180)`.
+The use at `[115, 120)` belongs to the definition's `#0 Inner`, so the
+reader still needs that declaration. Sending the second excerpt first costs
+four bytes for `item` because its declaration arrives in the later body.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
