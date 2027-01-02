@@ -174,3 +174,28 @@ Byte 40 in `west.miz` selects [34..73) and returns to `W.agrees(x,x)`
 [83..96) and `W.AgreeDef` [166..176) in `pages.miz`. The same byte in
 `east.miz` lies inside its `Stamp` [9..50). That lemma and the other
 `Stamp` in `west.miz` [81..122) have separate rows and occurrence numbers.
+
+## Find the shortest passage that uses two declarations
+
+Use `span FILE BYTE FILE BYTE` with two original declaration positions.
+Each position must select exactly one source symbol referenced in the
+checked entry. The two `SymbolId` values must differ. File paths are
+relative to the workspace and bytes must be UTF-8 boundaries before EOF.
+
+With the same CRLF `folio` files, choose the west predicate and east lemma.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages span src/west.miz 40 src/east.miz 40
+```
+
+The call `W.agrees(x,x)` and `E.Stamp` span [83..185) in `pages.miz`
+(102 bytes). The citation `W.AgreeDef` and `E.Stamp` span **[166..185)**
+(19 bytes). The report returns the shorter passage and links its complete
+references [166..176) and [178..185) back to `west.miz` [34..73) and
+`east.miz` [9..50), respectively.
+
+Every distinct passage tied for shortest appears in byte order, with
+all complete uses of the selected symbols in it. Builtins cannot supply
+either declaration. Missing or ambiguous selections, inexact mappings
+and changed inputs prevent output. The query leaves the files unchanged.
