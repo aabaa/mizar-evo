@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE...]]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -15,6 +15,8 @@
 //! A selection wholly in a gap touches neither neighbor.
 //! Use --swap with the full application range and two one-based actual numbers.
 //! Preview offsets count UTF-8 bytes from the start of the unescaped preview.
+//! Append --cursor to trace preview bytes to absolute original bytes and back.
+//! Only character boundaries strictly inside an actual or retained gap qualify.
 //! This only displays text, without editing, reparsing or checking meaning.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
@@ -47,10 +49,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             (root, Some(byte.parse::<usize>()?), vec![], None)
         }
-        [root, flag, range, i, j] if flag == "--swap" => {
+        [root, flag, range, i, j, rest @ ..] if flag == "--swap" => {
+            let cursors = match rest {
+                [] => rest,
+                [option, bytes @ ..] if option == "--cursor" && !bytes.is_empty() => bytes,
+                _ => return Err("expected --cursor BYTE... after swap numbers".into()),
+            };
             let (start, end) = range.split_once("..").ok_or("expected START..END")?;
             selections.push((start.parse::<usize>()?, end.parse::<usize>()?));
-            swap = Some((i.parse::<usize>()?, j.parse::<usize>()?));
+            swap = Some((i.parse::<usize>()?, j.parse::<usize>()?, cursors));
             (root, None, vec![], None)
         }
         [root, flag, ranges @ ..] if flag == "--select" && !ranges.is_empty() => {
@@ -77,7 +84,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE...]]".into(),
             );
         }
     };
@@ -158,7 +165,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!("  cannot select degraded ranges");
                 continue;
             }
-            if let Some((i, j)) = swap {
+            if let Some((i, j, cursors)) = swap {
                 if application.original != (TextRange { start, end }) {
                     return Err("expected the full application range".into());
                 }
@@ -182,12 +189,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut sources = actuals.iter().enumerate().collect::<Vec<_>>();
                 sources.swap(i - 1, j - 1);
                 let mut preview = String::with_capacity(selected.len());
-                let mut cursor = start;
+                let mut pieces = Vec::new();
+                let mut append = |preview: &mut String, range: std::ops::Range<usize>, actual| {
+                    let offset = preview.len();
+                    preview.push_str(&original[range.clone()]);
+                    if !cursors.is_empty() {
+                        pieces.push((offset..preview.len(), range, actual));
+                    }
+                    offset
+                };
+                let mut cursor = callee.original.end;
+                preview.push_str(&original[start..cursor]);
                 for (slot, (from, arg)) in sources.into_iter().enumerate() {
                     let dest = actuals[slot].original;
-                    preview.push_str(&original[cursor..dest.start]);
-                    let offset = preview.len();
-                    preview.push_str(&original[arg.original.start..arg.original.end]);
+                    append(&mut preview, cursor..dest.start, None);
+                    let offset = append(
+                        &mut preview,
+                        arg.original.start..arg.original.end,
+                        Some(from + 1),
+                    );
                     println!(
                         "  actual {} preview {offset}..{} -> original actual {} {}",
                         slot + 1,
@@ -197,8 +217,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                     );
                     cursor = dest.end;
                 }
-                preview.push_str(&original[cursor..end]);
+                append(&mut preview, cursor..end, None);
                 println!("  preview {preview:?}");
+                for position in cursors {
+                    let byte = position.parse::<usize>()?;
+                    let Some((dest, source, actual)) = pieces.iter().find(|(dest, ..)| {
+                        dest.start < byte && byte < dest.end && preview.is_char_boundary(byte)
+                    }) else {
+                        println!(
+                            "  preview relative byte {byte}: expected an interior UTF-8 position in an actual or gap"
+                        );
+                        continue;
+                    };
+                    let absolute = source.start + (byte - dest.start);
+                    let (back, origin, _) = pieces
+                        .iter()
+                        .find(|(_, range, _)| range.start < absolute && absolute < range.end)
+                        .ok_or("missing original cursor position")?;
+                    let relative = back.start + (absolute - origin.start);
+                    if relative != byte || !original.is_char_boundary(absolute) {
+                        return Err("invalid cursor roundtrip".into());
+                    }
+                    let role = match actual {
+                        Some(number) => format!("actual {number}"),
+                        None => format!("gap {}..{}", source.start, source.end),
+                    };
+                    println!(
+                        "  preview relative byte {byte} -> original {role} absolute byte {absolute} \
+                         -> preview relative byte {relative}"
+                    );
+                }
                 continue;
             }
             let mut touched = actuals
