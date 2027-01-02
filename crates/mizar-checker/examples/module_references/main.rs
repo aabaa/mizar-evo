@@ -15,16 +15,21 @@ use std::{collections::BTreeMap, error::Error, fmt::Write, fs, path::Path};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | origin FILE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let root = Path::new(root).canonicalize()?;
     let files = matches!(query, [action, ..] if action == "files");
     let mut open_at = None;
+    let mut origin = None;
     let (use_at, refs_at, ranges, pick) = match query {
         [] => (None, None, vec![], None),
         [action, byte] if action == "use" => (Some(byte.parse::<usize>()?), None, vec![], None),
+        [action, file] if action == "origin" => {
+            origin = Some(root.join(file).canonicalize()?);
+            (None, None, vec![], None)
+        }
         [action, file, byte] if action == "refs" => (
             None,
             Some((root.join(file).canonicalize()?, byte.parse::<usize>()?)),
@@ -143,7 +148,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut report = String::new();
     let mut boundaries = String::new();
     let mut builtins = String::new();
-    let exact = !ranges.is_empty();
+    let exact = !ranges.is_empty() || origin.is_some();
     let single = ranges.len() == 1;
     if exact {
         let original = if source.loading_map.is_some() {
@@ -180,7 +185,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut owners = BTreeMap::new();
     for (id, row) in checked.iter() {
         let site = row.site();
-        let (at, bytes) = location(&root, source, site.range(), exact)?;
+        let (at, bytes, number) = location(&root, source, site.range(), exact)?;
         if use_at.is_some_and(|offset| !bytes.contains(&offset)) {
             continue;
         }
@@ -212,10 +217,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         match row.resolution() {
             NameResolution::Resolved(target) => {
                 let hit = pick.is_some_and(|p| bytes.contains(&p));
+                let position = (number, bytes.start, id.index());
                 owners
                     .entry(target.symbol())
                     .or_insert_with(Vec::new)
-                    .push((id.index(), line, full, side, partial, hit));
+                    .push((position, line, full, side, partial, hit));
             }
             NameResolution::ResolvedBuiltin(target) if refs_at.is_none() => {
                 let dest = if exact { &mut builtins } else { &mut report };
@@ -234,7 +240,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut groups = 0;
     let mut selected = false;
     let mut declarations = BTreeMap::new();
-    for (symbol, uses) in owners {
+    let mut lines = BTreeMap::new();
+    let mut spellings = BTreeMap::new();
+    for (ordinal, (symbol, uses)) in owners.into_iter().enumerate() {
         let (owner, env) = graph.source(symbol.module()).ok_or("missing owner")?;
         let decl = owner
             .arena()
@@ -244,7 +252,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err("missing declaration range".into());
         };
         let owner = owner.source_context().ok_or("missing owner source")?;
-        let (at, bytes) = location(&root, owner, *range, exact)?;
+        let (at, bytes, _) = location(&root, owner, *range, exact)?;
         if let Some((file, byte)) = &open_at
             && owner.file_path == *file
         {
@@ -278,11 +286,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             symbol.module().path().as_str(),
             info.primary_spelling()
         );
+        if let Some(file) = &origin {
+            let chosen = owner.file_path == *file;
+            let declaration = format!("S{ordinal} {name} {at}");
+            for ((number, start, index), line, ..) in uses {
+                let sites = lines.entry(number).or_insert_with(BTreeMap::new);
+                let site = format!("{line} -> SymbolId {declaration}");
+                sites.insert((start, index), (chosen, site));
+            }
+            spellings
+                .entry(info.primary_spelling())
+                .or_insert_with(Vec::new)
+                .push((chosen, declaration));
+            continue;
+        }
         if single {
             let mut inside = Vec::new();
             let mut outside = Vec::new();
             let mut hits = Vec::new();
-            for (index, line, full, _, partial, hit) in uses {
+            for ((_, _, index), line, full, _, partial, hit) in uses {
                 if !partial.is_empty() {
                     writeln!(boundaries, "partial range {line} -> {name} {at}")?;
                     continue;
@@ -332,7 +354,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let mut ids = Vec::new();
         let mut sides = [false; 2];
-        for (index, line, full, side, partial, _) in uses {
+        for ((_, _, index), line, full, side, partial, _) in uses {
             for edge in partial {
                 writeln!(boundaries, "partial {edge} {line} -> {name} {at}")?;
             }
@@ -396,7 +418,32 @@ fn main() -> Result<(), Box<dyn Error>> {
             "No symbol used both inside and outside matches byte {byte}."
         )?;
     }
-    if exact {
+    if let Some(file) = &origin {
+        let path = file.strip_prefix(&root).unwrap_or(file);
+        writeln!(report, "Declaration source {}", path.display())?;
+        for (number, sites) in lines {
+            if !sites.values().any(|(chosen, _)| *chosen) {
+                continue;
+            }
+            selected = true;
+            writeln!(report, "Line {number}")?;
+            for (chosen, site) in sites.values() {
+                let role = if *chosen { "select" } else { "other file" };
+                writeln!(report, "  {role} {site}")?;
+            }
+        }
+        if !selected {
+            writeln!(report, "No matching checked occurrence in this entry.")?;
+        }
+        for (spelling, ids) in spellings {
+            if ids.iter().any(|(hit, _)| *hit) && ids.iter().any(|(hit, _)| !hit) {
+                writeln!(report, "Same name {spelling:?}, distinct SymbolIds")?;
+                for (_, id) in ids {
+                    writeln!(report, "  {id}")?;
+                }
+            }
+        }
+    } else if exact {
         writeln!(
             report,
             "{groups} source owners\nPartial overlaps (excluded)\n{boundaries}Builtins (no source owner)\n{builtins}"
@@ -424,7 +471,7 @@ fn location(
     source: &SourceUnit,
     range: SourceRange,
     exact: bool,
-) -> Result<(String, std::ops::Range<usize>), Box<dyn Error>> {
+) -> Result<(String, std::ops::Range<usize>, u32), Box<dyn Error>> {
     let pos = source
         .line_map
         .line_column_range(range)
@@ -460,5 +507,6 @@ fn location(
             bytes.end
         ),
         bytes.start..bytes.end,
+        pos.line,
     ))
 }
