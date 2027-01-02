@@ -38,6 +38,11 @@
 //! the selection. Keeping the second CRLF of #13 gives 52..61 and 52..65
 //! at five bytes each. Without it, both nearest ranges start at 57.
 //! Repeat groups of four to check several selections in one scan.
+//! Use `--joint-tokens 52 54 52 54 55 57 55 57` to correct two ordered,
+//! nonoverlapping selections together. Each group of eight gives two
+//! fixed requests. No legal cut separates these pieces of #13. Replacing
+//! the second request with `61 65 61 65` keeps #13 and #14 separately.
+//! All pairs with minimum total byte movement are shown. Ends may touch.
 //! Separator anchors and incomplete projections prevent a decision.
 //! These endpoint checks make no claim about edit safety.
 //!
@@ -62,11 +67,12 @@ use std::{
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --expand-tokens START END | --shrink-tokens START END [START END ...] | --nearest-tokens START END [START END ...] | --fixed-tokens START END KEEP_START KEEP_END [...] | --close-disjoint START END START END | --interference START END START END]";
+    let usage = "usage: original_positions FILE [--at ORIGINAL_BYTE | --neighbors ORIGINAL_BYTE... | --select START END | --close-tokens START END | --split-tokens START END | --expand-tokens START END | --shrink-tokens START END [START END ...] | --nearest-tokens START END [START END ...] | --fixed-tokens START END KEEP_START KEEP_END [...] | --joint-tokens START END KEEP_START KEEP_END START END KEEP_START KEEP_END [...] | --close-disjoint START END START END | --interference START END START END]";
     let interference = args.get(1).is_some_and(|flag| flag == "--interference");
     let split = args.get(1).is_some_and(|flag| flag == "--split-tokens");
     let expand = args.get(1).is_some_and(|flag| flag == "--expand-tokens");
     let nearest = args.get(1).is_some_and(|flag| flag == "--nearest-tokens");
+    let joint = args.get(1).is_some_and(|flag| flag == "--joint-tokens");
     let offset = |byte: &std::ffi::OsString| {
         byte.to_str()
             .and_then(|s| s.parse::<usize>().ok())
@@ -82,7 +88,7 @@ fn main() -> Result<(), String> {
             bytes.iter().map(offset).collect::<Result<Vec<_>, _>>()?,
             None,
         ),
-        [path, flag, bytes @ ..] if flag == "--fixed-tokens" && !bytes.is_empty() => {
+        [path, flag, bytes @ ..] if (flag == "--fixed-tokens" || joint) && !bytes.is_empty() => {
             let (groups, []) = bytes.as_chunks::<4>() else {
                 return Err(usage.into());
             };
@@ -96,6 +102,14 @@ fn main() -> Result<(), String> {
                     true,
                     Some(SourceRange::new(a, b)),
                 ));
+            }
+            if joint {
+                let (pairs, []) = ranges.as_chunks::<2>() else {
+                    return Err(usage.into());
+                };
+                if pairs.iter().any(|[a, b]| a.0.end > b.0.start) {
+                    return Err("need two nonoverlapping selections in source order".into());
+                }
             }
             (path, None, vec![], None)
         }
@@ -258,7 +272,8 @@ fn main() -> Result<(), String> {
                 );
             }
         };
-        for (requested, close, other) in selection.into_iter().chain(ranges) {
+        let mut first_choices = None;
+        for (i, (requested, close, other)) in selection.into_iter().chain(ranges).enumerate() {
             let (second, keep) = if batch { (None, other) } else { (other, None) };
             if endpoints && original.get(requested.start..requested.end).is_none() {
                 return Err("selection endpoints must be UTF-8 boundaries".into());
@@ -270,8 +285,15 @@ fn main() -> Result<(), String> {
                 }
                 println!("fixed original={}", location(span));
             }
-            if separators.iter().any(|&span| overlaps(span, requested)) {
-                println!("unknown: selection overlaps a synthetic separator anchor");
+            // Report a blocked pair once, after checking both requests.
+            let first_of_pair = joint && i.is_multiple_of(2);
+            if separators.iter().any(|&span| overlaps(span, requested))
+                || (joint && !first_of_pair && first_choices.is_none())
+            {
+                first_choices = None;
+                if !first_of_pair {
+                    println!("unknown: selection overlaps a synthetic separator anchor");
+                }
                 continue;
             }
             let mut selection = requested;
@@ -358,6 +380,38 @@ fn main() -> Result<(), String> {
                                     choices.push((cost, range));
                                 }
                             }
+                        }
+                        if first_of_pair {
+                            first_choices = Some(choices);
+                            continue;
+                        }
+                        if let Some(first) = first_choices.take() {
+                            // Rounding the inner cuts apart or both in the same
+                            // direction preserves order. If rounding toward each
+                            // other crosses, moving farther that way cannot help.
+                            // Either request may have to give up its own minimum.
+                            let mut pairs = Vec::new();
+                            for (cost, a) in first {
+                                for &(other_cost, b) in &choices {
+                                    if a.end <= b.start {
+                                        pairs.push((cost + other_cost, a, b));
+                                    }
+                                }
+                            }
+                            let Some(minimum) = pairs.iter().map(|p| p.0).min() else {
+                                println!("no nonoverlapping solution");
+                                continue;
+                            };
+                            for (cost, a, b) in pairs {
+                                if cost == minimum {
+                                    println!(
+                                        "joint first={} second={} moved-bytes={cost}",
+                                        location(a),
+                                        location(b)
+                                    );
+                                }
+                            }
+                            continue;
                         }
                         let minimum = choices
                             .iter()
