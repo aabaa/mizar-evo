@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         At(usize),
         Boundaries(usize, usize),
         Uses(&'a str, usize, usize),
+        Neighbors(usize, usize, usize),
         Selection(&'a str, &'a [String]),
     }
 
@@ -27,13 +28,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         [root, flag, name, start, end] if flag == "--binding-uses" => {
             (root, Some(Query::Uses(name, start.parse()?, end.parse()?)))
         }
+        [root, flag, byte, start, end] if flag == "--binding-neighbors" => {
+            let query = Query::Neighbors(byte.parse()?, start.parse()?, end.parse()?);
+            (root, Some(query))
+        }
         [root, flag, selected, candidates @ ..] if flag == "--binding-selection" => {
             (root, Some(Query::Selection(selected, candidates)))
         }
         _ => {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
                         [--binding-at BYTE | --binding-boundaries START END | \
-                        --binding-uses NAME START END | \
+                        --binding-uses NAME START END | --binding-neighbors BYTE START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
                 .into());
         }
@@ -127,28 +132,95 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(span)
         };
         let span = |r: &TextRange| format!("[{}, {})", r.start, r.end);
+        let mut sites = Vec::new();
+        let mut guards = Vec::new();
+        if matches!(query, Query::Selection(..) | Query::Neighbors(..)) {
+            for (id, name, _, binder) in checked.bindings() {
+                let origin = project(binder)?;
+                sites.push((origin, id, name, "declaration", origin));
+                for (_, range, binding) in checked.terms() {
+                    if binding != id {
+                        continue;
+                    }
+                    if range == binder {
+                        guards.push((id, name, origin));
+                    } else {
+                        sites.push((project(range)?, id, name, "written use", origin));
+                    }
+                }
+            }
+            sites.sort_by_key(|(r, ..)| (r.start, r.end));
+        }
         let (byte, end, spelling) = match query {
             Query::At(byte) => (byte, None, None),
             Query::Boundaries(start, end) => (start, Some(end), None),
             Query::Uses(name, start, end) => (start, Some(end), Some(name)),
-            Query::Selection(start, candidates) => {
-                let mut sites = Vec::new();
-                let mut guards = Vec::new();
-                for (id, name, _, binder) in checked.bindings() {
-                    let origin = project(binder)?;
-                    sites.push((origin, id, name, "declaration"));
-                    for (_, range, binding) in checked.terms() {
-                        if binding != id {
-                            continue;
-                        }
-                        if range == binder {
-                            guards.push((id, origin));
-                        } else {
-                            sites.push((project(range)?, id, name, "written use"));
-                        }
+            Query::Neighbors(byte, start, end) => {
+                if byte >= original.len() || !original.is_char_boundary(byte) {
+                    return Err("expected a UTF-8 character start in the original file".into());
+                }
+                if end <= start || original.get(start..end).is_none() {
+                    return Err("expected a nonempty original UTF-8 edit range".into());
+                }
+                let contains = |r: TextRange| (r.start..r.end).contains(&byte);
+                let mut hits = sites.iter().filter(|(r, ..)| contains(*r));
+                let Some(&(site, selected, name, role, origin)) = hits.next() else {
+                    return Err("no recorded site at selection".into());
+                };
+                if hits.next().is_some() {
+                    return Err("ambiguous binding selection".into());
+                }
+                sites.retain(|&(_, _, spelling, ..)| spelling == name);
+                if sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
+                    return Err("ambiguous overlapping sites for this spelling".into());
+                }
+                println!(
+                    "{display} edit [{start}, {end}) (exact original bytes, no proof checked)"
+                );
+                println!(
+                    "byte {byte} selects #{selected} {name} {role} {} declared at {}",
+                    span(&site),
+                    span(&origin)
+                );
+                for (r, id, _, role, _) in &sites {
+                    if r.start < end && start < r.end && (r.start < start || end < r.end) {
+                        println!("excluded partial #{id} {name} {role} {}", span(r));
                     }
                 }
-                sites.sort_by_key(|(r, ..)| (r.start, r.end));
+                for (id, spelling, r) in guards {
+                    if spelling == name {
+                        println!("excluded guard #{id} {name} {}", span(&r));
+                    }
+                }
+                for (side, before) in [("before", true), ("after", false)] {
+                    let nearest = |by_id: bool| {
+                        let mut pool = sites.iter().filter(|(_, id, ..)| !by_id || *id == selected);
+                        if before {
+                            pool.rfind(|(r, ..)| r.end <= start)
+                        } else {
+                            pool.find(|(r, ..)| end <= r.start)
+                        }
+                    };
+                    let binding = nearest(true);
+                    let spelling = nearest(false);
+                    for (kind, neighbor) in [("same ID", binding), ("same spelling", spelling)] {
+                        if let Some((r, id, _, role, declaration)) = neighbor {
+                            println!(
+                                "{side} {kind} -> #{id} {name} {role} {} declared at {}",
+                                span(r),
+                                span(declaration)
+                            );
+                        } else {
+                            println!("{side} {kind} -> none");
+                        }
+                    }
+                    if binding != spelling {
+                        println!("{side} differs (spelling crosses to another binding)");
+                    }
+                }
+                return Ok(());
+            }
+            Query::Selection(start, candidates) => {
                 let mut selected = Vec::new();
                 let mut proposed = vec![false; sites.len()];
                 let mut separate = Vec::new();
@@ -185,7 +257,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             } else {
                                 "partial"
                             };
-                            for (_, (r, id, name, role)) in hits {
+                            for (_, (r, id, name, role, _)) in hits {
                                 separate.push(format!(
                                     "{reason} {kind} {input} overlaps #{id} {name} {role} {}",
                                     span(r)
@@ -200,7 +272,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 for (byte, binding) in selected {
                     println!("selection at {byte} for binding #{binding}");
-                    for ((r, id, name, role), &included) in sites.iter().zip(&proposed) {
+                    for ((r, id, name, role, _), &included) in sites.iter().zip(&proposed) {
                         let status = match (*id == binding, included) {
                             (true, true) => "included",
                             (true, false) => "missing",
@@ -209,7 +281,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         };
                         println!("  {status} #{id} {name} {role} {}", span(r));
                     }
-                    for (id, r) in &guards {
+                    for (id, _, r) in &guards {
                         if *id == binding {
                             println!("  excluded guard #{id} {}", span(r));
                         }

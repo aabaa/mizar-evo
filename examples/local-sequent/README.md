@@ -138,6 +138,41 @@ uses in source order, leaving the gaps untouched. The guard at the declaration
 and the cut-off use on [line 10](src/boxes.miz#L10) are shown separately.
 These locations establish neither edit impact nor rename safety.
 
+## Where would the next `Inner` jump take me?
+
+Select the definition's `Inner` at byte 19 on [line 2](src/boxes.miz#L2).
+Independently, plan an edit from byte 115 up to byte 178. It covers the use
+on [line 4](src/boxes.miz#L4) and cuts through the theorem's declaration.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-neighbors 19 115 178
+```
+
+```text
+examples/local-sequent/src/boxes.miz edit [115, 178) (exact original bytes, no proof checked)
+byte 19 selects #0 Inner declaration [17, 22) declared at [17, 22)
+excluded partial #3 Inner declaration [175, 180)
+excluded guard #0 Inner [17, 22)
+excluded guard #3 Inner [175, 180)
+before same ID -> #0 Inner written use [57, 62) declared at [17, 22)
+before same spelling -> #0 Inner written use [57, 62) declared at [17, 22)
+after same ID -> none
+after same spelling -> #3 Inner written use [229, 234) declared at [175, 180)
+after differs (spelling crosses to another binding)
+```
+
+Both searches jump back to [line 3](src/boxes.miz#L3). There is no later
+site for `#0`. Following the spelling forward would jump to [line 9](src/boxes.miz#L9)
+and switch to `#3`. Its declaration on [line 8](src/boxes.miz#L8) remains
+the link target even though it cannot be an outside neighbor.
+
+`BYTE` must identify one recorded declaration or written use. `START END`
+defines a nonempty half-open range. All three offsets use original UTF-8
+character boundaries. Each search takes only the nearest whole site on
+each side. Guards never count. The reader refuses ambiguous selections,
+overlapping sites of the chosen spelling and inexact projections. It makes
+no edits.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
