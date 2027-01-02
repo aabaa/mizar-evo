@@ -59,11 +59,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-delta"
                 | "--reading-ready"
                 | "--open-routes"
+                | "--closed-subset"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let routes = mode.as_deref() == Some("--open-routes");
+    let subset = mode.as_deref() == Some("--closed-subset");
+    let trace_open = routes || subset;
+    if subset && args.len() == 0 {
+        return Err("expected --closed-subset GOAL [GOAL ...]".into());
+    }
     if stages && args.len() == 0 {
         return Err("expected --reading-ready TARGET [READ ...] [--then READ ...]".into());
     }
@@ -73,11 +79,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(flag) = &mode
         && !delta
         && !stages
+        && !subset
         && args.len() != 1
     {
         return Err(format!("expected {flag} LINE:COLUMN").into());
     }
-    let require_local = stages || delta || routes;
+    let require_local = stages || delta || trace_open;
     let reading_order = require_local || mode.as_deref() == Some("--reading-order");
     let path = Path::new(&file).canonicalize()?;
     let stem = path
@@ -220,7 +227,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for (_, entry) in table.iter() {
         sites.insert(entry.site().node());
         let key = owner(entry.origin().structural_path());
-        if reading_order && !routes && key.is_err() {
+        if reading_order && !trace_open && key.is_err() {
             unowned.push(entry);
             continue;
         }
@@ -272,6 +279,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         })
     };
     let mut read = None;
+    let mut pending = Vec::new();
     while let Some(selection) = args.next() {
         let selected = selected_at(&selection)?;
         let root = if let Some((_, entry)) = table.iter().find(|(_, e)| selected(e.site().range()))
@@ -315,7 +323,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .filter(|l| l.kind() == LabelKind::ProofStep)
             {
                 let key = owner(step.origin().structural_path());
-                if reading_order && !routes && key.is_err() {
+                if reading_order && !trace_open && key.is_err() {
                     continue;
                 }
                 *labels_per_owner.entry(key?).or_insert(0_usize) += 1;
@@ -359,7 +367,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 let range = |id| declarations[&(id, LabelKind::ProofStep)].declaration_range();
-                let mut pending = vec![(root.origin_path(), start)];
+                pending.push((root.origin_path(), start));
+                if subset {
+                    println!("Goal {}", show(declaration));
+                    if args.len() != 0 {
+                        continue;
+                    }
+                    if pending.iter().any(|(_, key)| key.0 != start.0) {
+                        return Err("select local steps in the same theorem".into());
+                    }
+                }
                 let mut remaining = BTreeMap::new();
                 let mut cited_by = BTreeMap::new();
                 let mut open = Vec::new();
@@ -379,7 +396,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .push((id, entry.site().range()));
                                 count += 1;
                             }
-                            Err(reason) if routes => open.push((id, entry, reason)),
+                            Err(reason) if trace_open => open.push((id, entry, reason)),
                             Err(reason) => println!(
                                 "  open ({reason}) from {} by {}",
                                 show(range(id)),
@@ -393,13 +410,57 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
 
+                open.sort_by_key(|(_, entry, _)| entry.site().range().start);
+                if subset {
+                    // Only callers inherit an open site. Shared prerequisites can survive.
+                    let mut excluded = open.iter().map(|&(id, _, _)| id).collect::<BTreeSet<_>>();
+                    let mut queue = VecDeque::from_iter(excluded.iter().copied());
+                    while let Some(id) = queue.pop_front() {
+                        for &(caller, _) in cited_by.get(&id).into_iter().flatten() {
+                            if excluded.insert(caller) {
+                                queue.push_back(caller);
+                            }
+                        }
+                    }
+                    println!(
+                        "Maximal closed local subset ({} of {} steps)",
+                        remaining.len() - excluded.len(),
+                        remaining.len()
+                    );
+                    let mut steps = remaining.keys().copied().collect::<Vec<_>>();
+                    steps.sort_by_key(|&id| range(id).start);
+                    for id in steps {
+                        let blocked = excluded.contains(&id);
+                        let action = if blocked { "exclude" } else { "keep" };
+                        println!("  {action} {}", show(range(id)));
+                        for &(caller, site) in cited_by.get(&id).into_iter().flatten() {
+                            if blocked {
+                                println!("    blocks {} via {}", show(range(caller)), show(site));
+                            } else if !excluded.contains(&caller) {
+                                println!("    cited by {} at {}", show(range(caller)), show(site));
+                            }
+                        }
+                    }
+                    for (id, entry, reason) in open {
+                        println!(
+                            "  direct ({reason}) from {} by {}",
+                            show(range(id)),
+                            citation(entry)
+                        );
+                    }
+                    println!(
+                        "Every prerequisite of a kept step is kept. Every excluded step reaches an open site."
+                    );
+                    println!("This does not determine provability.");
+                    return Ok(());
+                }
+
                 if routes {
                     println!(
                         "Open citation routes from {} ({} sites)",
                         show(declaration),
                         open.len()
                     );
-                    open.sort_by_key(|(_, entry, _)| entry.site().range().start);
                     for (direct, entry, reason) in open {
                         println!("  site ({reason}) {}", citation(entry));
                         println!("    direct from {}", show(range(direct)));

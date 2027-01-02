@@ -112,3 +112,21 @@ open citation itself. Repeated citations have separate sites.
 that site through its citation of `Left` at 6:18. Neither `Right` nor
 `Base` reaches it. `Join` also cites unresolved `Missing` directly at
 6:31, with no local hops. An open site does not imply proof failure.
+
+## Find the largest subset closed under local citations
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --closed-subset 6:3
+```
+
+Select one or more local goals in the same theorem by declaration or
+resolved citation. The query follows all their local prerequisites before
+excluding any step. From `Join`, keep `Base` and `Right`, which cites
+`Base` at 5:19. Exclude `Left` because it cites external `Seed` at 4:24.
+That blocks `Join` via 6:18. `Join` also cites unresolved `Missing` at 6:31.
+
+Each open site excludes its owner and every step that depends on it.
+No closed local subset can include any of those steps. All remaining
+steps have every collected prerequisite inside the subset, so it is the
+largest possible within the goals' closure. A cycle with no path to an
+open site stays together. This determines neither order nor provability.
