@@ -166,3 +166,25 @@ blocked, including the goals shown beside it. Allow them all and every
 reachable citation is local or allowed. This gives the unique minimum for
 closure. The query refuses other open sites, including ambiguous references.
 It leaves resolution unchanged and determines neither order nor provability.
+
+## Maximize readable goals with a limited number of open citations
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --site-budget 4:3 5:3 6:3
+```
+
+For each limit of zero, one or two sites, the query lists every allowance
+set within the limit that makes the most distinct selected goals readable.
+It uses the same hypothetical allowances and refusals as `--minimum-sites`.
+Resolution stays unchanged. Each blocked goal lists its missing sites.
+The overall shortfall counts shared sites once.
+
+| Limit | Allow | Readable goals | Extra sites for all goals |
+| --- | --- | --- | --- |
+| 0 | None | Right | 2 |
+| 1 | Seed at 4:24 | Left, Right | 1 |
+| 2 | Seed at 4:24 and Missing at 6:31 | Left, Right, Join | 0 |
+
+Allowing only `Missing` leaves `Join` blocked through `Left`. Allowing
+`Seed` once covers that citation for both goals. The prerequisite `Base`
+doesn't count toward the score because it wasn't selected.
