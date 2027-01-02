@@ -35,7 +35,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         [root, flag, a, b, c, d]
             if matches!(
                 flag.as_str(),
-                "--binding-excerpts" | "--binding-appendix" | "--binding-distribution"
+                "--binding-excerpts"
+                    | "--binding-appendix"
+                    | "--binding-distribution"
+                    | "--binding-sequential"
             ) =>
         {
             (
@@ -73,6 +76,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         --binding-excerpt START END | --binding-excerpts START1 END1 START2 END2 | \
                         --binding-appendix START1 END1 START2 END2 | \
                         --binding-distribution START1 END1 START2 END2 | \
+                        --binding-sequential START1 END1 START2 END2 | \
                         --binding-uses NAME START END | --binding-neighbors BYTE START END | \
                         --binding-ranges BYTE START END | --binding-switches NAME START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
@@ -266,6 +270,39 @@ fn main() -> Result<(), Box<dyn Error>> {
                     {
                         println!("excluded partial #{id} {name} written use {}", span(&r));
                     }
+                }
+                if flag == "--binding-sequential" {
+                    for (prior, later, order) in
+                        [(0, 1, "first then second"), (1, 0, "second then first")]
+                    {
+                        println!("{order}");
+                        let (mut initial, mut additional) = (0, 0);
+                        for i in [prior, later] {
+                            for &(r, id, _, role, _) in &sites {
+                                if role != "declaration" || !required[id][i] || side(r) == Some(i) {
+                                    continue;
+                                }
+                                let raw = &original[r.start..r.end];
+                                let action = if i == prior {
+                                    initial += raw.len();
+                                    "initial"
+                                } else if side(r) == Some(prior) {
+                                    "reuse prior body"
+                                } else if required[id][prior] {
+                                    "reuse prior appendix"
+                                } else {
+                                    additional += raw.len();
+                                    "additional"
+                                };
+                                println!("{action} #{id} {} {raw}", span(&r));
+                            }
+                        }
+                        println!(
+                            "initial {initial} bytes, additional {additional} bytes, total {} bytes",
+                            initial + additional
+                        );
+                    }
+                    return Ok(());
                 }
                 let (mut included, mut missing) = (0, 0);
                 let mut copies = [0usize; 2];
