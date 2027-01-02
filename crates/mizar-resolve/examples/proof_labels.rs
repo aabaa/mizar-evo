@@ -290,10 +290,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut read = None;
     let mut pending = Vec::new();
     let mut goals = BTreeMap::new();
-    let mut required_groups = Vec::new();
+    let mut comparisons = Vec::new();
     while let Some(mut selection) = args.next() {
         if budget && selection == "--require" {
-            required_groups.push(BTreeSet::new());
+            comparisons.push((BTreeSet::new(), Vec::new()));
             selection = args.next().ok_or("expected --require GOAL [GOAL ...]")?;
         }
         let selected = selected_at(&selection)?;
@@ -387,7 +387,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if subset {
                     if requirements {
                         let goal = (declaration.start, root.origin_path());
-                        if let Some(group) = required_groups.last_mut() {
+                        if let Some((group, _)) = comparisons.last_mut() {
                             if !goals.contains_key(&goal) {
                                 return Err("required goal must be among selected goals".into());
                             }
@@ -398,7 +398,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     } else {
                         println!("Goal {}", show(declaration));
                     }
-                    if args.len() != 0 {
+                    // Resolve forbidden positions against the completed open-site list.
+                    if args.peek().is_some_and(|arg| !budget || arg != "--forbid") {
                         continue;
                     }
                     if pending.iter().any(|(_, key)| key.0 != start.0) {
@@ -504,17 +505,57 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .collect::<Vec<_>>()
                                     .join(", ")
                             };
-                            let sites = 0..open.len();
-                            let choices = std::iter::once(vec![])
-                                .chain(sites.clone().map(|i| vec![i]))
-                                .chain(
-                                    sites
-                                        .flat_map(|i| (i + 1..open.len()).map(move |j| vec![i, j])),
-                                );
-                            if required_groups.is_empty() {
-                                required_groups.push(BTreeSet::new());
+                            if args.len() != 0 && !comparisons.is_empty() {
+                                return Err("use --require and --forbid separately".into());
                             }
-                            for group in required_groups {
+                            while args.next_if(|arg| arg == "--forbid").is_some() {
+                                let mut forbidden = Vec::new();
+                                while let Some(site) = args.next_if(|arg| arg != "--forbid") {
+                                    let selected = selected_at(&site)?;
+                                    let i = open
+                                        .iter()
+                                        .position(|(_, entry, _)| selected(entry.site().range()))
+                                        .ok_or_else(|| {
+                                            format!("{site} is not a reachable open citation")
+                                        })?;
+                                    forbidden.push(i);
+                                }
+                                if forbidden.is_empty() {
+                                    return Err("expected --forbid SITE [SITE ...]".into());
+                                }
+                                forbidden.sort_unstable();
+                                forbidden.dedup();
+                                comparisons.push((BTreeSet::new(), forbidden));
+                            }
+                            if comparisons.is_empty() {
+                                comparisons.push((BTreeSet::new(), Vec::new()));
+                            }
+                            for (group, forbidden) in comparisons {
+                                if !forbidden.is_empty() {
+                                    println!("Forbid [{}]", site_list(&forbidden));
+                                }
+                                let excluded = |i: &usize| forbidden.binary_search(i).is_ok();
+                                let mut possible = Vec::new();
+                                for (&(_, id), needed) in &goals {
+                                    let blockers =
+                                        needed.iter().copied().filter(excluded).collect::<Vec<_>>();
+                                    if blockers.is_empty() {
+                                        possible.push((id, needed));
+                                    } else {
+                                        println!(
+                                            "  permanent under this exclusion {} | forbidden [{}]",
+                                            show(range(id)),
+                                            site_list(&blockers)
+                                        );
+                                    }
+                                }
+                                let sites =
+                                    (0..open.len()).filter(|i| !excluded(i)).collect::<Vec<_>>();
+                                let choices = std::iter::once(vec![])
+                                    .chain(sites.iter().map(|&i| vec![i]))
+                                    .chain(sites.iter().enumerate().flat_map(|(k, &i)| {
+                                        sites[k + 1..].iter().map(move |&j| vec![i, j])
+                                    }));
                                 let mut names = Vec::new();
                                 let mut required = Vec::new();
                                 for goal in group {
@@ -546,25 +587,32 @@ fn main() -> Result<(), Box<dyn Error>> {
                                             required.iter().all(|i| allowed.contains(i))
                                         })
                                         .map(|allowed| {
-                                            let readable = goals
-                                                .values()
-                                                .filter(|needed| {
+                                            let readable = possible
+                                                .iter()
+                                                .filter(|(_, needed)| {
                                                     needed.iter().all(|i| allowed.contains(i))
                                                 })
                                                 .count();
                                             (allowed, readable)
                                         });
                                     let best = scored.clone().map(|(_, n)| n).max().unwrap_or(0);
-                                    let shortfall = open.len().saturating_sub(limit);
-                                    println!(
-                                        "Limit {limit} | maximum readable {best}/{} | extra sites for all goals = {shortfall}",
-                                        goals.len()
-                                    );
+                                    if forbidden.is_empty() {
+                                        let shortfall = open.len().saturating_sub(limit);
+                                        println!(
+                                            "Limit {limit} | maximum readable {best}/{} | extra sites for all goals = {shortfall}",
+                                            goals.len()
+                                        );
+                                    } else {
+                                        println!(
+                                            "Limit {limit} | maximum readable {best}/{} remaining goals",
+                                            possible.len()
+                                        );
+                                    }
                                     let mut ties = 0;
                                     for (allowed, _) in scored.filter(|&(_, n)| n == best) {
                                         ties += 1;
                                         println!("  Allow [{}]", site_list(&allowed));
-                                        for (&(_, id), needed) in &goals {
+                                        for &(id, needed) in &possible {
                                             let goal = show(range(id));
                                             let missing = needed
                                                 .iter()
@@ -574,8 +622,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                                             if missing.is_empty() {
                                                 println!("    readable {goal}");
                                             } else {
+                                                let reason = if forbidden.is_empty() {
+                                                    "blocked"
+                                                } else {
+                                                    "budget blocked"
+                                                };
                                                 println!(
-                                                    "    blocked {goal} | needs {} [{}]",
+                                                    "    {reason} {goal} | needs {} [{}]",
                                                     missing.len(),
                                                     site_list(&missing)
                                                 );
