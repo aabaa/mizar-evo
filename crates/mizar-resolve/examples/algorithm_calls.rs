@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | --budget K[,K...] START..END...]]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | --budget K[,K...] START..END... [--forbid START..END...]...]]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -31,6 +31,9 @@
 //! Use --budget K[,K...] START..END... to also list every way to cover those
 //! intervals with the fewest extra bytes in at most K copies (positive K).
 //! Each choice lists ranges in preview order. Gap rows map the extra bytes.
+//! Append --forbid START..END... to exclude nonempty preview ranges together.
+//! Repeat --forbid to compare independent sets. A forbidden required byte
+//! rules out the selection. A forbidden gap forces a separate copy across it.
 //! This only displays text, without editing, reparsing or checking meaning.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
@@ -64,6 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut enclose = false;
     let mut copy_segments = false;
     let mut budgets = Vec::new();
+    let mut forbidden_sets = Vec::new();
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
         [root, byte]
@@ -98,13 +102,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                         ranges
                     };
                     for range in ranges {
-                        swap_selections.push((true, parse_range(range)?));
+                        if option == "--budget" && range == "--forbid" {
+                            forbidden_sets.push(Vec::new());
+                        } else if let Some(set) = forbidden_sets.last_mut() {
+                            let (start, end) = parse_range(range)?;
+                            set.push(start..end);
+                        } else {
+                            swap_selections.push((true, parse_range(range)?));
+                        }
+                    }
+                    if swap_selections.is_empty() || forbidden_sets.iter().any(Vec::is_empty) {
+                        return Err(
+                            "expected original ranges before --forbid and preview ranges after it"
+                                .into(),
+                        );
                     }
                     &[]
                 }
                 _ => {
                     return Err(
-                        "expected --cursor BYTE..., --select START..END, --original START..END, --enclose START..END..., --copy START..END... or --budget K[,K...] START..END... after swap numbers"
+                        "expected --cursor BYTE..., --select START..END, --original START..END, --enclose START..END..., --copy START..END... or --budget K[,K...] START..END... [--forbid START..END...]... after swap numbers"
                             .into(),
                     );
                 }
@@ -136,7 +153,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | --budget K[,K...] START..END...]]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J [--cursor BYTE... | --select START..END | --original START..END | --enclose START..END... | --copy START..END... | --budget K[,K...] START..END... [--forbid START..END...]...]]".into(),
             );
         }
     };
@@ -275,7 +292,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 append(&mut preview, cursor..end, None);
                 println!("  preview {preview:?}");
-                for &(from_original, (left, right)) in &swap_selections {
+                for range in forbidden_sets.iter().flatten() {
+                    if range.is_empty() || preview.get(range.clone()).is_none() {
+                        return Err(
+                            "expected a nonempty forbidden UTF-8 range within the preview".into(),
+                        );
+                    }
+                }
+                if forbidden_sets.is_empty() {
+                    forbidden_sets.push(Vec::new());
+                }
+                for (&(from_original, (left, right)), forbidden) in swap_selections
+                    .iter()
+                    .flat_map(|selection| forbidden_sets.iter().map(move |set| (selection, set)))
+                {
                     let (input_name, input_text, output_name, output_text) = if from_original {
                         if left < start || right > end {
                             return Err(
@@ -293,6 +323,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             format!("expected a nonempty UTF-8 range within the {input_name}")
                         })?;
                     let mut fragments = Vec::new();
+                    let mut conflicts = Vec::new();
                     let mut segments: Vec<std::ops::Range<usize>> = Vec::new();
                     let mut cover = preview.len()..0;
                     for (dest, source, actual) in &pieces {
@@ -317,6 +348,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                             None => "gap".to_owned(),
                         };
                         let line = if from_original {
+                            for range in forbidden {
+                                let a = from.max(range.start);
+                                let b = to.min(range.end);
+                                if a < b {
+                                    let first = lo + (a - from);
+                                    let last = lo + (b - from);
+                                    conflicts.push(format!(
+                                        "    forbidden preview {a}..{b} <- original {role} {first}..{last} {:?}",
+                                        &original[first..last]
+                                    ));
+                                }
+                            }
                             if copy_segments {
                                 // Every break in display order skips unselected bytes.
                                 match segments.last_mut() {
@@ -353,6 +396,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .into());
                     }
                     println!("  {input_name} selection {left}..{right} {selection:?}");
+                    if !forbidden.is_empty() {
+                        println!("  forbidden preview ranges {forbidden:?}");
+                    }
+                    if !conflicts.is_empty() {
+                        println!("  copy refused: forbidden bytes required by selection");
+                        for conflict in conflicts {
+                            println!("{conflict}");
+                        }
+                        continue;
+                    }
                     for (_, _, line) in fragments {
                         println!("{line}");
                     }
@@ -372,7 +425,24 @@ fn main() -> Result<(), Box<dyn Error>> {
                             display.push_str(text);
                         }
                         println!("  preview bytes in display order {display:?}");
+                        let gaps = segments.windows(2).map(|w| w[0].end..w[1].start);
+                        let cuts = gaps
+                            .clone()
+                            .filter(|gap| {
+                                forbidden
+                                    .iter()
+                                    .any(|r| r.start < gap.end && gap.start < r.end)
+                            })
+                            .collect::<Vec<_>>();
+                        let minimum = cuts.len() + 1;
+                        if !cuts.is_empty() {
+                            println!("  mandatory cuts at {cuts:?}, minimum copies {minimum}");
+                        }
                         for &k in &budgets {
+                            if k < minimum {
+                                println!("  copy budget {k}: infeasible, minimum copies {minimum}");
+                                continue;
+                            }
                             // One swap divides the application into five contiguous
                             // pieces. One original selection leaves at most three
                             // runs, so only K=2 can require a choice of gaps.
@@ -381,9 +451,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                             } else if k == 1 {
                                 vec![vec![cover.clone()]]
                             } else {
-                                let gaps = segments.windows(2).map(|w| w[0].end..w[1].start);
-                                let widest = gaps.clone().map(|gap| gap.len()).max();
-                                gaps.filter(|gap| Some(gap.len()) == widest)
+                                // With two copies we must skip the mandatory gap
+                                // if present. Otherwise skip any widest gap.
+                                let eligible = gaps
+                                    .clone()
+                                    .filter(|gap| cuts.is_empty() || cuts.contains(gap));
+                                let widest = eligible.clone().map(|gap| gap.len()).max();
+                                eligible
+                                    .filter(|gap| Some(gap.len()) == widest)
                                     .map(|gap| vec![cover.start..gap.start, gap.end..cover.end])
                                     .collect()
                             };
