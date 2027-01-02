@@ -1,4 +1,4 @@
-//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END...]`.
+//! Run `cargo run --frozen -p mizar-resolve --example algorithm_calls -- ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J]`.
 //! Use a locked workspace with one dependency-free member and one .miz file.
 //! Omit BYTE to list callers, or give a zero-based original UTF-8 byte offset
 //! inside one declaration. Use ROOT --at BYTE... to find all enclosing calls
@@ -13,6 +13,9 @@
 //! Use --select for nonempty original ranges. In a single Exact application,
 //! quote the complete run of touched actuals, marking cuts and extra outer text.
 //! A selection wholly in a gap touches neither neighbor.
+//! Use --swap with the full application range and two one-based actual numbers.
+//! Preview offsets count UTF-8 bytes from the start of the unescaped preview.
+//! This only displays text, without editing, reparsing or checking meaning.
 //! Unresolved sites imply no target, recursion, executability or contract result.
 
 use mizar_resolve::{
@@ -35,12 +38,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     let adjacent = args.get(1).is_some_and(|flag| flag == "--adjacent");
     let mut selections = Vec::new();
+    let mut swap = None;
     let (root, byte, positions, comparison) = match args.as_slice() {
         [root] => (root, None, vec![], None),
         [root, byte]
-            if !adjacent && !matches!(byte.as_str(), "--at" | "--compare" | "--select") =>
+            if !adjacent
+                && !matches!(byte.as_str(), "--at" | "--compare" | "--select" | "--swap") =>
         {
             (root, Some(byte.parse::<usize>()?), vec![], None)
+        }
+        [root, flag, range, i, j] if flag == "--swap" => {
+            let (start, end) = range.split_once("..").ok_or("expected START..END")?;
+            selections.push((start.parse::<usize>()?, end.parse::<usize>()?));
+            swap = Some((i.parse::<usize>()?, j.parse::<usize>()?));
+            (root, None, vec![], None)
         }
         [root, flag, ranges @ ..] if flag == "--select" && !ranges.is_empty() => {
             for range in ranges {
@@ -66,7 +77,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         _ => {
             return Err(
-                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END...]".into(),
+                "usage: algorithm_calls ROOT [BYTE | --at BYTE... | --adjacent BYTE... | --compare BYTE BYTE | --select START..END... | --swap START..END I J]".into(),
             );
         }
     };
@@ -145,6 +156,49 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .any(|part| part.kind != LoadedToOriginalRangeKind::Exact)
             {
                 println!("  cannot select degraded ranges");
+                continue;
+            }
+            if let Some((i, j)) = swap {
+                if application.original != (TextRange { start, end }) {
+                    return Err("expected the full application range".into());
+                }
+                if i == j || i.min(j) == 0 || i.max(j) > actuals.len() {
+                    return Err("expected two distinct one-based actual numbers in range".into());
+                }
+                let mut previous = start;
+                for part in std::iter::once(callee).chain(actuals) {
+                    let range = part.original;
+                    if range.start < previous
+                        || range.start >= range.end
+                        || range.end > end
+                        || original.get(range.start..range.end).is_none()
+                    {
+                        return Err("expected disjoint valid ranges in API order".into());
+                    }
+                    previous = range.end;
+                }
+
+                // Only permute the sources. Each gap still ends at its original slot.
+                let mut sources = actuals.iter().enumerate().collect::<Vec<_>>();
+                sources.swap(i - 1, j - 1);
+                let mut preview = String::with_capacity(selected.len());
+                let mut cursor = start;
+                for (slot, (from, arg)) in sources.into_iter().enumerate() {
+                    let dest = actuals[slot].original;
+                    preview.push_str(&original[cursor..dest.start]);
+                    let offset = preview.len();
+                    preview.push_str(&original[arg.original.start..arg.original.end]);
+                    println!(
+                        "  actual {} preview {offset}..{} -> original actual {} {}",
+                        slot + 1,
+                        preview.len(),
+                        from + 1,
+                        span(arg)
+                    );
+                    cursor = dest.end;
+                }
+                preview.push_str(&original[cursor..end]);
+                println!("  preview {preview:?}");
                 continue;
             }
             let mut touched = actuals
