@@ -27,6 +27,9 @@
 //! Use FILE --minimum START..END START..END LEFT_BYTES RIGHT_BYTES BEFORE AFTER [AFTER ...]
 //! to find the smallest budgets for at least BEFORE and AFTER shared bytes.
 //! Round out to whole characters. Compare trailing minima under the same budgets.
+//! Use FILE --transfer START..END START..END BEFORE LEFT_BYTES RIGHT_BYTES AFTER
+//! to move the fewest budget bytes while retaining both minimum excerpts.
+//! Repeat LEFT_BYTES RIGHT_BYTES AFTER for independent comparisons.
 //! Use FILE --extend START..END START..END to grow the second selection
 //! just enough to cover all exact matches of the first. Swap the ranges
 //! to change direction. Additions can include unmatched bytes.
@@ -245,6 +248,28 @@ fn minimum_context(
     Some((excerpts, deficits))
 }
 
+fn transfer_budgets(
+    [left, right]: [usize; 2],
+    excerpts: &[Range<usize>; 2],
+) -> Result<(&'static str, usize, [usize; 2]), usize> {
+    // The excerpts are disjoint in one source. The budgets could overflow if summed.
+    let [a, b] = excerpts.each_ref().map(Range::len);
+    let missing = (a + b).saturating_sub(left).saturating_sub(right);
+    if missing > 0 {
+        return Err(missing);
+    }
+    // At most one side is short. Its deficit is both necessary and sufficient.
+    if left < a {
+        let amount = a - left;
+        Ok(("right → left", amount, [a, right - amount]))
+    } else if right < b {
+        let amount = b - right;
+        Ok(("left → right", amount, [left - amount, b]))
+    } else {
+        Ok(("none", 0, [left, right]))
+    }
+}
+
 fn extended_selection(existing: &Range<usize>, pairs: &[[Range<usize>; 2]]) -> Range<usize> {
     pairs.iter().fold(existing.clone(), |span, [_, target]| {
         span.start.min(target.start)..span.end.max(target.end)
@@ -276,6 +301,28 @@ fn unmatched(
         gaps.push_str(" none");
     }
     gaps
+}
+
+#[test]
+fn sibling_context_transfer() {
+    let text = "zαxβq|zαYYβq";
+    let deltas = [3..4, 11..13];
+    let plan = |budgets, after| {
+        minimum_context(text, &deltas, &(1..6), [1, after], budgets)
+            .map(|(excerpts, _)| transfer_budgets(budgets, &excerpts))
+    };
+    // One requested byte on either flank requires both bytes of α and β.
+    assert_eq!(plan([4, 8], 1), Some(Ok(("right → left", 1, [5, 7]))));
+    assert_eq!(plan([7, 4], 1), Some(Ok(("left → right", 2, [5, 6]))));
+    assert_eq!(plan([5, 6], 1), Some(Ok(("none", 0, [5, 6]))));
+    assert_eq!(plan([6, 8], 1), Some(Ok(("none", 0, [6, 8]))));
+    assert_eq!(plan([3, 7], 1), Some(Err(1)));
+    assert_eq!(plan([0, 0], 1), Some(Err(11)));
+    assert_eq!(plan([0, 0], 3), None);
+    assert_eq!(
+        plan([usize::MAX, 5], 1),
+        Some(Ok(("left → right", 1, [usize::MAX - 1, 6])))
+    );
 }
 
 #[test]
@@ -964,6 +1011,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut blocks = false;
     let mut context = None;
     let mut minimum = None;
+    let mut transfer = None;
     let parse_range = |range: &str| -> Result<Range<usize>, Box<dyn Error>> {
         let (start, end) = range.split_once("..").ok_or("expected START..END")?;
         Ok(start.parse()?..end.parse()?)
@@ -977,11 +1025,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         [file, flag, a, b, rest @ ..] if matches!((flag.as_str(), rest),
             ("--common" | "--blocks" | "--extend", []) | ("--context", [_]) | ("--budget", [_, _])
-            | ("--minimum", [_, _, _, _, ..])) => {
+            | ("--minimum" | "--transfer", [_, _, _, _, ..])) => {
             extend = flag == "--extend";
             blocks = flag == "--blocks";
             context = match rest {
                 [limit] => Some((limit.parse()?, None)),
+                [before, requests @ ..] if flag == "--transfer" => {
+                    let (requests, extra) = requests.as_chunks::<3>();
+                    if !extra.is_empty() {
+                        return Err("expected LEFT_BYTES RIGHT_BYTES AFTER groups".into());
+                    }
+                    transfer = Some((before.parse::<usize>()?, requests));
+                    Some((usize::MAX, None))
+                }
                 [left, right, rest @ ..] => {
                     if let [before, posts @ ..] = rest {
                         minimum = Some((before.parse::<usize>()?, posts));
@@ -1007,7 +1063,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --blocks START..END START..END | --context START..END START..END BYTES | --budget START..END START..END LEFT_BYTES RIGHT_BYTES | --minimum START..END START..END LEFT_BYTES RIGHT_BYTES BEFORE AFTER [AFTER ...] | --extend START..END START..END]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --blocks START..END START..END | --context START..END START..END BYTES | --budget START..END START..END LEFT_BYTES RIGHT_BYTES | --minimum START..END START..END LEFT_BYTES RIGHT_BYTES BEFORE AFTER [AFTER ...] | --transfer START..END START..END BEFORE LEFT_BYTES RIGHT_BYTES AFTER [LEFT_BYTES RIGHT_BYTES AFTER ...] | --extend START..END START..END]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -1149,7 +1205,50 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             if let Some((limit, budgets)) = context {
                 let bounds = difference_excerpts(&original, &deltas, &pairs, limit);
-                if let Some([left, right]) = budgets {
+                if let Some((before, requests)) = transfer {
+                    view.tree.push_str(&format!(
+                        "<p>Fixed selections · left {:?}, right {:?}. Full difference sizes in bytes · left {}, right {}.</p>",
+                        selections[0], selections[1], deltas[0].len(), deltas[1].len()
+                    ));
+                    for [left, right, after] in requests {
+                        let left = left.parse::<usize>()?;
+                        let right = right.parse::<usize>()?;
+                        let after = after.parse::<usize>()?;
+                        view.tree.push_str(&format!(
+                            "<h3>Fixed total · {} bytes (left {left}, right {right}). Required shared bytes · before {before}, after {after}</h3>",
+                            left as u128 + right as u128
+                        ));
+                        let Some((excerpts, _)) = minimum_context(
+                            &original,
+                            &deltas,
+                            &bounds[0],
+                            [before, after],
+                            [left, right],
+                        ) else {
+                            view.tree.push_str(&format!(
+                                "<p>Insufficient matching context. Available bytes · before {}, after {}. No budget can meet this request.</p>",
+                                deltas[0].start - bounds[0].start, bounds[0].end - deltas[0].end
+                            ));
+                            continue;
+                        };
+                        view.tree.push_str(&format!(
+                            "<p>Whole-character context in bytes · before {}, after {}. Minimum budgets in bytes · left {}, right {}.</p>",
+                            deltas[0].start - excerpts[0].start, excerpts[0].end - deltas[0].end,
+                            excerpts[0].len(), excerpts[1].len()
+                        ));
+                        match transfer_budgets([left, right], &excerpts) {
+                            Ok((direction, amount, [l, r])) => {
+                                view.tree.push_str(&format!(
+                                    "<p>Minimum transfer in bytes · {amount} ({direction}). Resulting budgets · left {l}, right {r}.</p>"
+                                ));
+                                view.show_excerpts(&deltas, &excerpts);
+                            }
+                            Err(missing) => view.tree.push_str(&format!(
+                                "<p>Total budget shortfall in bytes · {missing}.</p>"
+                            )),
+                        }
+                    }
+                } else if let Some([left, right]) = budgets {
                     view.tree.push_str(&format!(
                         "<p>Display budgets in bytes · left {:?} ≤ {left}, right {:?} ≤ {right}. Full difference sizes in bytes · left {}, right {}.</p>",
                         selections[0], selections[1], deltas[0].len(), deltas[1].len()
