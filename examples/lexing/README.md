@@ -15,6 +15,7 @@ cargo run --locked -p mizar-frontend --example explain_lexing -- lexing examples
 parents@222..226
 outermost@222..226#119,84,88,84
 slices@222..226#119,84,88,84
+fold@222..226#119,84,88,84/p1
 ?inspect
 EOF_QUERIES
 ```
@@ -30,6 +31,7 @@ EOF_QUERIES
 | `parents@222..226` | Select `305..311` for `#84`, `305..314` for `#88` and `406..411` for `#119`. The second range contains `#84`, but only `#88` is a direct child of that expression. |
 | `outermost@222..226#119,84,88,84` | Keep `305..314` and `406..411`. Follow `#84` from its direct parent `305..311` to `305..314`. The repeated `#84` contributes once. |
 | `slices@222..226#119,84,88,84` | Join the inner `a++~b!` at `305..311` and the outer-exclusive `++c` at `311..314` to recover `305..314`. Keep `b!++c` at `406..411` separate. |
+| `fold@222..226#119,84,88,84/p1` | Reopen `<p1>` at `305..314` to see `<p0>++c`. The child at `305..311` stays folded, `311..314` is original text and `<p2>` at `406..411` stays folded independently. |
 | `?inspect` | The text exists in a comment and has no final token. A missing literal reports `no source match`. |
 
 Pass the package name and an import-free UTF-8 file under its `src/` directory.
@@ -79,6 +81,12 @@ preprocessed text, where removing comments can shift offsets.
   rejects missing or recovered leaves or parents, equal or crossing spans,
   overlapping inner selections, and ranges without exact source bytes
   (including a CRLF normalized inside a unit).
+- `fold@START..END#INDEX,.../pN` uses the same selections and checks as
+  `slices`. Choose an outermost ID from that selection for `/pN`. The three
+  JSON strings show the whole file folded, with only that parent reopened, and
+  fully expanded. Each fold keeps its inner IDs. The example uses byte
+  ranges without searching for marker text and checks the final bytes
+  against the original snapshot in memory. It never edits the file.
 - Grammar parents and ordered children come from the parser's surface tree.
   A dangling operator can survive as a token without a direct grammar parent.
   Read diagnostics alongside the tree, including recovery children. These
