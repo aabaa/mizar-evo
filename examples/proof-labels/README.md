@@ -95,3 +95,20 @@ citations at 6:18 and 6:24. After reading `Left`, only `Right` is ready
 and only 6:24 still blocks `Join`. External `Seed` at 4:24 and unresolved
 `Missing` at 6:31 stay open across stages. Cycles and steps that depend
 on them remain blocked. Reading every local step cannot establish a proof.
+
+## Trace each open citation back to a goal
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --open-routes 6:3
+```
+
+Select a local step or a resolved citation to it. For each open site,
+the query shows its direct owner and every other step in the goal's
+local graph that can reach that owner. Follow one shortest chain from
+the goal along resolved local citations to the owner, then read the
+open citation itself. Repeated citations have separate sites.
+
+`Left` directly cites the external theorem `Seed` at 4:24. `Join` reaches
+that site through its citation of `Left` at 6:18. Neither `Right` nor
+`Base` reaches it. `Join` also cites unresolved `Missing` directly at
+6:31, with no local hops. An open site does not imply proof failure.

@@ -23,7 +23,7 @@ use mizar_session::{
 };
 use mizar_syntax::SurfaceNodeKind;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
     error::Error,
     path::Path,
 };
@@ -54,11 +54,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mode = args.next_if(|arg| {
         matches!(
             arg.as_str(),
-            "--shared" | "--reading-order" | "--reading-delta" | "--reading-ready"
+            "--shared"
+                | "--reading-order"
+                | "--reading-delta"
+                | "--reading-ready"
+                | "--open-routes"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
+    let routes = mode.as_deref() == Some("--open-routes");
     if stages && args.len() == 0 {
         return Err("expected --reading-ready TARGET [READ ...] [--then READ ...]".into());
     }
@@ -72,7 +77,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return Err(format!("expected {flag} LINE:COLUMN").into());
     }
-    let reading_order = stages || delta || mode.as_deref() == Some("--reading-order");
+    let require_local = stages || delta || routes;
+    let reading_order = require_local || mode.as_deref() == Some("--reading-order");
     let path = Path::new(&file).canonicalize()?;
     let stem = path
         .file_stem()
@@ -214,7 +220,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for (_, entry) in table.iter() {
         sites.insert(entry.site().node());
         let key = owner(entry.origin().structural_path());
-        if reading_order && key.is_err() {
+        if reading_order && !routes && key.is_err() {
             unowned.push(entry);
             continue;
         }
@@ -273,7 +279,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             let line = context(entry.site().range());
             println!("citation {}\n    {line}", citation(entry));
             let Some(label) = target(entry) else {
-                if delta || stages {
+                if require_local {
                     return Err("select a resolved local proof step".into());
                 }
                 if reading_order {
@@ -289,7 +295,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             label
         } else {
-            if delta || stages {
+            if require_local {
                 return Err(format!("{selection} outside collected labels and citations").into());
             }
             println!("{selection} outside collected labels and citations");
@@ -309,7 +315,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .filter(|l| l.kind() == LabelKind::ProofStep)
             {
                 let key = owner(step.origin().structural_path());
-                if reading_order && key.is_err() {
+                if reading_order && !routes && key.is_err() {
                     continue;
                 }
                 *labels_per_owner.entry(key?).or_insert(0_usize) += 1;
@@ -320,7 +326,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .then_some(key)
             };
             let Some(start) = unique_owner(root) else {
-                if reading_order && !delta && !stages {
+                if reading_order && !require_local {
                     println!("  open {} (external or unknown owner)", show(declaration));
                     return Ok(());
                 }
@@ -356,6 +362,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let mut pending = vec![(root.origin_path(), start)];
                 let mut remaining = BTreeMap::new();
                 let mut cited_by = BTreeMap::new();
+                let mut open = Vec::new();
                 let mut ready = BTreeSet::new();
                 while let Some((id, key)) = pending.pop() {
                     if remaining.contains_key(&id) {
@@ -372,6 +379,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     .push((id, entry.site().range()));
                                 count += 1;
                             }
+                            Err(reason) if routes => open.push((id, entry, reason)),
                             Err(reason) => println!(
                                 "  open ({reason}) from {} by {}",
                                 show(range(id)),
@@ -383,6 +391,39 @@ fn main() -> Result<(), Box<dyn Error>> {
                     if count == 0 {
                         ready.insert((range(id).start, id));
                     }
+                }
+
+                if routes {
+                    println!(
+                        "Open citation routes from {} ({} sites)",
+                        show(declaration),
+                        open.len()
+                    );
+                    open.sort_by_key(|(_, entry, _)| entry.site().range().start);
+                    for (direct, entry, reason) in open {
+                        println!("  site ({reason}) {}", citation(entry));
+                        println!("    direct from {}", show(range(direct)));
+                        // Reverse BFS gives each caller one shortest next hop to this owner.
+                        let mut queue = VecDeque::from([direct]);
+                        let mut next = BTreeMap::from([(direct, None)]);
+                        while let Some(id) = queue.pop_front() {
+                            for &(caller, site) in cited_by.get(&id).into_iter().flatten() {
+                                if let Entry::Vacant(slot) = next.entry(caller) {
+                                    slot.insert(Some((id, site)));
+                                    queue.push_back(caller);
+                                    println!("    transitive from {}", show(range(caller)));
+                                }
+                            }
+                        }
+                        let mut step = root.origin_path();
+                        print!("    shortest {}", show(declaration));
+                        while let Some((target, site)) = next[&step] {
+                            print!(" via {} -> {}", show(site), show(range(target)));
+                            step = target;
+                        }
+                        println!(" by {}", show(entry.site().range()));
+                    }
+                    return Ok(());
                 }
 
                 // Count and release one edge per site, even for repeated citations.
