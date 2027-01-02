@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         At(usize),
         Boundaries(usize, usize),
         Excerpt(usize, usize),
-        Excerpts(usize, usize, usize, usize, bool),
+        Excerpts(usize, usize, usize, usize, &'a str),
         Uses(&'a str, usize, usize),
         Switches(&'a str, usize, usize),
         Neighbors(usize, usize, usize),
@@ -33,7 +33,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             (root, Some(Query::Excerpt(start.parse()?, end.parse()?)))
         }
         [root, flag, a, b, c, d]
-            if flag == "--binding-excerpts" || flag == "--binding-appendix" =>
+            if matches!(
+                flag.as_str(),
+                "--binding-excerpts" | "--binding-appendix" | "--binding-distribution"
+            ) =>
         {
             (
                 root,
@@ -42,7 +45,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     b.parse()?,
                     c.parse()?,
                     d.parse()?,
-                    flag == "--binding-appendix",
+                    flag,
                 )),
             )
         }
@@ -69,6 +72,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         [--binding-at BYTE | --binding-boundaries START END | \
                         --binding-excerpt START END | --binding-excerpts START1 END1 START2 END2 | \
                         --binding-appendix START1 END1 START2 END2 | \
+                        --binding-distribution START1 END1 START2 END2 | \
                         --binding-uses NAME START END | --binding-neighbors BYTE START END | \
                         --binding-ranges BYTE START END | --binding-switches NAME START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
@@ -230,7 +234,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             Query::At(byte) => (byte, None, None),
             Query::Boundaries(start, end) => (start, Some(end), None),
             Query::Uses(name, start, end) => (start, Some(end), Some(name)),
-            Query::Excerpts(a, b, c, d, appendix) => {
+            Query::Excerpts(a, b, c, d, flag) => {
+                let appendix = flag == "--binding-appendix";
+                let distribution = flag == "--binding-distribution";
                 println!(
                     "{display} first [{a}, {b}) second [{c}, {d}) (exact original bytes, no proof checked)"
                 );
@@ -262,6 +268,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 let (mut included, mut missing) = (0, 0);
+                let mut copies = [0usize; 2];
+                let mut bytes = [0; 2];
+                let (mut common_bytes, mut duplicate_bytes) = (0, 0);
                 for (r, id, name, role, _) in sites {
                     if role != "declaration" {
                         continue;
@@ -278,13 +287,51 @@ fn main() -> Result<(), Box<dyn Error>> {
                         ["included in first", "included in second"][i]
                     } else {
                         missing += 1;
-                        "missing from both, add"
+                        if distribution {
+                            "common appendix"
+                        } else {
+                            "missing from both, add"
+                        }
                     };
-                    if !appendix {
+                    if distribution {
+                        let raw = &original[r.start..r.end];
+                        let [first, second] = [0, 1].map(|i| {
+                            if required[id][i] && supplied != Some(i) {
+                                copies[i] += 1;
+                                bytes[i] += raw.len();
+                                raw.len()
+                            } else {
+                                0
+                            }
+                        });
+                        let common = if supplied.is_none() { raw.len() } else { 0 };
+                        // Only an ID missing on both requesting sides duplicates an addition.
+                        let duplicate = first.min(second);
+                        common_bytes += common;
+                        duplicate_bytes += duplicate;
+                        println!(
+                            "#{id} {} {raw} ({need}, {coverage}) | first {first}, second {second}, common {common}, duplicate {duplicate}, saved {}",
+                            span(&r),
+                            first + second - common
+                        );
+                    } else if !appendix {
                         println!("{need} #{id} {name} declaration {coverage} {}", span(&r));
                     } else if supplied.is_none() {
                         println!("appendix #{id} {} {}", span(&r), &original[r.start..r.end]);
                     }
+                }
+                if distribution {
+                    let total = bytes[0] + bytes[1];
+                    println!(
+                        "first missing {} declarations ({} bytes), second missing {} ({} bytes)",
+                        copies[0], bytes[0], copies[1], bytes[1]
+                    );
+                    println!(
+                        "separate {} copies ({total} bytes), common appendix {missing} ({common_bytes} bytes), {duplicate_bytes} duplicate bytes, {} bytes saved",
+                        copies[0] + copies[1],
+                        total - common_bytes
+                    );
+                    return Ok(());
                 }
                 let action = if appendix { "in appendix" } else { "to add" };
                 println!(
