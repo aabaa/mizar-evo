@@ -211,3 +211,23 @@ slot, and every local dependency is in the fixed prefix or earlier in the
 separate reading. The goal always counts. If it still cannot fit, the
 query reports the earliest possible step. A goal already present keeps
 its position. Deadlines count steps and give no elapsed-time guarantee.
+
+## Check a deadline with preread restrictions
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-preread 3,4 6:3 3:26 4:3 --prohibit 5:3
+```
+
+With `Base` → `Left` done, prohibiting `Right` (5:3) leaves no prerequisites
+to preread. `Right` still occupies step 3, so `Join` first fits at step 4.
+Deadline 3 fails and deadline 4 succeeds.
+
+With `--prohibit`, every step between the goal and the flag stays fixed.
+After the flag, list one or more declaration positions in the same theorem.
+The query prereads the largest possible set of missing local prerequisites
+outside the counted slots. Each needs all its prerequisites in the fixed
+prefix or among earlier prereads. The goal always counts.
+
+For example, starting with an empty prefix, prohibiting `Base` also blocks
+prereading `Left` and `Right`. Prohibiting `Left` alone still allows both
+`Base` and `Right` to be preread.
