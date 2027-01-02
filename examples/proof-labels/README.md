@@ -130,3 +130,22 @@ prerequisites and may appear only once in the plan. A cycle prevents the
 check. At the first break, the query shows every direct citation to an
 unread step and suggests all missing local prerequisites once each, in
 dependency order. The query leaves the source and read state unchanged.
+
+## Repair a reading plan
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-repair 6:3 3:26 6:3 4:3 5:3
+```
+
+Select the goal, then request reachable declarations in your preferred
+order. Here `Base` → `Join` → `Left` → `Right` becomes `Base` → `Left` →
+`Right` → `Join`. Request 2 (`Join`) cites `Left` at 6:18 and `Right` at
+6:24, so requests 3 and 4 move ahead of it in citation order. Both cite
+`Base`, already read at request 1.
+
+The query processes requests from left to right. Before each one, it
+recursively moves later prerequisites forward and inserts omitted ones.
+Each declaration appears once with all its original request numbers in
+brackets. Each move or insertion shows the first request that needed it
+and the direct citation. External `Seed` and unresolved `Missing` stay
+open. A local citation cycle withholds the plan.
