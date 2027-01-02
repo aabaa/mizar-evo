@@ -16,6 +16,9 @@
 //! Use FILE --common START..END START..END for two nonempty sibling body
 //! selections. Only exact pairs selected on both sides are shared. Unmatched
 //! bytes include any selected differences. No semantic equivalence is inferred.
+//! Use FILE --extend START..END START..END to grow the second selection
+//! just enough to cover all exact matches of the first. Swap the ranges
+//! to change direction. Additions can include unmatched bytes.
 //! Use FILE --compare LEFT RIGHT with two original byte offsets in the
 //! same innermost proof to jump to their shared case/suppose path and
 //! first distinct introductions. This says nothing about proof success.
@@ -117,6 +120,7 @@ fn common_source(
     selections: &[Range<usize>; 2],
     bodies: [&Range<usize>; 2],
     changes: &[Range<usize>; 2],
+    extend: bool,
 ) -> Result<Vec<[Range<usize>; 2]>, &'static str> {
     for (span, body) in selections.iter().zip(bodies) {
         if span.is_empty() || original.get(span.clone()).is_none() {
@@ -127,6 +131,8 @@ fn common_source(
         }
     }
     let [left, right] = selections;
+    // Validate the existing selection before looking beyond it for matches.
+    let right = if extend { bodies[1] } else { right };
     let [a, b] = bodies.map(|body| body.start);
     let mut pairs = Vec::new();
     for (part, _, target) in selection_correspondence(left.start - a..left.end - a, changes) {
@@ -144,17 +150,85 @@ fn common_source(
     Ok(pairs)
 }
 
+fn extended_selection(existing: &Range<usize>, pairs: &[[Range<usize>; 2]]) -> Range<usize> {
+    pairs.iter().fold(existing.clone(), |span, [_, target]| {
+        span.start.min(target.start)..span.end.max(target.end)
+    })
+}
+
+// Keep gaps as text: a selection or addition can cut across a difference link.
+fn unmatched(
+    original: &str,
+    span: &Range<usize>,
+    pairs: &[[Range<usize>; 2]],
+    side: usize,
+) -> String {
+    let mut gaps = String::new();
+    let mut cursor = span.start;
+    for part in pairs
+        .iter()
+        .map(|p| &p[side])
+        .chain([&(span.end..span.end)])
+    {
+        let gap = cursor..part.start.min(span.end);
+        if !gap.is_empty() {
+            let snippet = escape(&original[gap.clone()]);
+            gaps.push_str(&format!(" {gap:?} <code>{snippet}</code>"));
+        }
+        cursor = cursor.max(part.end);
+    }
+    if gaps.is_empty() {
+        gaps.push_str(" none");
+    }
+    gaps
+}
+
+#[test]
+fn sibling_extension() {
+    let text = "aαXYβz|aαê!xβz";
+    let (a, b) = (0..8, 9..19);
+    let changes = differences(&text[a.clone()], &text[b.clone()]);
+    let expand = |left, right| {
+        let selections = [left, right];
+        common_source(text, &selections, [&a, &b], &changes, true)
+            .map(|pairs| (extended_selection(&selections[1], &pairs), pairs))
+    };
+    let (span, pairs) = expand(1..7, 12..14).unwrap();
+    assert_eq!(span, 10..18);
+    assert_eq!(pairs, [[1..3, 10..12], [5..7, 16..18]]);
+    assert_eq!(unmatched(text, &(10..12), &pairs, 1), " none");
+    assert_eq!(
+        unmatched(text, &(14..18), &pairs, 1),
+        " 14..16 <code>!x</code>"
+    );
+    assert_eq!(expand(1..7, 9..19).unwrap(), (9..19, pairs));
+    assert_eq!(expand(3..5, 10..12).unwrap(), (10..12, vec![]));
+    assert_eq!(expand(0..1, 16..18).unwrap().0, 9..18);
+    assert_eq!(expand(7..8, 9..10).unwrap().0, 9..19);
+    assert!(expand(1..7, 11..12).is_err());
+    assert!(expand(1..7, 9..20).is_err());
+    assert!(expand(1..7, 12..12).is_err());
+    let reverse = differences(&text[b.clone()], &text[a.clone()]);
+    let pairs = common_source(text, &[16..19, 0..1], [&b, &a], &reverse, true).unwrap();
+    assert_eq!(pairs, [[16..19, 5..8]]);
+    assert_eq!(extended_selection(&(0..1), &pairs), 0..8);
+    assert_eq!(
+        unmatched(text, &(1..8), &pairs, 1),
+        " 1..5 <code>αXY</code>"
+    );
+}
+
 #[test]
 fn sibling_common_source() {
     let text = "aαXYβz|aαê!xβz|";
     let (a, b) = (0..8, 9..19);
     let changes = differences(&text[a.clone()], &text[b.clone()]);
-    let shared = |left, right| common_source(text, &[left, right], [&a, &b], &changes);
+    let shared = |left, right| common_source(text, &[left, right], [&a, &b], &changes, false);
     let pairs = shared(0..8, 10..18).unwrap();
     assert_eq!(pairs, [[1..3, 10..12], [5..7, 16..18]]);
     let reverse = differences(&text[b.clone()], &text[a.clone()]);
     assert_eq!(
-        common_source(text, &[10..18, 0..8], [&b, &a], &reverse).unwrap(),
+        common_source(text, &[10..18, 0..8], [&b, &a], &reverse, false).unwrap(),
         [[10..12, 1..3], [16..18, 5..7]]
     );
     assert!(shared(3..5, 12..16).unwrap().is_empty());
@@ -169,7 +243,8 @@ fn sibling_common_source() {
             "ab|aβb",
             &[0..2, 4..7],
             [&(0..2), &(3..7)],
-            &differences("ab", "aβb")
+            &differences("ab", "aβb"),
+            false
         )
         .unwrap(),
         [[1..2, 6..7]]
@@ -650,6 +725,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut map = false;
     let mut map_end = None;
     let mut common = None;
+    let mut extend = false;
     let parse_range = |range: &str| -> Result<Range<usize>, Box<dyn Error>> {
         let (start, end) = range.split_once("..").ok_or("expected START..END")?;
         Ok(start.parse()?..end.parse()?)
@@ -661,7 +737,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             sibling_position = Some(p.parse::<usize>()?);
             (file, None, None)
         }
-        [file, flag, a, b] if flag == "--common" => {
+        [file, flag, a, b] if matches!(flag.as_str(), "--common" | "--extend") => {
+            extend = flag == "--extend";
             let selections = [parse_range(a)?, parse_range(b)?];
             let starts = [selections[0].start, selections[1].start];
             common = Some(selections);
@@ -679,7 +756,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END | --extend START..END START..END]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -784,9 +861,35 @@ fn main() -> Result<(), Box<dyn Error>> {
         let [right_intro, right_body] = view.branch_ranges(right)?;
         let changes = differences(&original[left_body.clone()], &original[right_body.clone()]);
         if let Some(selections) = &common {
-            let pairs = common_source(&original, selections, [&left_body, &right_body], &changes)?;
-            view.tree
-                .push_str("<div style='white-space:pre-wrap'><h3>Shared original text only</h3>");
+            let pairs = common_source(
+                &original,
+                selections,
+                [&left_body, &right_body],
+                &changes,
+                extend,
+            )?;
+            view.tree.push_str("<div style='white-space:pre-wrap'>");
+            let existing = &selections[1];
+            let target = extended_selection(existing, &pairs);
+            if extend {
+                let matched: usize = pairs.iter().map(|p| p[1].len()).sum();
+                view.tree.push_str(&format!(
+                    "<p>Existing right selection {existing:?} → minimal right selection {target:?} · {matched} matched bytes</p>"
+                ));
+                if target == *existing {
+                    view.tree.push_str("<p>No additions</p>");
+                }
+                for added in [target.start..existing.start, existing.end..target.end] {
+                    if !added.is_empty() {
+                        let snippet = escape(&original[added.clone()]);
+                        let gaps = unmatched(&original, &added, &pairs, 1);
+                        view.tree.push_str(&format!(
+                            "<p>Added {added:?} <code>{snippet}</code> · unmatched{gaps}</p>"
+                        ));
+                    }
+                }
+            }
+            view.tree.push_str("<h3>Shared original text only</h3>");
             if pairs.is_empty() {
                 view.tree.push_str("<p>No shared selection</p>");
             }
@@ -799,22 +902,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     escape(&original[right.clone()])
                 ));
             }
-            for (i, side) in ["Left", "Right"].into_iter().enumerate() {
-                let span = &selections[i];
-                let mut gaps = String::new();
-                let mut cursor = span.start;
-                // Keep gaps as text: a selection can cut across a difference link.
-                for part in pairs.iter().map(|p| &p[i]).chain([&(span.end..span.end)]) {
-                    if cursor < part.start {
-                        let gap = cursor..part.start;
-                        let snippet = escape(&original[gap.clone()]);
-                        gaps.push_str(&format!(" {gap:?} <code>{snippet}</code>"));
-                    }
-                    cursor = part.end;
-                }
-                if gaps.is_empty() {
-                    gaps.push_str(" none");
-                }
+            for (i, side, span) in [(0, "Left", &selections[0]), (1, "Right", &target)] {
+                let gaps = unmatched(&original, span, &pairs, i);
                 view.tree.push_str(&format!(
                     "<p>{side} selection {span:?} · unmatched{gaps}</p>"
                 ));
@@ -864,7 +953,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 escape(&original[intro]), escape(&original[delta])
             ));
         }
-        if common.is_some() {
+        if extend {
+            "<h2>Minimal sibling selection extension</h2>".to_owned()
+        } else if common.is_some() {
             "<h2>Common source in sibling selections</h2>".to_owned()
         } else {
             "<h2>Sibling body differences</h2>".to_owned()
