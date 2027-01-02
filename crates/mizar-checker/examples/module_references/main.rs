@@ -11,17 +11,25 @@ use mizar_session::{
     SourceAnchor, SourceInput, SourceOriginInput, SourceRange, TextRange, ToolchainInfo,
     WorkspaceRoot, hash_text, normalize_source_path,
 };
-use std::{collections::BTreeMap, error::Error, fmt::Write, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+    fmt::Write,
+    fs,
+    ops::Range,
+    path::Path,
+};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END | span FILE BYTE FILE BYTE]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let root = Path::new(root).canonicalize()?;
     let files = matches!(query, [action, ..] if action == "files");
     let mut open_at = None;
+    let mut span_at = Vec::new();
     let (use_at, refs_at, ranges, pick) = match query {
         [] => (None, None, vec![], None),
         [action, byte] if action == "use" => (Some(byte.parse::<usize>()?), None, vec![], None),
@@ -44,6 +52,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 _ => return Err(usage.into()),
             };
             (None, None, vec![range], None)
+        }
+        [action, a, b, c, d] if action == "span" => {
+            for (file, byte) in [(a, b), (c, d)] {
+                span_at.push((root.join(file).canonicalize()?, byte.parse::<usize>()?));
+            }
+            (None, None, vec![], None)
         }
         [action, a, b, c, d] if action == "compare" => (
             None,
@@ -143,7 +157,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut report = String::new();
     let mut boundaries = String::new();
     let mut builtins = String::new();
-    let exact = !ranges.is_empty();
+    let exact = !ranges.is_empty() || !span_at.is_empty();
     let single = ranges.len() == 1;
     if exact {
         let original = if source.loading_map.is_some() {
@@ -215,7 +229,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 owners
                     .entry(target.symbol())
                     .or_insert_with(Vec::new)
-                    .push((id.index(), line, full, side, partial, hit));
+                    .push((id.index(), line, full, side, partial, hit, bytes));
             }
             NameResolution::ResolvedBuiltin(target) if refs_at.is_none() => {
                 let dest = if exact { &mut builtins } else { &mut report };
@@ -234,6 +248,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut groups = 0;
     let mut selected = false;
     let mut declarations = BTreeMap::new();
+    let mut sites = [Vec::new(), Vec::new()];
+    let mut links = Vec::new();
     for (symbol, uses) in owners {
         let (owner, env) = graph.source(symbol.module()).ok_or("missing owner")?;
         let decl = owner
@@ -245,9 +261,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         let owner = owner.source_context().ok_or("missing owner source")?;
         let (at, bytes) = location(&root, owner, *range, exact)?;
-        if let Some((file, byte)) = &open_at
-            && owner.file_path == *file
-        {
+        for (file, byte) in open_at.iter().chain(&span_at) {
+            if owner.file_path != *file {
+                continue;
+            }
             let original = if owner.loading_map.is_some() {
                 graph
                     .source_comments(symbol.module())
@@ -278,11 +295,32 @@ fn main() -> Result<(), Box<dyn Error>> {
             symbol.module().path().as_str(),
             info.primary_spelling()
         );
+        if !span_at.is_empty() {
+            let mut hits = span_at
+                .iter()
+                .enumerate()
+                .filter(|(_, (file, byte))| owner.file_path == *file && bytes.contains(byte));
+            let Some((i, _)) = hits.next() else {
+                continue;
+            };
+            if hits.next().is_some() {
+                return Err("expected two distinct declaration symbols".into());
+            }
+            if !sites[i].is_empty() {
+                return Err("ambiguous declaration position".into());
+            }
+            for (index, line, .., range) in uses {
+                let link = format!("{line} -> {name} {at}");
+                links.push((range.start, range.end, index, link));
+                sites[i].push(range);
+            }
+            continue;
+        }
         if single {
             let mut inside = Vec::new();
             let mut outside = Vec::new();
             let mut hits = Vec::new();
-            for (index, line, full, _, partial, hit) in uses {
+            for (index, line, full, _, partial, hit, _) in uses {
                 if !partial.is_empty() {
                     writeln!(boundaries, "partial range {line} -> {name} {at}")?;
                     continue;
@@ -332,7 +370,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let mut ids = Vec::new();
         let mut sides = [false; 2];
-        for (index, line, full, side, partial, _) in uses {
+        for (index, line, full, side, partial, ..) in uses {
             for edge in partial {
                 writeln!(boundaries, "partial {edge} {line} -> {name} {at}")?;
             }
@@ -360,6 +398,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             info.kind(),
             ids.join(", ")
         )?;
+    }
+    if !span_at.is_empty() {
+        let [a, b] = &sites;
+        if a.is_empty() || b.is_empty() {
+            return Err("expected two referenced source declarations".into());
+        }
+        writeln!(report, "{} candidate pairs", a.len() * b.len())?;
+        links.sort();
+        for (start, end) in shortest_spans(a, b) {
+            writeln!(report, "Shortest [{start}..{end}) | {} bytes", end - start)?;
+            for (from, to, _, link) in &links {
+                if start <= *from && *to <= end {
+                    writeln!(report, "  {link}")?;
+                }
+            }
+        }
     }
     for (file, positions) in declarations {
         let path = file.strip_prefix(&root).unwrap_or(file);
@@ -396,7 +450,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "No symbol used both inside and outside matches byte {byte}."
         )?;
     }
-    if exact {
+    if !ranges.is_empty() {
         writeln!(
             report,
             "{groups} source owners\nPartial overlaps (excluded)\n{boundaries}Builtins (no source owner)\n{builtins}"
@@ -417,6 +471,42 @@ fn main() -> Result<(), Box<dyn Error>> {
         print!("{report}");
     }
     Ok(())
+}
+
+fn shortest_spans(a: &[Range<usize>], b: &[Range<usize>]) -> BTreeSet<(usize, usize)> {
+    let mut best = usize::MAX;
+    let mut spans = BTreeSet::new();
+    for x in a {
+        for y in b {
+            // Either reference can supply either end, including both ends for nesting.
+            let start = x.start.min(y.start);
+            let end = x.end.max(y.end);
+            if end - start < best {
+                best = end - start;
+                spans.clear();
+            }
+            if end - start == best {
+                spans.insert((start, end));
+            }
+        }
+    }
+    spans
+}
+
+#[test]
+fn shortest_keeps_ties_in_both_orders_and_discards_longer_pairs() {
+    let a = [0..3, 10..12, 18..20];
+    let b = [14..16, 30..32];
+    let expected = BTreeSet::from([(10, 16), (14, 20)]);
+    assert_eq!(shortest_spans(&a, &b), expected);
+    assert_eq!(shortest_spans(&b, &a), expected);
+}
+
+#[test]
+fn nested_references_share_one_complete_span() {
+    let a = [5..20, 3..19];
+    let b = [9..11, 15..18];
+    assert_eq!(shortest_spans(&a, &b), BTreeSet::from([(5, 20)]));
 }
 
 fn location(
