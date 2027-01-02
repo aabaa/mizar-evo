@@ -38,6 +38,9 @@
 //! as many as possible, then show as many whole targets as possible at minimum cost.
 //! Equal costs follow source order. Use --from IDS to start another sequence, e.g.
 //! --switch 8 Facet 296 269 320 - 89 46 43 --from 6 46 43 --from - 46.
+//! Use --band SHELL MARKER BYTE START END IDS [IDS ...] to find the inclusive byte
+//! budgets that leave each displayed set unchanged after one step. Both outside
+//! neighbors start from that same set. Compare --band 8 Facet 296 269 320 6 9 6,9 -.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -110,13 +113,14 @@ enum Preview {
     Plan(usize, Vec<TextRange>),
     Budget(usize, TextRange, Option<usize>, Vec<usize>),
     Switch(usize, TextRange, Vec<(Vec<usize>, Vec<usize>)>),
+    Band(usize, TextRange, Vec<Vec<usize>>),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...] | --budget SHELL MARKER BYTE START END [--mandatory ID] BUDGET ... | --switch SHELL MARKER BYTE START END IDS BUDGET ... [--from IDS BUDGET ...])"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END | --plan SHELL MARKER BYTE START END [START END ...] | --budget SHELL MARKER BYTE START END [--mandatory ID] BUDGET ... | --switch SHELL MARKER BYTE START END IDS BUDGET ... [--from IDS BUDGET ...] | --band SHELL MARKER BYTE START END IDS [IDS ...])"
                 .into(),
         );
     };
@@ -124,6 +128,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         TextRange::try_new(start.parse()?, end.parse()?)
             .filter(|r| !r.is_empty())
             .ok_or_else(|| "expected a nonempty selection with START < END".into())
+    };
+    let displayed = |ids: &String| {
+        if ids == "-" {
+            Ok(Vec::new())
+        } else {
+            ids.split(',')
+                .map(str::parse)
+                .collect::<Result<Vec<usize>, _>>()
+        }
     };
     let query = match offsets {
         [mode] if mode == "--queue" => Query::Queue,
@@ -181,13 +194,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let [ids, budgets @ ..] = sequence else {
                     return Err("expected displayed target IDs or -".into());
                 };
-                let displayed = if ids == "-" {
-                    Vec::new()
-                } else {
-                    ids.split(',').map(str::parse).collect::<Result<_, _>>()?
-                };
                 sequences.push((
-                    displayed,
+                    displayed(ids)?,
                     budgets
                         .iter()
                         .map(|s| s.parse())
@@ -198,6 +206,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                 shell.parse()?,
                 marker.clone(),
                 Preview::Switch(byte.parse()?, selection(start, end)?, sequences),
+            )
+        }
+        [mode, shell, marker, byte, start, end, sets @ ..] if mode == "--band" => {
+            if sets.is_empty() {
+                return Err("expected displayed target IDs or -".into());
+            }
+            Query::Preview(
+                shell.parse()?,
+                marker.clone(),
+                Preview::Band(
+                    byte.parse()?,
+                    selection(start, end)?,
+                    sets.iter().map(displayed).collect::<Result<_, _>>()?,
+                ),
             )
         }
         [mode, rest @ ..] if mode == "--split" || mode == "--closure" => {
@@ -751,7 +773,8 @@ fn marker_preview(
     | Preview::Extract(byte, _)
     | Preview::Plan(byte, _)
     | Preview::Budget(byte, ..)
-    | Preview::Switch(byte, ..) = mode
+    | Preview::Switch(byte, ..)
+    | Preview::Band(byte, ..) = mode
     {
         let index = positions
             .iter()
@@ -772,9 +795,9 @@ fn marker_preview(
             Preview::Budget(_, _, _, budgets) if budgets.is_empty() => {
                 return Err("expected at least one byte budget".into());
             }
-            Preview::Budget(_, range, ..) | Preview::Switch(_, range, _) => {
-                (std::slice::from_ref(range), true)
-            }
+            Preview::Budget(_, range, ..)
+            | Preview::Switch(_, range, _)
+            | Preview::Band(_, range, _) => (std::slice::from_ref(range), true),
             _ => (&[], false),
         };
         for range in selections {
@@ -838,7 +861,7 @@ fn marker_preview(
                                 }
                                 mandatory_cost = span.len();
                             }
-                            Preview::Budget(..) | Preview::Switch(..) => {
+                            Preview::Budget(..) | Preview::Switch(..) | Preview::Band(..) => {
                                 by_cost.entry(span.len()).or_default().push(id);
                             }
                             _ => {}
@@ -872,20 +895,55 @@ fn marker_preview(
                     "targets={targets:?} additional={additional} included={included} gaps={gaps}"
                 )?;
             }
-            if let Preview::Switch(_, _, sequences) = &mode {
+            let starts = match &mode {
+                Preview::Switch(_, _, sequences) => sequences
+                    .iter()
+                    .map(|(ids, budgets)| (ids, Some(budgets.as_slice())))
+                    .collect::<Vec<_>>(),
+                Preview::Band(_, _, sets) => sets.iter().map(|ids| (ids, None)).collect(),
+                _ => Vec::new(),
+            };
+            if !starts.is_empty() {
                 let candidates = targets.iter().copied().collect::<BTreeSet<_>>();
                 if candidates.len() != targets.len() {
                     return Err("ambiguous switch target".into());
                 }
-                for (ids, budgets) in sequences {
+                for (ids, steps) in starts {
                     let mut displayed = ids.iter().copied().collect::<BTreeSet<_>>();
                     if displayed.len() != ids.len() || !displayed.is_subset(&candidates) {
                         return Err("expected distinct displayed targets in the selection".into());
                     }
-                    if budgets.is_empty() {
-                        return Err("expected at least one byte budget".into());
-                    }
                     writeln!(report, "displayed={ids:?}")?;
+                    let neighbors;
+                    let budgets = if let Some(budgets) = steps {
+                        if budgets.is_empty() {
+                            return Err("expected at least one byte budget".into());
+                        }
+                        budgets
+                    } else {
+                        // Retain the whole set at its cost. The first extra ends the band.
+                        let mut lower = 0usize;
+                        let mut extra = None;
+                        for (&price, group) in &by_cost {
+                            for id in group {
+                                if displayed.contains(id) {
+                                    lower += price;
+                                } else {
+                                    extra.get_or_insert(price);
+                                }
+                            }
+                        }
+                        let above = extra.map(|price| lower + price);
+                        let upper =
+                            above.map_or_else(|| "unbounded".to_owned(), |b| (b - 1).to_string());
+                        writeln!(report, "one_step lower={lower} upper={upper}")?;
+                        neighbors = lower
+                            .checked_sub(1)
+                            .into_iter()
+                            .chain(above)
+                            .collect::<Vec<_>>();
+                        &neighbors
+                    };
                     for &budget in budgets {
                         let (mut retained, mut hidden, mut new) =
                             (Vec::new(), Vec::new(), Vec::new());
@@ -906,11 +964,13 @@ fn marker_preview(
                                 }
                             }
                         }
-                        displayed = retained.iter().chain(&new).copied().collect();
+                        if steps.is_some() {
+                            displayed = retained.iter().chain(&new).copied().collect();
+                        }
                         writeln!(
                             report,
                             "budget={budget} retained={retained:?} hidden={hidden:?} new={new:?} count={} cost={cost}",
-                            displayed.len()
+                            retained.len() + new.len()
                         )?;
                     }
                 }
@@ -1227,6 +1287,42 @@ fn switches_budgets_by_retention_then_count_then_cost() {
         assert!(switch(14, vec![(ids, vec![10])]).is_err());
     }
     assert!(switch(16, vec![(vec![], vec![])]).is_err());
+}
+
+#[test]
+fn bounds_one_step_budgets_from_the_same_displayed_set() {
+    let ranges = [
+        (1, TextRange::new(0, 4)),
+        (2, TextRange::new(4, 6)),
+        (4, TextRange::new(9, 11)),
+        (3, TextRange::new(11, 13)),
+        (5, TextRange::new(13, 15)),
+    ];
+    let band = |start, end, sets| {
+        let mode = Preview::Band(4, TextRange::new(start, end), sets);
+        marker_preview("λλab◆éxyzz!", ranges.into_iter(), "◆", mode)
+    };
+    // Carrying the result at 5 into 8 would keep 4 and 3 and add 5, losing 1.
+    let report = band(1, 16, vec![vec![1, 3], vec![], vec![5, 3, 4, 1]]).unwrap();
+    assert!(report.ends_with(concat!(
+        "targets=[1, 4, 3, 5] additional=10 included=2 gaps=3\n",
+        "displayed=[1, 3]\n",
+        "one_step lower=6 upper=7\n",
+        "budget=5 retained=[3] hidden=[1] new=[4] count=2 cost=4\n",
+        "budget=8 retained=[3, 1] hidden=[] new=[4] count=3 cost=8\n",
+        "displayed=[]\n",
+        "one_step lower=0 upper=1\n",
+        "budget=2 retained=[] hidden=[] new=[4] count=1 cost=2\n",
+        "displayed=[5, 3, 4, 1]\n",
+        "one_step lower=10 upper=unbounded\n",
+        "budget=9 retained=[4, 3, 5] hidden=[1] new=[] count=3 cost=6\n"
+    )));
+    assert!(band(3, 8, vec![vec![]]).unwrap().ends_with(
+        "targets=[] additional=0 included=2 gaps=3\ndisplayed=[]\none_step lower=0 upper=unbounded\n"
+    ));
+    for ids in [vec![2], vec![5], vec![1, 1], vec![99]] {
+        assert!(band(1, 14, vec![ids]).is_err());
+    }
 }
 
 #[test]
