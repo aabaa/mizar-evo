@@ -149,3 +149,25 @@ Each declaration appears once with all its original request numbers in
 brackets. Each move or insertion shows the first request that needed it
 and the direct citation. External `Seed` and unresolved `Missing` stay
 open. A local citation cycle withholds the plan.
+
+## Insert an additional reading goal
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-insert 6:3 3:26 4:3
+```
+
+Select the new goal first, then list the existing declarations in order.
+Here `Base` → `Left` already satisfies local prerequisites. To add `Join`,
+insert only `Right` (cited at 6:24) and then `Join`. Both the earliest and
+latest positions for `Join` are 4. External `Seed` and unresolved `Missing`
+stay open.
+
+Positions count from 1 in the extended plan. The example shows the earliest
+placement, adding missing prerequisites in repair order just after the last
+existing prerequisite, or at the start if there is none. The goal can wait
+until the end. A goal already present keeps its position.
+
+All steps must belong to the same theorem. The query checks local citation
+order and uniqueness before and after insertion. It preserves the order of
+existing steps and refuses a broken plan. Use `--reading-repair` to reorder
+requests. A local citation cycle withholds the plan.

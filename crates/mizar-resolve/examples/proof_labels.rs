@@ -60,14 +60,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-ready"
                 | "--reading-check"
                 | "--reading-repair"
+                | "--reading-insert"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
     let stages = mode.as_deref() == Some("--reading-ready");
     let check = mode.as_deref() == Some("--reading-check");
     let repair = mode.as_deref() == Some("--reading-repair");
+    let insert = mode.as_deref() == Some("--reading-insert");
     if let Some(flag) = &mode
-        && (check || repair)
+        && (check || repair || insert)
         && args.len() < 2
     {
         return Err(format!("expected {flag} TARGET STEP [STEP ...]").into());
@@ -79,7 +81,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if delta && args.len() != 2 {
         return Err("expected --reading-delta READ_LINE:COLUMN NEXT_LINE:COLUMN".into());
     }
-    let multi_step = delta || stages || check || repair;
+    let multi_step = delta || stages || check || repair || insert;
     if let Some(flag) = &mode
         && !multi_step
         && args.len() != 1
@@ -368,6 +370,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 let range = |id| declarations[&(id, LabelKind::ProofStep)].declaration_range();
                 let mut pending = vec![(root.origin_path(), start)];
+                let mut existing = Vec::new();
+                if insert {
+                    // A valid plan can include steps independent of the additional goal.
+                    for mark in args.by_ref() {
+                        let selected = selected_at(&mark)?;
+                        let step = labels
+                            .projections()
+                            .iter()
+                            .find(|label| selected(label.declaration_range()))
+                            .ok_or_else(|| format!("{mark} outside collected declarations"))?;
+                        let key = unique_owner(step)
+                            .filter(|key| key.0 == start.0)
+                            .ok_or_else(|| {
+                                format!("{mark} must select a local step in the same theorem")
+                            })?;
+                        existing.push(step.origin_path());
+                        pending.push((step.origin_path(), key));
+                    }
+                }
                 let mut remaining = BTreeMap::new();
                 let mut cited_by = BTreeMap::new();
                 let mut ready = BTreeSet::new();
@@ -523,7 +544,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     println!("  cycle in resolved citations, no reading order");
                     return Ok(());
                 }
-                if check || repair {
+                if check || repair || insert {
                     let mut plan = Vec::new();
                     let mut requested = BTreeMap::new();
                     for mark in args {
@@ -552,11 +573,36 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                     let mut done = BTreeSet::new();
-                    if repair {
+                    if repair || insert {
                         for sites in prerequisites.values_mut() {
                             sites.sort_by_key(|(site, _)| site.start);
                         }
-                        println!("Repaired reading plan for {}", show(declaration));
+                        let validate = |steps: &[_]| {
+                            let mut seen = BTreeSet::new();
+                            for &id in steps {
+                                for &(site, dep) in prerequisites.get(&id).into_iter().flatten() {
+                                    if !seen.contains(&dep) {
+                                        return Err(format!(
+                                            "{} cites unread {} at {}",
+                                            show(range(id)),
+                                            show(range(dep)),
+                                            show(site)
+                                        ));
+                                    }
+                                }
+                                if !seen.insert(id) {
+                                    return Err(format!("duplicate step {}", show(range(id))));
+                                }
+                            }
+                            Ok(seen)
+                        };
+                        let original = validate(&existing)?;
+                        let mut additions = Vec::new();
+                        if insert {
+                            plan.push(root.origin_path());
+                        } else {
+                            println!("Repaired reading plan for {}", show(declaration));
+                        }
                         for (index, step) in plan.into_iter().enumerate() {
                             let request = index + 1;
                             let mut stack = vec![(step, None, false)];
@@ -573,6 +619,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     continue;
                                 }
                                 done.insert(id);
+                                if insert {
+                                    if !original.contains(&id) {
+                                        additions.push(id);
+                                    }
+                                    continue;
+                                }
                                 let label = show(range(id));
                                 if let Some(positions) = requested.get(&id) {
                                     let action = if reason.is_some() { "move" } else { "keep" };
@@ -588,6 +640,38 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     );
                                 }
                                 println!();
+                            }
+                        }
+                        if insert {
+                            // Only the goal was requested, so done is its whole local closure.
+                            let gap = existing
+                                .iter()
+                                .rposition(|id| done.contains(id))
+                                .map_or(0, |i| i + 1);
+                            let earliest = gap + additions.len();
+                            let latest = if additions.is_empty() {
+                                earliest
+                            } else {
+                                existing.len() + additions.len()
+                            };
+                            existing.splice(gap..gap, additions);
+                            validate(&existing)?;
+                            println!(
+                                "Local prerequisite order valid before ({}) and after ({})",
+                                original.len(),
+                                existing.len()
+                            );
+                            println!(
+                                "Goal {}: earliest {earliest}, latest {latest} (1-based)",
+                                show(declaration)
+                            );
+                            for (i, id) in existing.into_iter().enumerate() {
+                                let action = if original.contains(&id) {
+                                    "keep"
+                                } else {
+                                    "insert"
+                                };
+                                println!("  {} {action} {}", i + 1, show(range(id)));
                             }
                         }
                         return Ok(());
