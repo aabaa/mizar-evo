@@ -192,3 +192,22 @@ moving either existing step.
 If the required local steps fit but the existing order puts other steps
 ahead of the goal, the report flags when meeting the deadline would require
 reordering. It leaves the plan in order and makes no estimate of reading time.
+
+## Preread the fewest steps to meet a deadline
+
+```sh
+cargo run --frozen -p mizar-resolve --example proof_labels -- examples/proof-labels/src/routes.miz --reading-preread 3,4 6:3 3:26 4:3
+```
+
+With `Base` → `Left` done, deadline 3 leaves one slot for `Join`. Read
+`Right` (5:3) separately after `Left`, outside that slot. Its prerequisite
+`Base` is already in the fixed prefix. For deadline 4, read `Right` and
+`Join` in slots 3 and 4 with no separate reading.
+
+The query shows the ordinary insertion first. For each deadline it keeps
+the steps before the insertion fixed and takes just enough of the newly
+inserted prerequisites from the front to cover the excess. Each saves one
+slot, and every local dependency is in the fixed prefix or earlier in the
+separate reading. The goal always counts. If it still cannot fit, the
+query reports the earliest possible step. A goal already present keeps
+its position. Deadlines count steps and give no elapsed-time guarantee.

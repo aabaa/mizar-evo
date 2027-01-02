@@ -62,6 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 | "--reading-repair"
                 | "--reading-insert"
                 | "--reading-deadline"
+                | "--reading-preread"
         )
     });
     let delta = mode.as_deref() == Some("--reading-delta");
@@ -69,8 +70,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let check = mode.as_deref() == Some("--reading-check");
     let repair = mode.as_deref() == Some("--reading-repair");
     let mut deadlines = Vec::new();
-    if mode.as_deref() == Some("--reading-deadline") {
-        let usage = "expected --reading-deadline LIMIT[,LIMIT...] GOAL STEP [STEP ...]";
+    let preread = mode.as_deref() == Some("--reading-preread");
+    if let Some(flag) = mode.as_deref()
+        && (preread || flag == "--reading-deadline")
+    {
+        let usage = format!("expected {flag} LIMIT[,LIMIT...] GOAL STEP [STEP ...]");
         if args.len() < 3 {
             return Err(usage.into());
         }
@@ -665,7 +669,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             } else {
                                 existing.len() + additions.len()
                             };
-                            existing.splice(gap..gap, additions);
+                            existing.splice(gap..gap, additions.iter().copied());
                             validate(&existing)?;
                             println!(
                                 "Local prerequisite order valid before ({}) and after ({})",
@@ -698,6 +702,34 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     "{required} required local steps including the goal, {} extra from existing order",
                                     earliest - required
                                 );
+                                if preread {
+                                    // Each preread saves one slot. Any prefix of the validated
+                                    // additions is closed over dependencies with the fixed prefix.
+                                    let candidates = additions
+                                        .strip_suffix(&[root.origin_path()])
+                                        .unwrap_or_default();
+                                    println!(
+                                        "Preread after {gap} fixed steps, outside the remaining slots"
+                                    );
+                                    for limit in deadlines {
+                                        let excess = earliest.saturating_sub(limit);
+                                        let Some(steps) = candidates.get(..excess) else {
+                                            println!(
+                                                "Deadline {limit} infeasible, earliest goal after prereading {}",
+                                                earliest - candidates.len()
+                                            );
+                                            continue;
+                                        };
+                                        println!(
+                                            "Deadline {limit} minimum prereads {excess}, goal at step {}",
+                                            earliest - excess
+                                        );
+                                        for &id in steps {
+                                            println!("  preread {}", show(range(id)));
+                                        }
+                                    }
+                                    return Ok(());
+                                }
                                 for limit in deadlines {
                                     let verdict = if earliest <= limit {
                                         "feasible, no existing step needs to move"
