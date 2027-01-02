@@ -13,6 +13,9 @@
 //! Use FILE --map START..END OTHER for a nonempty selection in one body.
 //! Exact prefix and suffix links work in both directions. Any selected
 //! part of the difference points to the whole candidate interval.
+//! Use FILE --common START..END START..END for two nonempty sibling body
+//! selections. Only exact pairs selected on both sides are shared. Unmatched
+//! bytes include any selected differences. No semantic equivalence is inferred.
 //! Use FILE --compare LEFT RIGHT with two original byte offsets in the
 //! same innermost proof to jump to their shared case/suppose path and
 //! first distinct introductions. This says nothing about proof success.
@@ -107,6 +110,70 @@ fn selection_correspondence(
         parts.push((suffix, "exact suffix", target));
     }
     parts
+}
+
+fn common_source(
+    original: &str,
+    selections: &[Range<usize>; 2],
+    bodies: [&Range<usize>; 2],
+    changes: &[Range<usize>; 2],
+) -> Result<Vec<[Range<usize>; 2]>, &'static str> {
+    for (span, body) in selections.iter().zip(bodies) {
+        if span.is_empty() || original.get(span.clone()).is_none() {
+            return Err("expected a nonempty original UTF-8 byte range");
+        }
+        if span.start < body.start || span.end > body.end {
+            return Err("selection outside its sibling branch body");
+        }
+    }
+    let [left, right] = selections;
+    let [a, b] = bodies.map(|body| body.start);
+    let mut pairs = Vec::new();
+    for (part, _, target) in selection_correspondence(left.start - a..left.end - a, changes) {
+        // A candidate interval has no exact offset, even when lengths match.
+        if changes[0].contains(&part.start) {
+            continue;
+        }
+        let start = b + target.start;
+        let shared = right.start.max(start)..right.end.min(b + target.end);
+        if !shared.is_empty() {
+            let from = a + part.start + (shared.start - start);
+            pairs.push([from..from + shared.len(), shared]);
+        }
+    }
+    Ok(pairs)
+}
+
+#[test]
+fn sibling_common_source() {
+    let text = "aαXYβz|aαê!xβz|";
+    let (a, b) = (0..8, 9..19);
+    let changes = differences(&text[a.clone()], &text[b.clone()]);
+    let shared = |left, right| common_source(text, &[left, right], [&a, &b], &changes);
+    let pairs = shared(0..8, 10..18).unwrap();
+    assert_eq!(pairs, [[1..3, 10..12], [5..7, 16..18]]);
+    let reverse = differences(&text[b.clone()], &text[a.clone()]);
+    assert_eq!(
+        common_source(text, &[10..18, 0..8], [&b, &a], &reverse).unwrap(),
+        [[10..12, 1..3], [16..18, 5..7]]
+    );
+    assert!(shared(3..5, 12..16).unwrap().is_empty());
+    assert!(shared(0..1, 10..12).unwrap().is_empty());
+    assert!(shared(0..8, 10..10).is_err());
+    assert!(shared(0..8, 9..11).is_err());
+    assert!(shared(0..8, 8..12).is_err());
+    assert!(shared(0..8, 9..20).is_err());
+    assert!(shared(1..9, 9..19).is_err());
+    assert_eq!(
+        common_source(
+            "ab|aβb",
+            &[0..2, 4..7],
+            [&(0..2), &(3..7)],
+            &differences("ab", "aβb")
+        )
+        .unwrap(),
+        [[1..2, 6..7]]
+    );
 }
 
 #[test]
@@ -582,12 +649,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut diff = false;
     let mut map = false;
     let mut map_end = None;
+    let mut common = None;
+    let parse_range = |range: &str| -> Result<Range<usize>, Box<dyn Error>> {
+        let (start, end) = range.split_once("..").ok_or("expected START..END")?;
+        Ok(start.parse()?..end.parse()?)
+    };
     let (file, range, positions) = match args.as_slice() {
         [file] => (file, None, None),
         [file, range] => (file, Some(range), None),
         [file, flag, p] if flag == "--siblings" => {
             sibling_position = Some(p.parse::<usize>()?);
             (file, None, None)
+        }
+        [file, flag, a, b] if flag == "--common" => {
+            let selections = [parse_range(a)?, parse_range(b)?];
+            let starts = [selections[0].start, selections[1].start];
+            common = Some(selections);
+            diff = true;
+            (file, None, Some(starts))
         }
         [file, flag, a, b] if matches!(flag.as_str(), "--compare" | "--diff" | "--map") => {
             map = flag == "--map";
@@ -600,7 +679,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             (file, None, Some([a.parse::<usize>()?, b.parse::<usize>()?]))
         }
-        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER]".into()),
+        _ => return Err("usage: proof_navigation FILE [START..END | --siblings POSITION | --compare LEFT RIGHT | --diff LEFT RIGHT | --map POSITION OTHER | --map START..END OTHER | --common START..END START..END]".into()),
     };
     let (output, original) = surface::read(file)?;
     let ast = output.ast.as_ref().ok_or("no SurfaceAst")?;
@@ -615,8 +694,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let mut selection = None;
     if let Some(range) = range {
-        let (start, end) = range.split_once("..").ok_or("expected START..END")?;
-        let span = start.parse::<usize>()?..end.parse::<usize>()?;
+        let span = parse_range(range)?;
         original
             .get(span.clone())
             .ok_or("invalid original UTF-8 byte range")?;
@@ -705,7 +783,45 @@ fn main() -> Result<(), Box<dyn Error>> {
         let [left_intro, left_body] = view.branch_ranges(left)?;
         let [right_intro, right_body] = view.branch_ranges(right)?;
         let changes = differences(&original[left_body.clone()], &original[right_body.clone()]);
-        if let Some(end) = map_end {
+        if let Some(selections) = &common {
+            let pairs = common_source(&original, selections, [&left_body, &right_body], &changes)?;
+            view.tree
+                .push_str("<div style='white-space:pre-wrap'><h3>Shared original text only</h3>");
+            if pairs.is_empty() {
+                view.tree.push_str("<p>No shared selection</p>");
+            }
+            for [left, right] in &pairs {
+                let l = view.source_link("left", left);
+                let r = view.source_link("right", right);
+                view.tree.push_str(&format!(
+                    "<p>{l} <code>{}</code> ↔{r} <code>{}</code></p>",
+                    escape(&original[left.clone()]),
+                    escape(&original[right.clone()])
+                ));
+            }
+            for (i, side) in ["Left", "Right"].into_iter().enumerate() {
+                let span = &selections[i];
+                let mut gaps = String::new();
+                let mut cursor = span.start;
+                // Keep gaps as text: a selection can cut across a difference link.
+                for part in pairs.iter().map(|p| &p[i]).chain([&(span.end..span.end)]) {
+                    if cursor < part.start {
+                        let gap = cursor..part.start;
+                        let snippet = escape(&original[gap.clone()]);
+                        gaps.push_str(&format!(" {gap:?} <code>{snippet}</code>"));
+                    }
+                    cursor = part.end;
+                }
+                if gaps.is_empty() {
+                    gaps.push_str(" none");
+                }
+                view.tree.push_str(&format!(
+                    "<p>{side} selection {span:?} · unmatched{gaps}</p>"
+                ));
+            }
+            view.tree
+                .push_str("</div><h3>Body difference candidates</h3>");
+        } else if let Some(end) = map_end {
             if a >= end || !original.is_char_boundary(end) {
                 return Err("expected a nonempty original UTF-8 byte range".into());
             }
@@ -748,7 +864,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 escape(&original[intro]), escape(&original[delta])
             ));
         }
-        "<h2>Sibling body differences</h2>".to_owned()
+        if common.is_some() {
+            "<h2>Common source in sibling selections</h2>".to_owned()
+        } else {
+            "<h2>Sibling body differences</h2>".to_owned()
+        }
     } else {
         view.comparison()?
     };
