@@ -72,6 +72,18 @@ lies on one of two tied optima. Avoiding cedar makes heath mandatory on
 the sole optimum. This says nothing about longer routes or whether a
 module can be removed.
 
+Add --removals to drop each --through or --avoid condition in turn.
+
+    python3 examples/analysis_consumers.py --shortest-preferred graph.json "$root" "$target" --through "$cedar" "$heath" --removals
+
+Each removals entry is keyed by the omitted module. It gives the new
+optimal_count and canonical path, whether that path changed, and which
+intermediate modules became or ceased to be mandatory.
+shared_optimal_count counts routes optimal both before and after that
+single omission on the same shortest DAG. Dropping the cedar preference
+breaks the tie in favor of heath. One route remains optimal and heath
+becomes mandatory.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -407,7 +419,7 @@ def shortest_via(filename, root, target, via):
     }
 
 
-def shortest_preferred(filename, root, target, through, avoid, *, points=False):
+def shortest_preferred(filename, root, target, through, avoid, *, points=False, removals=False):
     keys = [root, target, *through, *avoid]
     report, _, order, _ = read_layer_graph(filename, keys)
     distance, steps = shortest_steps(report, order, target)
@@ -419,49 +431,79 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False):
         if source in active:
             active.update(steps[source])
 
-    # Minimize (violations, -hits) including the suffix's starting module.
-    desired, avoided = set(through), set(avoid)
-    scores = {target: (0, 0)}
-    counts = {target: 1}
+    dag = {n: children for n, children in steps.items() if n in active and n != target}
     totals = {target: 1}
-    onward = {}
-    for source, children in steps.items():
-        if source not in active or source == target:
-            continue
-        best = min(scores[n] for n in children)
-        onward[source] = [n for n in children if scores[n] == best]
-        violations, negative_hits = best
-        scores[source] = violations + (source in avoided), negative_hits - (source in desired)
-        counts[source] = sum(counts[n] for n in onward[source])
+    for source, children in dag.items():
         totals[source] = sum(totals[n] for n in children)
 
-    path = []
-    visited = set()
-    source = root
-    while source != target:
-        child = onward[source][0]  # First canonical step among tied suffixes.
-        path.append({"from": source, "to": child, "kinds": report["edges"][source][child]})
-        visited.add(child)
-        source = child
+    desired, avoided = set(through), set(avoid)
+
+    def optimal(removed=None):
+        # Minimize (violations, -hits) including the suffix's starting module.
+        scores = {target: (0, 0)}
+        counts = {target: 1}
+        onward = {}
+        for source, children in dag.items():
+            best = min(scores[n] for n in children)
+            onward[source] = [n for n in children if scores[n] == best]
+            violations, negative_hits = best
+            if source != removed:
+                violations += source in avoided
+                negative_hits -= source in desired
+            scores[source] = violations, negative_hits
+            counts[source] = sum(counts[n] for n in onward[source])
+
+        path = []
+        source = root
+        while source != target:
+            child = onward[source][0]  # First canonical step among tied suffixes.
+            path.append({"from": source, "to": child, "kinds": report["edges"][source][child]})
+            source = child
+
+        visits = {}
+        if points or removals:
+            # Only prefixes following tied best steps can pair with optimal suffixes.
+            prefixes = Counter({root: 1})
+            for source in reversed(onward):
+                if source in prefixes:
+                    for child in onward[source]:
+                        prefixes[child] += prefixes[source]
+            visits = {n: prefixes[n] * counts[n] for n in active - {root, target}}
+        return scores[root], counts[root], onward, path, visits
+
+    score, optimal_count, original, path, visits = optimal()
+    visited = {edge["to"] for edge in path}
     result = {
         "graph_id": report["graph_id"], "scope": report["scope"], "root": root,
         "target": target, "distance": distance[root], "shortest_count": str(totals[root]),
         "through": sorted(desired), "avoid": sorted(avoided),
-        "avoid_violations": scores[root][0], "desired_hits": -scores[root][1],
-        "optimal_count": str(counts[root]), "path": path,
+        "avoid_violations": score[0], "desired_hits": -score[1],
+        "optimal_count": str(optimal_count), "path": path,
         "missed_through": sorted(desired - visited), "violated_avoid": sorted(avoided & visited),
     }
     if points:
-        # Only prefixes following tied best steps can pair with optimal suffixes.
-        prefixes = Counter({root: 1})
-        for source in reversed(onward):
-            if source in prefixes:
-                for child in onward[source]:
-                    prefixes[child] += prefixes[source]
-        result["points"] = {}
-        for node in active - {root, target}:
-            count = prefixes[node] * counts[node]
-            result["points"][node] = {"count": str(count), "mandatory": count == counts[root]}
+        result["points"] = {
+            n: {"count": str(count), "mandatory": count == optimal_count}
+            for n, count in visits.items()
+        }
+    if removals:
+        mandatory = {n for n in visits if visits[n] == optimal_count}
+        result["removals"] = {}
+        for key in sorted(desired | avoided):
+            _, count, onward, new_path, new_visits = optimal(key)
+            new_mandatory = {n for n in new_visits if new_visits[n] == count}
+            # A shared route must follow a tied best transition in both DAGs at every step.
+            shared = {target: 1}
+            for source in dag:
+                common = set(original[source]).intersection(onward[source])
+                shared[source] = sum(shared[n] for n in common)
+            result["removals"][key] = {
+                "condition": "through" if key in desired else "avoid",
+                "optimal_count": str(count), "shared_optimal_count": str(shared[root]),
+                "path": new_path, "path_changed": new_path != path,
+                "became_mandatory": sorted(new_mandatory - mandatory),
+                "no_longer_mandatory": sorted(mandatory - new_mandatory),
+            }
     return result
 
 
@@ -762,9 +804,13 @@ if __name__ == "__main__":
             parser.add_argument(
                 "--points", action="store_true", help="count optimal routes per intermediate module"
             )
+            parser.add_argument(
+                "--removals", action="store_true", help="compare optima after dropping each condition"
+            )
             opts = parser.parse_args(args[1:])
             result = shortest_preferred(
-                opts.report, opts.root, opts.target, opts.through, opts.avoid, points=opts.points
+                opts.report, opts.root, opts.target, opts.through, opts.avoid,
+                points=opts.points, removals=opts.removals,
             )
             print(json.dumps(result, sort_keys=True, indent=2))
             sys.exit(0)
@@ -801,7 +847,7 @@ if __name__ == "__main__":
                      "--shortest-via REPORT ROOT TARGET VIA | "
                      "--shortest-waypoints REPORT ROOT TARGET FIRST SECOND | "
                      "--shortest-preferred REPORT ROOT TARGET [--through KEY ...] "
-                     "[--avoid KEY ...] [--points] | "
+                     "[--avoid KEY ...] [--points] [--removals] | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
