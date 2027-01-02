@@ -21,12 +21,13 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | origin FILE | lines FILE BYTE FILE BYTE ... | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
+    let usage = "usage: module_references WORKSPACE MEMBER MODULE [use BYTE | refs FILE BYTE | origin FILE | lines FILE BYTE FILE BYTE ... | best FILE BYTE FILE BYTE ... | trace START END [BYTE] | files START END [FILE BYTE] | compare LEFT_START LEFT_END RIGHT_START RIGHT_END]";
     let [root, member, module, query @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
     let root = Path::new(root).canonicalize()?;
     let files = matches!(query, [action, ..] if action == "files");
+    let best = matches!(query, [action, ..] if action == "best");
     let mut open_at = None;
     let mut origin = None;
     let mut targets = Vec::new();
@@ -37,7 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             origin = Some(root.join(file).canonicalize()?);
             (None, None, vec![], None)
         }
-        [action, rest @ ..] if action == "lines" => {
+        [action, rest @ ..] if action == "lines" || best => {
             let (pairs, tail) = rest.as_chunks::<2>();
             if pairs.len() < 2 || !tail.is_empty() {
                 return Err(usage.into());
@@ -272,6 +273,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut lines = BTreeMap::new();
     let mut matched = BTreeSet::new();
     let mut coverage = BTreeMap::new();
+    let mut selected_declarations = BTreeMap::new();
     let mut spellings = BTreeMap::new();
     for (ordinal, (symbol, uses)) in owners.into_iter().enumerate() {
         let (owner, env) = graph.source(symbol.module()).ok_or("missing owner")?;
@@ -340,6 +342,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 sites.insert((start, index), (chosen, site));
             }
             if cover {
+                if best {
+                    selected_declarations.insert(ordinal, declaration);
+                }
                 groups += 1;
                 continue;
             }
@@ -467,7 +472,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             "No symbol used both inside and outside matches byte {byte}."
         )?;
     }
-    if cover {
+    if best {
+        if matched.len() != targets.len() || groups < 2 {
+            writeln!(report, "No matching selection of multiple declarations.")?;
+        } else if let Some(maximum) = coverage.values().map(BTreeSet::len).max() {
+            for (number, symbols) in coverage {
+                if symbols.len() != maximum {
+                    continue;
+                }
+                writeln!(
+                    report,
+                    "Line {number} covers {maximum} of {groups} selected SymbolIds"
+                )?;
+                for (_, site) in lines[&number].values() {
+                    writeln!(report, "  {site}")?;
+                }
+                for (ordinal, declaration) in &selected_declarations {
+                    if !symbols.contains(ordinal) {
+                        writeln!(report, "  missing SymbolId {declaration}")?;
+                    }
+                }
+            }
+        } else {
+            writeln!(report, "No complete selected use on a single line.")?;
+            for declaration in selected_declarations.values() {
+                writeln!(report, "  missing SymbolId {declaration}")?;
+            }
+        }
+    } else if cover {
         let mut show = |numbers: &[u32]| -> std::fmt::Result {
             writeln!(report, "Lines {numbers:?}")?;
             for number in numbers {

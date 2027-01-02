@@ -229,3 +229,29 @@ same predicate as the call on line 3, and `E.Stamp` [178..185) shares
 line 4 with it. The second result pairs line 3 (`W.Stamp` [100..107))
 with line 4 (`E.Stamp`). The search stops at two lines and makes no
 claim about larger sets or the shortest contiguous byte range.
+
+## Choose one line to share
+
+Use `best FILE BYTE FILE BYTE ...` with the same declaration positions
+as `lines`. It returns every entry line tied for the most distinct
+selected `SymbolId`s and lists the declarations missing from each line.
+Each complete use links to its declaration, but repeated uses of one
+symbol on a line count once. Builtins and uses spanning a line break
+contribute nothing. If no selected use fits on one line, the report
+lists all selected declarations as missing.
+
+With the unchanged CRLF `folio` files above, select the predicate and
+both lemmas named `Stamp`.
+
+```bash
+cargo run --quiet --locked --offline -p mizar-checker --example module_references -- \
+  "$root" folio pages best src/west.miz 40 src/west.miz 90 src/east.miz 40
+```
+
+Both lines cover two of the three symbols. The call on line 3 and the
+citation on line 4 lead to the same predicate in `west.miz` [34..73).
+
+| Line in `pages.miz` | Complete selected uses | Missing declaration |
+| --- | --- | --- |
+| 3 | `W.agrees(x,x)` [83..96), `W.Stamp` [100..107) | `Stamp` in `east.miz` [9..50) |
+| 4 | `W.AgreeDef` [166..176), `E.Stamp` [178..185) | `Stamp` in `west.miz` [81..122) |
