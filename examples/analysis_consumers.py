@@ -141,6 +141,14 @@ routes already fit, the only option is four zeros. With the same cross
 preferences and --loss 0 0 0 0, no single change works. Increasing by 0 0
 1 1 recovers cedar and 1 1 0 0 recovers heath.
 
+Add --relax-for-two to retain at least two shortest routes. Each bounded
+row gains two_path_relaxations in lexicographic order. Each option gives
+componentwise minimal increases, the decimal count of all routes that fit
+and the first two canonical paths. The edge sequences must differ but may
+share edges. The list is empty if only one shortest route exists. If two
+already fit, the only option is four zeros. With the cross preferences
+above, raising 0 0 0 0 by 1 1 1 1 admits both cedar and heath.
+
 With --layers, start at layer 1 and read up to the target. Modules in the
 same layer can be read independently once all earlier layers are understood.
 Cycles are rejected, so each bracketed number identifies one source module.
@@ -196,6 +204,7 @@ fresh check can assess an edit. The captures cannot establish policy identity.
 
 from collections import Counter
 from graphlib import TopologicalSorter
+from itertools import combinations
 import argparse
 import json
 import posixpath
@@ -478,7 +487,7 @@ def shortest_via(filename, root, target, via):
 
 def shortest_preferred(filename, root, target, through, avoid, *, points=False, removals=False,
                        other_through=(), other_avoid=(), pareto=False, losses=(), relax_one=False,
-                       relax_pareto=False):
+                       relax_pareto=False, relax_for_two=False):
     keys = [root, target, *through, *avoid]
     desired, avoided = set(through), set(avoid)
     second = None
@@ -498,6 +507,8 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
         raise ValueError("--relax-one requires --loss")
     if relax_pareto and not losses:
         raise ValueError("--relax-pareto requires --loss")
+    if relax_for_two and not losses:
+        raise ValueError("--relax-for-two requires --loss")
     for limits in losses:
         if len(limits) != 4 or any(type(n) is not int or n < 0 for n in limits):
             raise ValueError("--loss requires four nonnegative integers")
@@ -641,6 +652,9 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
 
             witnesses = []
             if losses:
+                def fits(required, increases):
+                    return all(x <= y for x, y in zip(required, increases))
+
                 bounded = result["comparison"]["bounded"] = []
                 optima = (*score, *other_score)
                 names = ("first.extra_violations", "first.lost_hits",
@@ -650,12 +664,15 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
                     row = {"limits": limits, "path": None}
                     recoveries = [(None, 0, None)] * 4
                     plans = {}
+                    required = {}
                     # Scores store negative hits, so a lost hit raises the score by one.
                     caps = [best + limit for best, limit in zip(optima, limits)]
                     for pair, (ways, _, _) in states[root].items():
                         left, right = pair
                         excess = tuple(max(0, v - cap) for v, cap in zip((*left, *right), caps))
-                        if relax_pareto:
+                        if relax_for_two:
+                            required[pair] = excess
+                        if relax_pareto or relax_for_two:
                             total, first = plans.get(excess, (0, pair))
                             plans[excess] = total + ways, first
                         if not any(excess):
@@ -684,13 +701,47 @@ def shortest_preferred(filename, root, target, through, avoid, *, points=False, 
                         minima = row["minimal_relaxations"] = []
                         # A dominator sorts earlier. At a minimum only equal excesses fit.
                         for vector in sorted(plans):
-                            if any(all(x <= y for x, y in zip(plan["increases"], vector))
-                                   for plan in minima):
+                            if any(fits(plan["increases"], vector) for plan in minima):
                                 continue
                             total, first = plans[vector]
                             option = {"increases": list(vector), "count": str(total)}
                             minima.append(option)
                             witnesses.append((option, first))
+                    if relax_for_two:
+                        minima = row["two_path_relaxations"] = []
+                        # A group with two routes already suffices. Joining it with
+                        # another group cannot yield a smaller increase.
+                        candidates = {v for v, (total, _) in plans.items() if total >= 2}
+                        if count < 2:
+                            singles = plans.keys() - candidates
+                            for a, b in combinations(singles, 2):
+                                candidates.add(tuple(map(max, a, b)))
+                        for vector in sorted(candidates):
+                            if any(fits(plan["increases"], vector) for plan in minima):
+                                continue
+                            allowed = {p for p, need in required.items() if fits(need, vector)}
+                            total = sum(states[root][p][0] for p in allowed)
+                            paths = []
+                            # Each child starts a block of qualifying suffixes. The
+                            # source contribution is fixed across all its children.
+                            for rank in (0, 1):
+                                path = []
+                                source, pairs = root, allowed
+                                while source != target:
+                                    suffixes = {states[source][p][2] for p in pairs}
+                                    for child in dag[source]:
+                                        pairs = suffixes.intersection(states[child])
+                                        ways = sum(states[child][p][0] for p in pairs)
+                                        if rank < ways:
+                                            break
+                                        rank -= ways
+                                    kinds = report["edges"][source][child]
+                                    path.append({"from": source, "to": child, "kinds": kinds})
+                                    source = child
+                                paths.append(path)
+                            minima.append({
+                                "increases": list(vector), "count": str(total), "paths": paths,
+                            })
                     bounded.append(row)
             if show_pareto:
                 result["comparison"]["pareto"] = []
@@ -1025,6 +1076,9 @@ if __name__ == "__main__":
                 "--relax-pareto", action="store_true", help="show minimal joint increases to --loss"
             )
             parser.add_argument(
+                "--relax-for-two", action="store_true", help="show minimal raises for two routes"
+            )
+            parser.add_argument(
                 "--points", action="store_true", help="count optimal routes per intermediate module"
             )
             parser.add_argument(
@@ -1036,6 +1090,7 @@ if __name__ == "__main__":
                 points=opts.points, removals=opts.removals, pareto=opts.pareto,
                 other_through=opts.other_through, other_avoid=opts.other_avoid, losses=opts.loss,
                 relax_one=opts.relax_one, relax_pareto=opts.relax_pareto,
+                relax_for_two=opts.relax_for_two,
             )
             print(json.dumps(result, sort_keys=True, indent=2))
             sys.exit(0)
@@ -1074,7 +1129,8 @@ if __name__ == "__main__":
                      "--shortest-preferred REPORT ROOT TARGET [--through KEY ...] "
                      "[--avoid KEY ...] [--points] [--removals] "
                      "[--other-through KEY ...] [--other-avoid KEY ...] [--pareto] "
-                     "[--loss V H OTHER_V OTHER_H]... [--relax-one] [--relax-pareto] | "
+                     "[--loss V H OTHER_V OTHER_H]... [--relax-one] [--relax-pareto] "
+                     "[--relax-for-two] | "
                      "--compare-reachability BEFORE AFTER ROOT TARGET | "
                      "--entries REPORT ID ID [ID ...] | REPORT --policy CHECK")
         filename, target = args
