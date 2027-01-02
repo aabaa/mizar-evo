@@ -206,6 +206,34 @@ written use of the selected ID. Partial sites, guards and overlapping
 candidates are reported separately and never count as that use. These
 ranges do not establish rename safety.
 
+## Where do consecutive uses of `Inner` change bindings?
+
+Follow the complete written uses in original byte order. The first two
+point to [line 2](src/boxes.miz#L2). The switch is between the second
+use on [line 4](src/boxes.miz#L4) and the next on [line 9](src/boxes.miz#L9).
+The declaration on [line 8](src/boxes.miz#L8) appears separately.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-switches Inner 57 256
+```
+
+```text
+examples/local-sequent/src/boxes.miz [57, 256) (exact original bytes, no proof checked)
+written use [57, 62) -> #0 Inner declared at [17, 22)
+written use [115, 120) -> #0 Inner declared at [17, 22)
+written use [229, 234) -> #3 Inner declared at [175, 180)
+switch #0 [115, 120) -> #3 [229, 234)
+  intervening declaration #3 Inner [175, 180)
+excluded partial #3 Inner written use [253, 258)
+excluded guard #3 Inner [175, 180)
+```
+
+`--binding-switches NAME START END` compares adjacent written uses of that
+spelling in one nonempty original UTF-8 byte range. Guards never count.
+A partial site breaks the sequence. Overlapping same-name sites or missing
+declaration or projection data stop the query. The switch identifies a
+change in the recorded binding ID without inferring where either scope ends.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
