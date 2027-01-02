@@ -19,6 +19,9 @@
 //! when the marker also occurs in untouched text. Overlapping declarations are refused.
 //! Use --expand SHELL MARKER BYTE (e.g. --expand 8 Facet 296) to open just the marker
 //! containing BYTE in that hidden source. Remaining ranges refer to the expanded view.
+//! Use --extract SHELL MARKER BYTE START END (e.g. --extract 8 Facet 296 269 320)
+//! to select [START, END) in that expanded view. Source fragments must respect UTF-8
+//! boundaries. Even one byte of a remaining marker yields only a candidate range.
 //! Replace all offsets with --queue to list each module conflict diagnostic once.
 //! The primary is also a candidate. Shared candidates appear in each diagnostic but count
 //! once in distinct_candidates. Same-spelling rows are outside that diagnostic's candidates
@@ -81,33 +84,49 @@ enum Query {
     Split(TextRange),
     Closure(TextRange),
     Disjoint(usize),
-    Hide(usize, String, Option<usize>),
+    Preview(usize, String, Preview),
+}
+
+enum Preview {
+    Hide,
+    Expand(usize),
+    Extract(usize, TextRange),
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let [package, root, file, offsets @ ..] = &args[..] else {
         return Err(
-            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE)"
+            "expected PACKAGE ROOT src/PATH.miz ([--others] BYTE ... | --queue | --split START END | --closure START END | --disjoint SHELL | --hide SHELL MARKER | --expand SHELL MARKER BYTE | --extract SHELL MARKER BYTE START END)"
                 .into(),
         );
+    };
+    let selection = |start: &str, end: &str| -> Result<TextRange, Box<dyn Error>> {
+        TextRange::try_new(start.parse()?, end.parse()?)
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| "expected a nonempty selection with START < END".into())
     };
     let query = match offsets {
         [mode] if mode == "--queue" => Query::Queue,
         [mode, shell] if mode == "--disjoint" => Query::Disjoint(shell.parse()?),
         [mode, shell, marker] if mode == "--hide" => {
-            Query::Hide(shell.parse()?, marker.clone(), None)
+            Query::Preview(shell.parse()?, marker.clone(), Preview::Hide)
         }
-        [mode, shell, marker, byte] if mode == "--expand" => {
-            Query::Hide(shell.parse()?, marker.clone(), Some(byte.parse()?))
-        }
+        [mode, shell, marker, byte] if mode == "--expand" => Query::Preview(
+            shell.parse()?,
+            marker.clone(),
+            Preview::Expand(byte.parse()?),
+        ),
+        [mode, shell, marker, byte, start, end] if mode == "--extract" => Query::Preview(
+            shell.parse()?,
+            marker.clone(),
+            Preview::Extract(byte.parse()?, selection(start, end)?),
+        ),
         [mode, rest @ ..] if mode == "--split" || mode == "--closure" => {
             let [start, end] = rest else {
                 return Err(format!("expected {mode} START END").into());
             };
-            let range = TextRange::try_new(start.parse()?, end.parse()?)
-                .filter(|r| !r.is_empty())
-                .ok_or("expected a nonempty selection with START < END")?;
+            let range = selection(start, end)?;
             if mode == "--split" {
                 Query::Split(range)
             } else {
@@ -379,7 +398,7 @@ fn inspect(
             }
             if matches!(
                 query,
-                Query::Others(_) | Query::Disjoint(_) | Query::Hide(..)
+                Query::Others(_) | Query::Disjoint(_) | Query::Preview(..)
             ) {
                 for id in candidates {
                     memberships.entry(id).or_default().push(diagnostic);
@@ -451,7 +470,7 @@ fn inspect(
                 range = next;
             }
         }
-        if let Query::Disjoint(shell) | Query::Hide(shell, ..) = query {
+        if let Query::Disjoint(shell) | Query::Preview(shell, ..) = query {
             let mut seeds = memberships
                 .keys()
                 .copied()
@@ -485,12 +504,12 @@ fn inspect(
             }
             let mut selected = distinct.into_iter().collect::<Vec<_>>();
             selected.sort_by_key(|id| (rows[id].1.start, rows[id].1.end));
-            if let Query::Hide(_, marker, expand) = query {
+            if let Query::Preview(_, marker, mode) = query {
                 let ranges = selected.into_iter().map(|id| {
                     let (p, bytes, _) = &rows[id];
                     (p.shell().index(), *bytes)
                 });
-                report.push_str(&marker_preview(original, ranges, &marker, expand)?);
+                report.push_str(&marker_preview(original, ranges, &marker, mode)?);
                 return Ok(report);
             }
             let mut end = rows[selected[0]].1.start;
@@ -628,7 +647,7 @@ fn marker_preview(
     original: &str,
     selected: impl Iterator<Item = (usize, TextRange)>,
     marker: &str,
-    expand: Option<usize>,
+    mode: Preview,
 ) -> Result<String, Box<dyn Error>> {
     if marker.is_empty() {
         return Err("expected a nonempty marker".into());
@@ -646,18 +665,67 @@ fn marker_preview(
         end = bytes.end;
     }
     preview.push_str(&original[end..]);
-    let mut report = format!("hidden={preview:?}\n");
-    if let Some(byte) = expand {
+    let mut report = String::new();
+    if !matches!(mode, Preview::Extract(..)) {
+        writeln!(report, "hidden={preview:?}")?;
+    }
+    if let Preview::Expand(byte) | Preview::Extract(byte, _) = mode {
         let index = positions
             .iter()
             .position(|&(_, _, pos)| (pos..pos + marker.len()).contains(&byte))
             .ok_or("expected a byte inside a recorded marker")?;
-        let (shell, bytes, pos) = positions.remove(index);
+        let (shell, bytes, pos) = positions[index];
         let text = &original[bytes.start..bytes.end];
         preview.replace_range(pos..pos + marker.len(), text);
-        for (_, _, later) in &mut positions[index..] {
+        for (_, _, later) in &mut positions[index + 1..] {
             *later = *later - marker.len() + text.len();
         }
+        if let Preview::Extract(_, range) = mode {
+            if range.is_empty() || range.end > preview.len() {
+                return Err("expected a nonempty selection inside the expanded preview".into());
+            }
+            let source =
+                |report: &mut String, at: usize, bytes: TextRange| -> Result<(), Box<dyn Error>> {
+                    let start = at.max(range.start);
+                    let end = (at + bytes.len()).min(range.end);
+                    if start < end {
+                        let from = bytes.start + (start - at);
+                        let to = bytes.start + (end - at);
+                        let text = original
+                            .get(from..to)
+                            .ok_or("selection cuts a UTF-8 character")?;
+                        writeln!(
+                            report,
+                            "source expanded={start}..{end} original={from}..{to} text={text:?}"
+                        )?;
+                    }
+                    Ok(())
+                };
+            // Keep the opened entry as a boundary between its two untouched gaps.
+            let (mut view, mut raw) = (0, 0);
+            for (i, (id, span, at)) in positions.into_iter().enumerate() {
+                source(&mut report, view, TextRange::new(raw, span.start))?;
+                if i == index {
+                    source(&mut report, at, span)?;
+                    view = at + span.len();
+                } else {
+                    view = at + marker.len();
+                    let start = at.max(range.start);
+                    let end = view.min(range.end);
+                    if start < end {
+                        writeln!(
+                            report,
+                            "marker expanded={start}..{end} shell={id} candidate={}..{}",
+                            span.start, span.end
+                        )?;
+                    }
+                }
+                raw = span.end;
+            }
+            source(&mut report, view, TextRange::new(raw, original.len()))?;
+            return Ok(report);
+        }
+        positions.remove(index);
         writeln!(
             report,
             "expand shell={shell} hidden={pos}..{} original={}..{} source={text:?}",
@@ -673,7 +741,7 @@ fn marker_preview(
         let start = preview.len() - (view_len - pos);
         let text = &original[bytes.start..bytes.end];
         preview.replace_range(start..start + marker.len(), text);
-        if expand.is_some() {
+        if matches!(mode, Preview::Expand(_)) {
             writeln!(
                 report,
                 "remaining shell={shell} expanded={pos}..{} original={}..{}",
@@ -705,7 +773,7 @@ fn restores_by_position_across_identical_markers_and_untouched_text() {
         (2, TextRange::new(7, 8)),
         (3, TextRange::new(8, 9)),
     ];
-    let report = marker_preview("◆a◆bc", ranges.into_iter(), "◆", None).unwrap();
+    let report = marker_preview("◆a◆bc", ranges.into_iter(), "◆", Preview::Hide).unwrap();
     assert_eq!(
         report,
         concat!(
@@ -717,7 +785,7 @@ fn restores_by_position_across_identical_markers_and_untouched_text() {
         )
     );
 
-    let expand = |byte| marker_preview("◆a◆bc", ranges.into_iter(), "◆", Some(byte));
+    let expand = |byte| marker_preview("◆a◆bc", ranges.into_iter(), "◆", Preview::Expand(byte));
     assert!(expand(6).is_err());
     assert_eq!(
         expand(4).unwrap(),
@@ -733,11 +801,47 @@ fn restores_by_position_across_identical_markers_and_untouched_text() {
 }
 
 #[test]
+fn extracts_source_and_clips_only_the_preview_side_of_markers() {
+    let ranges = [
+        (1, TextRange::new(1, 3)),
+        (2, TextRange::new(6, 8)),
+        (3, TextRange::new(8, 11)),
+    ];
+    // Opening shell 1 leaves zaa◆◆◆!! with adjacent markers at 6..9 and 9..12.
+    let extract = |byte, start, end| {
+        let mode = Preview::Extract(byte, TextRange::new(start, end));
+        marker_preview("zaa◆bcdef!!", ranges.into_iter(), "◆", mode)
+    };
+    assert_eq!(
+        extract(2, 2, 13).unwrap(),
+        concat!(
+            "source expanded=2..3 original=2..3 text=\"a\"\n",
+            "source expanded=3..6 original=3..6 text=\"◆\"\n",
+            "marker expanded=6..9 shell=2 candidate=6..8\n",
+            "marker expanded=9..12 shell=3 candidate=8..11\n",
+            "source expanded=12..13 original=11..12 text=\"!\"\n",
+        )
+    );
+    assert_eq!(
+        extract(2, 7, 8).unwrap(),
+        "marker expanded=7..8 shell=2 candidate=6..8\n"
+    );
+    assert_eq!(
+        extract(2, 3, 6).unwrap(),
+        "source expanded=3..6 original=3..6 text=\"◆\"\n"
+    );
+    assert!(extract(2, 4, 7).is_err());
+    assert!(extract(2, 6, 6).is_err());
+    assert!(extract(2, 0, 15).is_err());
+    assert!(extract(4, 0, 1).is_err());
+}
+
+#[test]
 fn refuses_crossing_contained_or_equal_declarations() {
     for (start, end) in [(2, 5), (1, 2), (0, 3)] {
         let ranges = [(1, TextRange::new(0, 3)), (2, TextRange::new(start, end))];
-        assert!(marker_preview("abcde", ranges.into_iter(), "...", None).is_err());
-        assert!(marker_preview("abcde", ranges.into_iter(), "...", Some(0)).is_err());
+        assert!(marker_preview("abcde", ranges.into_iter(), "...", Preview::Hide).is_err());
+        assert!(marker_preview("abcde", ranges.into_iter(), "...", Preview::Expand(0)).is_err());
     }
 }
 
