@@ -15,6 +15,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Boundaries(usize, usize),
         Uses(&'a str, usize, usize),
         Neighbors(usize, usize, usize),
+        Ranges(usize, usize, usize),
         Selection(&'a str, &'a [String]),
     }
 
@@ -32,6 +33,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             let query = Query::Neighbors(byte.parse()?, start.parse()?, end.parse()?);
             (root, Some(query))
         }
+        [root, flag, byte, start, end] if flag == "--binding-ranges" => {
+            let query = Query::Ranges(byte.parse()?, start.parse()?, end.parse()?);
+            (root, Some(query))
+        }
         [root, flag, selected, candidates @ ..] if flag == "--binding-selection" => {
             (root, Some(Query::Selection(selected, candidates)))
         }
@@ -39,6 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err("usage: local_sequent PACKAGE_DIRECTORY \
                         [--binding-at BYTE | --binding-boundaries START END | \
                         --binding-uses NAME START END | --binding-neighbors BYTE START END | \
+                        --binding-ranges BYTE START END | \
                         --binding-selection BYTE[,BYTE...] [BYTE|START..END ...]]"
                 .into());
         }
@@ -134,7 +140,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let span = |r: &TextRange| format!("[{}, {})", r.start, r.end);
         let mut sites = Vec::new();
         let mut guards = Vec::new();
-        if matches!(query, Query::Selection(..) | Query::Neighbors(..)) {
+        let ranges = matches!(query, Query::Ranges(..));
+        if ranges || matches!(query, Query::Selection(..) | Query::Neighbors(..)) {
             for (id, name, _, binder) in checked.bindings() {
                 let origin = project(binder)?;
                 sites.push((origin, id, name, "declaration", origin));
@@ -155,7 +162,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Query::At(byte) => (byte, None, None),
             Query::Boundaries(start, end) => (start, Some(end), None),
             Query::Uses(name, start, end) => (start, Some(end), Some(name)),
-            Query::Neighbors(byte, start, end) => {
+            Query::Neighbors(byte, start, end) | Query::Ranges(byte, start, end) => {
                 if byte >= original.len() || !original.is_char_boundary(byte) {
                     return Err("expected a UTF-8 character start in the original file".into());
                 }
@@ -171,7 +178,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     return Err("ambiguous binding selection".into());
                 }
                 sites.retain(|&(_, _, spelling, ..)| spelling == name);
-                if sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
+                if !ranges && sites.windows(2).any(|pair| pair[0].0.end > pair[1].0.start) {
                     return Err("ambiguous overlapping sites for this spelling".into());
                 }
                 println!(
@@ -188,9 +195,55 @@ fn main() -> Result<(), Box<dyn Error>> {
                     }
                 }
                 for (id, spelling, r) in guards {
-                    if spelling == name {
+                    if spelling == name && (!ranges || (r.start < end && start < r.end)) {
                         println!("excluded guard #{id} {name} {}", span(&r));
                     }
+                }
+                if ranges {
+                    let mut intervals = Vec::new();
+                    let mut left = start;
+                    let mut uses = Vec::new();
+                    let mut furthest = 0;
+                    for (i, &(r, id, _, role, _)) in sites.iter().enumerate() {
+                        // A containing site can overlap several later candidates.
+                        let overlaps = r.start < furthest
+                            || sites
+                                .get(i + 1)
+                                .is_some_and(|(next, ..)| next.start < r.end);
+                        furthest = furthest.max(r.end);
+                        if r.end <= start || end <= r.start {
+                            continue;
+                        }
+                        let whole = start <= r.start && r.end <= end;
+                        if overlaps {
+                            println!("overlapping candidate #{id} {name} {role} {}", span(&r));
+                        }
+                        if id != selected {
+                            if whole && !overlaps {
+                                println!("excluded #{id} {name} {role} {}", span(&r));
+                            }
+                            // Even a partial or overlapping foreign site cuts the interval.
+                            if !uses.is_empty() {
+                                intervals.push((left, r.start, std::mem::take(&mut uses)));
+                            }
+                            left = left.max(r.end);
+                        } else if whole && !overlaps && role == "written use" {
+                            uses.push(span(&r));
+                        }
+                    }
+                    if !uses.is_empty() {
+                        intervals.push((left, end, uses));
+                    }
+                    if intervals.is_empty() {
+                        println!("no complete unambiguous written use of #{selected} {name}");
+                    }
+                    for (left, right, uses) in intervals {
+                        println!(
+                            "maximal [{left}, {right}) -> #{selected} {name} written uses {}",
+                            uses.join(", ")
+                        );
+                    }
+                    return Ok(());
                 }
                 for (side, before) in [("before", true), ("after", false)] {
                     let nearest = |by_id: bool| {

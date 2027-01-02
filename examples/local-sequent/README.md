@@ -173,6 +173,39 @@ each side. Guards never count. The reader refuses ambiguous selections,
 overlapping sites of the chosen spelling and inexact projections. It makes
 no edits.
 
+## How far can I extend a selection before another `Inner`?
+
+Select the definition's `Inner` at byte 19 and consider the original bytes
+`[13, 256)`. The selection reaches into the theorem's last use of `Inner`.
+
+```sh
+cargo run --offline --locked -p mizar-checker --example local_sequent -- examples/local-sequent --binding-ranges 19 13 256
+```
+
+```text
+examples/local-sequent/src/boxes.miz edit [13, 256) (exact original bytes, no proof checked)
+byte 19 selects #0 Inner declaration [17, 22) declared at [17, 22)
+excluded partial #3 Inner written use [253, 258)
+excluded guard #0 Inner [17, 22)
+excluded guard #3 Inner [175, 180)
+excluded #3 Inner declaration [175, 180)
+excluded #3 Inner written use [229, 234)
+maximal [13, 175) -> #0 Inner written uses [57, 62), [115, 120)
+```
+
+The interval preserves the text around and between both uses of `#0`.
+It ends just before the declaration on [line 8](src/boxes.miz#L8). The
+gaps on either side of the use on [line 9](src/boxes.miz#L9) contain
+no complete use of `#0`, so neither appears in the result.
+
+`--binding-ranges BYTE START END` uses the same unique anchor and original
+UTF-8 boundaries as `--binding-neighbors`. Every declaration or written use
+of the same spelling with a different ID cuts the range wherever it intersects.
+The reader returns each maximal remaining interval containing a complete
+written use of the selected ID. Partial sites, guards and overlapping
+candidates are reported separately and never count as that use. These
+ranges do not establish rename safety.
+
 ## Where the check stops
 
 The reader takes one locked package with one local module and no dependencies.
