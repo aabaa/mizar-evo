@@ -290,7 +290,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut read = None;
     let mut pending = Vec::new();
     let mut goals = BTreeMap::new();
-    while let Some(selection) = args.next() {
+    let mut required_groups = Vec::new();
+    while let Some(mut selection) = args.next() {
+        if budget && selection == "--require" {
+            required_groups.push(BTreeSet::new());
+            selection = args.next().ok_or("expected --require GOAL [GOAL ...]")?;
+        }
         let selected = selected_at(&selection)?;
         let root = if let Some((_, entry)) = table.iter().find(|(_, e)| selected(e.site().range()))
         {
@@ -381,7 +386,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                 pending.push((root.origin_path(), start));
                 if subset {
                     if requirements {
-                        goals.insert((declaration.start, root.origin_path()), Vec::new());
+                        let goal = (declaration.start, root.origin_path());
+                        if let Some(group) = required_groups.last_mut() {
+                            if !goals.contains_key(&goal) {
+                                return Err("required goal must be among selected goals".into());
+                            }
+                            group.insert(goal);
+                        } else {
+                            goals.insert(goal, Vec::new());
+                        }
                     } else {
                         println!("Goal {}", show(declaration));
                     }
@@ -498,48 +511,79 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     sites
                                         .flat_map(|i| (i + 1..open.len()).map(move |j| vec![i, j])),
                                 );
-                            for limit in 0..=2 {
-                                let scored = choices
-                                    .clone()
-                                    .take_while(|allowed| allowed.len() <= limit)
-                                    .map(|allowed| {
-                                        let readable = goals
-                                            .values()
-                                            .filter(|needed| {
-                                                needed.iter().all(|i| allowed.contains(i))
-                                            })
-                                            .count();
-                                        (allowed, readable)
-                                    });
-                                let best = scored.clone().map(|(_, n)| n).max().unwrap_or(0);
-                                let shortfall = open.len().saturating_sub(limit);
-                                println!(
-                                    "Limit {limit} | maximum readable {best}/{} | extra sites for all goals = {shortfall}",
-                                    goals.len()
-                                );
-                                let mut ties = 0;
-                                for (allowed, _) in scored.filter(|&(_, n)| n == best) {
-                                    ties += 1;
-                                    println!("  Allow [{}]", site_list(&allowed));
-                                    for (&(_, id), needed) in &goals {
-                                        let goal = show(range(id));
-                                        let missing = needed
-                                            .iter()
-                                            .copied()
-                                            .filter(|i| !allowed.contains(i))
-                                            .collect::<Vec<_>>();
-                                        if missing.is_empty() {
-                                            println!("    readable {goal}");
-                                        } else {
-                                            println!(
-                                                "    blocked {goal} | needs {} [{}]",
-                                                missing.len(),
-                                                site_list(&missing)
-                                            );
+                            if required_groups.is_empty() {
+                                required_groups.push(BTreeSet::new());
+                            }
+                            for group in required_groups {
+                                let mut names = Vec::new();
+                                let mut required = Vec::new();
+                                for goal in group {
+                                    names.push(show(range(goal.1)));
+                                    required.extend_from_slice(&goals[&goal]);
+                                }
+                                required.sort_unstable();
+                                required.dedup();
+                                if !names.is_empty() {
+                                    println!(
+                                        "Require [{}] | required sites {} [{}]",
+                                        names.join(", "),
+                                        required.len(),
+                                        site_list(&required)
+                                    );
+                                }
+                                for limit in 0..=2 {
+                                    if required.len() > limit {
+                                        println!(
+                                            "Limit {limit} | infeasible | deficit = {}",
+                                            required.len() - limit
+                                        );
+                                        continue;
+                                    }
+                                    let scored = choices
+                                        .clone()
+                                        .take_while(|allowed| allowed.len() <= limit)
+                                        .filter(|allowed| {
+                                            required.iter().all(|i| allowed.contains(i))
+                                        })
+                                        .map(|allowed| {
+                                            let readable = goals
+                                                .values()
+                                                .filter(|needed| {
+                                                    needed.iter().all(|i| allowed.contains(i))
+                                                })
+                                                .count();
+                                            (allowed, readable)
+                                        });
+                                    let best = scored.clone().map(|(_, n)| n).max().unwrap_or(0);
+                                    let shortfall = open.len().saturating_sub(limit);
+                                    println!(
+                                        "Limit {limit} | maximum readable {best}/{} | extra sites for all goals = {shortfall}",
+                                        goals.len()
+                                    );
+                                    let mut ties = 0;
+                                    for (allowed, _) in scored.filter(|&(_, n)| n == best) {
+                                        ties += 1;
+                                        println!("  Allow [{}]", site_list(&allowed));
+                                        for (&(_, id), needed) in &goals {
+                                            let goal = show(range(id));
+                                            let missing = needed
+                                                .iter()
+                                                .copied()
+                                                .filter(|i| !allowed.contains(i))
+                                                .collect::<Vec<_>>();
+                                            if missing.is_empty() {
+                                                println!("    readable {goal}");
+                                            } else {
+                                                println!(
+                                                    "    blocked {goal} | needs {} [{}]",
+                                                    missing.len(),
+                                                    site_list(&missing)
+                                                );
+                                            }
                                         }
                                     }
+                                    println!("  Optimal sets = {ties}");
                                 }
-                                println!("  Optimal sets = {ties}");
                             }
                             return Ok(());
                         }
