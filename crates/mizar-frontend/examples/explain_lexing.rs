@@ -345,7 +345,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     const QUERIES: &str = "*, #INDEX, START..END, ?SOURCE, =SPELLING, @START..END, \
                            parents@START..END, outermost@START..END#INDEX,..., \
-                           slices@START..END#INDEX,... or fold@START..END#INDEX,.../pN";
+                           slices@START..END#INDEX,..., fold@START..END#INDEX,.../pN or \
+                           click@START..END#INDEX,.../pN/BYTE,...";
     let show = |q: &str| -> Result<(), Box<dyn Error>> {
         if q == "*" {
             for i in 0..tokens.len() {
@@ -378,10 +379,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             for i in hits {
                 explain(i)?;
             }
-        } else if let Some((mode @ ("" | "parents" | "outermost" | "slices" | "fold"), at)) =
-            q.split_once('@')
+        } else if let Some((
+            mode @ ("" | "parents" | "outermost" | "slices" | "fold" | "click"),
+            at,
+        )) = q.split_once('@')
         {
-            let (at, reopen) = if mode == "fold" {
+            let mut clicks = Vec::new();
+            let at = if mode == "click" {
+                let (at, offsets) = at.rsplit_once('/').ok_or("expected /BYTE,...")?;
+                for offset in offsets.split(',') {
+                    clicks.push(offset.parse::<usize>()?);
+                }
+                at
+            } else {
+                at
+            };
+            let (at, reopen) = if matches!(mode, "fold" | "click") {
                 let (at, id) = at.split_once("/p").ok_or("expected /pN to reopen")?;
                 (at, Some(id.parse::<usize>()?))
             } else {
@@ -601,6 +614,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }
                         let render = |folded: &[usize], expand: bool| {
                             let mut preview = String::with_capacity(len);
+                            let mut markers = Vec::new();
                             let mut cursor = 0;
                             for &p in folded {
                                 let (bytes, parent, _) = &candidates[p];
@@ -609,26 +623,51 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     let r = parent.range();
                                     preview.push_str(&text[r.start..r.end]);
                                 } else {
+                                    let start = preview.len();
                                     preview.push_str(&format!("<p{p}>"));
+                                    markers.push((start..preview.len(), p));
                                 }
                                 cursor = bytes.end;
                             }
                             preview.push_str(&disk[cursor..]);
-                            preview
+                            (preview, markers)
                         };
                         let mut folded: Vec<_> = folds.keys().copied().collect();
-                        emit!("folded={}", serde_json::to_string(&render(&folded, false))?);
+                        emit!(
+                            "folded={}",
+                            serde_json::to_string(&render(&folded, false).0)?
+                        );
                         let slot = folded.iter().position(|&p| p == k).ok_or("missing fold")?;
                         folded.splice(slot..=slot, folds[&k].iter().copied());
-                        emit!(
-                            "reopened p{k}={}",
-                            serde_json::to_string(&render(&folded, false))?
-                        );
-                        let expanded = render(&folded, true);
+                        let (reopened, markers) = render(&folded, false);
+                        if clicks.iter().any(|&offset| offset >= reopened.len()) {
+                            return Err("click outside reopened preview".into());
+                        }
+                        emit!("reopened p{k}={}", serde_json::to_string(&reopened)?);
+                        let (expanded, _) = render(&folded, true);
                         if expanded != disk {
                             return Err("expanded preview differs from original".into());
                         }
                         emit!("expanded={}", serde_json::to_string(&expanded)?);
+                        for offset in clicks {
+                            let n = markers.partition_point(|(span, _)| span.start <= offset);
+                            let mut position = offset;
+                            if let Some((span, p)) = markers[..n].last() {
+                                let (bytes, _, indices) = &candidates[*p];
+                                if offset < span.end {
+                                    let inner = folds.get(p).map(Vec::as_slice).unwrap_or_default();
+                                    emit!(
+                                        "click {offset} marker=p{p} {}..{} tokens={indices:?} inner={inner:?}",
+                                        bytes.start,
+                                        bytes.end
+                                    );
+                                    continue;
+                                }
+                                // Visible bytes resume at the end of the hidden parent.
+                                position = bytes.end + (offset - span.end);
+                            }
+                            emit!("click {offset} original={position}");
+                        }
                     }
                     return Ok(());
                 }
